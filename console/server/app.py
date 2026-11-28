@@ -184,8 +184,8 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         self._send(200, _html(index, req), "text/html; charset=utf-8")
 
     def do_POST(self) -> None:  # noqa: N802 (stdlib naming)
-        """The console's two writes: tick or untick an action
-        (`index/actions.py`), or mark a row on a declared tick list
+        """The console's writes: tick or untick an action, or approve a
+        red-line head it asks about (`index/actions.py`), or mark a row on a declared tick list
         (`index/ticks.py`, saved to that list's own S3 object). Every other
         path answers 405, so no other view can grow a write by accident.
 
@@ -231,9 +231,19 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         try:
             # The comment follows on the server's comment worker: the reader
             # waits for the label, which is the record, and nothing else.
-            act = actions.tick(index, number, done, actor, defer=actions.in_background,
-                               choice=form.get("choice") or None,
-                               flag=form.get("flag") or "done")
+            if form.get("flag") == "approve":
+                # A red-line approval record (`actions.approve`), written with
+                # its own credential; the label and comment follow off-thread.
+                from ..index.build import now_iso
+
+                act = actions.approve(index, number, actor, now_iso(),
+                                      defer=actions.in_background,
+                                      displayed={k: form.get(k, "") for k in
+                                                 ("repo", "branch", "sha", "lines")})
+            else:
+                act = actions.tick(index, number, done, actor, defer=actions.in_background,
+                                   choice=form.get("choice") or None,
+                                   flag=form.get("flag") or "done")
         except actions.TickRefused as exc:
             if as_json:
                 self._refuse(exc.status, f"Not saved: {exc}", True)

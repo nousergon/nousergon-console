@@ -35,6 +35,25 @@ label is already on the issue, and telling the reader "not saved" about a
 write that happened is the wrong answer (it was, before 2026-11-05, when the
 reader waited on both writes and a page reload for every tick).
 
+**Red-line approvals: a second write, through a second credential.** The
+fleet's batcher holds a red-line ``batch/<slug>`` branch until its exact head
+SHA is approved, and files one ask per held head carrying the marker
+:data:`REDLINE_ASK` reads (alpha-engine-config-I14713). The row shows the
+diff link, the red line(s) and the full SHA, and an Approve button. Approving
+writes ONE GitHub check run named :data:`APPROVAL_CHECK` on that SHA in that
+repository, whose ``output.text`` is the approval record the batcher verifies
+(:func:`render_record`). The batcher trusts the record only by the GitHub App
+that wrote it, so the write uses ``approval_token_command`` — a credential no
+agent holds — never ``write_token_command``. Without it the button is not
+drawn and a POST is refused: approving is off until that identity exists. The
+bounds are the tick's, plus: the form posts the SHA (and repository, branch
+and red lines) the row showed, and anything else than the ask listed now is
+refused, so a marker that moved under an open page is never approved by a
+click on the old one; the head must still be the asked SHA (a moved
+branch is refused, its new head gets its own ask); the repository must be in
+the declared org, and the reader must be signed in, since the record names
+who approved.
+
 The rendering lives in `render/html.py::actions_page`; the route is
 `/actions` (`server/router.py`), served in both representations (§3.8).
 """
@@ -91,6 +110,9 @@ class Declaration:
     done_label: str
     token_command: tuple[str, ...]
     write_token_command: tuple[str, ...] = ()
+    #: Mints the token red-line approval records are written with
+    #: (`approve`). Empty: approving is off, and the page says so.
+    approval_token_command: tuple[str, ...] = ()
     #: The label a reader adds to say "an agent must look at this again"
     #: (Brian 2026-11-14: ops#2324's CI was red, so not his to merge yet).
     #: None: the page offers no such box.
@@ -102,6 +124,44 @@ class Declaration:
     @property
     def writable(self) -> bool:
         return bool(self.write_token_command)
+
+    @property
+    def can_approve(self) -> bool:
+        return bool(self.approval_token_command)
+
+
+#: The check-run name every approval record carries (the batcher's
+#: ``redline_approval.APPROVAL_CHECK``; the two must match).
+APPROVAL_CHECK = "redline-approval"
+_SHA40 = re.compile(r"^[0-9a-f]{40}$")
+#: The batcher's ask marker (``redline_asks.MARKER_RE``):
+#: ``<!-- redline-approval-ask: <org>/<repo>:batch/<slug>@<sha40> lines=1,3 -->``.
+REDLINE_ASK = re.compile(
+    r"<!-- redline-approval-ask: (?P<repo>[\w.-]+/[\w.-]+):(?P<branch>batch/[\w./-]+)@(?P<sha>[0-9a-f]{40})"
+    r" lines=(?P<lines>[1-5](?:,[1-5])*) -->")
+
+
+@dataclass(frozen=True)
+class RedlineAsk:
+    """A red-line branch held by the batcher until this exact head is approved."""
+
+    repo: str  # owner/name
+    branch: str
+    sha: str
+    red_lines: tuple[int, ...]
+
+    @property
+    def diff_url(self) -> str:
+        return f"https://github.com/{self.repo}/compare/main...{self.sha}"
+
+
+def redline_ask(body: str | None) -> RedlineAsk | None:
+    """The approval ask an issue body carries, or None."""
+    m = REDLINE_ASK.search(body or "")
+    if not m:
+        return None
+    return RedlineAsk(m.group("repo"), m.group("branch"), m.group("sha"),
+                      tuple(sorted({int(n) for n in m.group("lines").split(",")})))
 
 
 @dataclass(frozen=True)
@@ -163,6 +223,9 @@ class Action:
     #: already ruled on was reported to him as still waiting).
     ruling: tuple[str, str] | None = None
 
+    #: The red-line head this ask wants approved (`redline_ask`), or None.
+    approval: RedlineAsk | None = None
+
     #: Decision-only projections; command and archive timing stay unchanged.
     decision_date: str | None = None
     what: str = ""
@@ -179,7 +242,7 @@ class Action:
         """The reader can act on it from the page: a PR to merge, a command to
         run, or options to pick (Brian 2026-11-11: a row with none of these
         gave him nothing to do)."""
-        return bool(self.commands or self.options or self.prs_to_merge
+        return bool(self.commands or self.options or self.prs_to_merge or self.approval
                     or (self.pr_url and self.pr_state not in _SETTLED))
 
     @property
@@ -296,7 +359,7 @@ def parse(raw: Any) -> Declaration | None:
     if not isinstance(raw, Mapping):
         raise ActionsConfigError("actions: must be a mapping")
     known = {"org", "repo", "labels", "done_label", "agent_label", "token_command",
-             "write_token_command", "title", "done_text", "api_url"}
+             "write_token_command", "approval_token_command", "title", "done_text", "api_url"}
     unknown = sorted(set(raw) - known)
     if unknown:
         raise ActionsConfigError(f"actions: unknown key(s) {', '.join(unknown)}")
@@ -329,7 +392,15 @@ def parse(raw: Any) -> Declaration | None:
         org=org, repo=repo, labels=tuple(labels), done_label=done_label,
         agent_label=agent_label, token_command=token_command,
         write_token_command=_command(raw.get("write_token_command"), "write_token_command"),
+        approval_token_command=_command(cast("Mapping[str, object]", raw).get("approval_token_command"),
+                                        "approval_token_command"),
     )
+    if out.approval_token_command and out.approval_token_command in (
+            out.token_command, out.write_token_command):
+        # The record is trusted by the identity that wrote it; the approval
+        # credential must be one the tracker tokens are not.
+        raise ActionsConfigError(
+            "actions.approval_token_command must differ from token_command and write_token_command")
     for key in ("title", "done_text", "api_url"):
         if key in raw:
             if not isinstance(raw[key], str) or not raw[key].strip():
@@ -804,6 +875,7 @@ def _action(decl: Declaration, issue: Mapping[str, Any]) -> Action:
         brief_declared=brief(issue.get("body"))[1],
         rec_reason=rec_reason(issue.get("body")),
         links=links(issue.get("body")),
+        approval=redline_ask(issue.get("body")),
     )
 
 
@@ -1118,7 +1190,7 @@ _COMMENTS_LOCK = threading.Lock()
 _MARK_LOCK = threading.Lock()
 
 
-def in_background(work: Callable[[], None]) -> Future:
+def in_background(work: Callable[[], None]) -> "Future[None]":
     """Queue ``work`` on the process's one comment worker."""
     global _COMMENTS
     with _COMMENTS_LOCK:
@@ -1207,6 +1279,140 @@ def tick(index: Any, number: int, done: bool, actor: str | None,
     return act
 
 
+def render_record(ask: RedlineAsk, approver: str, approved_at: str) -> str:
+    """The approval record (``output.text`` of the check run), in the shape the
+    batcher's ``redline_approval.parse_record`` reads: version 1, the full
+    repository, branch, SHA, red lines, who approved and when."""
+    from ..render.json import dumps  # the one wire encoder (test_wire_encoder)
+
+    return dumps({"v": 1, "repo": ask.repo, "branch": ask.branch, "sha": ask.sha,
+                  "red_lines": list(ask.red_lines), "approver": approver,
+                  "approved_at": approved_at})
+
+
+def _field_of(doc: object, key: str) -> object:
+    """``doc[key]`` when ``doc`` is a JSON object, else None."""
+    return cast("Mapping[str, object]", doc).get(key) if isinstance(doc, Mapping) else None
+
+
+def approval_comment(ask: RedlineAsk, actor: str, check_url: str | None) -> str:
+    return (f"Approved on the console by {actor}: `{ask.branch}` at `{ask.sha}` "
+            f"(red line {', '.join(map(str, ask.red_lines))}).\n\n"
+            + (f"Record: {check_url}\n\n" if check_url else "")
+            + "Next: the batcher admits this exact head at its next slot; any later push "
+              "voids the approval and files a new ask.")
+
+
+def _displayed_ask(ask: RedlineAsk, displayed: Mapping[str, str] | None) -> RedlineAsk:
+    """The ask the reader had on screen, checked against the one listed now.
+
+    The form carries the identity the row showed (repository, branch, SHA,
+    red lines). Without it, a marker that moved from SHA A to SHA B between
+    the page load and the click would have the record written for B on a
+    click that approved A. Missing or malformed is refused; any difference
+    from the current listing is refused; only on equality is the displayed
+    ask the one written."""
+    shown = displayed or {}
+    sha = (shown.get("sha") or "").strip()
+    if not _SHA40.match(sha):
+        raise TickRefused(
+            "the approval did not say which SHA it approves (a full 40-character head "
+            "SHA): reload the page and approve what it shows", 400)
+    repo = (shown.get("repo") or "").strip()
+    branch = (shown.get("branch") or "").strip()
+    raw_lines = (shown.get("lines") or "").strip()
+    if not repo or not branch or not re.fullmatch(r"[1-5](?:,[1-5])*", raw_lines):
+        raise TickRefused(
+            "the approval did not say which repository, branch and red lines it approves: "
+            "reload the page and approve what it shows", 400)
+    lines = tuple(sorted({int(n) for n in raw_lines.split(",")}))
+    if (repo, branch, sha, lines) != (ask.repo, ask.branch, ask.sha, ask.red_lines):
+        raise TickRefused(
+            f"the ask changed since the page was read: it now asks for {ask.repo[:80]} "
+            f"`{ask.branch[:80]}` at {ask.sha[:12]}, not {repo[:80]} `{branch[:80]}` at "
+            f"{sha[:12]}. Nothing was approved; reload the page and approve what it shows", 409)
+    return RedlineAsk(repo, branch, sha, lines)
+
+
+def approve(index: object, number: int, actor: str | None, now: str,
+            request: Request | None = None, token: str | None = None,
+            defer: Defer | None = None,
+            displayed: Mapping[str, str] | None = None) -> Action:
+    """Write the approval record for one LISTED red-line ask, then tick it.
+
+    ``displayed`` is the identity the reader's row showed (``repo``,
+    ``branch``, ``sha``, ``lines``, posted by the form): the record is written
+    for that SHA, and only when it is still the one the listing asks about
+    (`_displayed_ask`) and the branch still points at it.
+
+    The record is the check run, written with ``approval_token_command`` and
+    nothing else; it is confirmed when GitHub accepts it, and only then. The
+    done label and the comment that follow use ``write_token_command`` and
+    never un-confirm the record."""
+    found = listing(index)
+    if found is None:
+        raise TickRefused("no actions are declared on this console", 404)
+    decl = found.declaration
+    current = next((a for a in found.actions if a.number == number), None)
+    if current is None:
+        raise TickRefused(f"#{number} is not on the actions list", 404)
+    listed = current.approval
+    if listed is None:
+        raise TickRefused(f"#{number} asks for no red-line approval", 400)
+    if not decl.can_approve:
+        raise TickRefused(
+            "approving is off on this console: no approval_token_command, because the "
+            "approval identity (a credential no agent holds) is not granted yet", 403)
+    if not actor:
+        raise TickRefused("an approval names who approved; sign in through the edge proxy", 403)
+    owner, _, name = listed.repo.partition("/")
+    if owner != decl.org or not _NAME.match(name) or not _SHA40.match(listed.sha):
+        raise TickRefused(f"{listed.repo[:80]} is not a repository in {decl.org}", 400)
+    # Before any read or write: the record is for what the reader saw.
+    ask = _displayed_ask(listed, displayed)
+    call = request or _http
+    repo_api = f"{decl.api_url.rstrip('/')}/repos/{owner}/{name}"
+    try:
+        tok = token or _mint(decl.approval_token_command, decl, repo=name)
+        branch = call("GET", f"{repo_api}/branches/{urllib.parse.quote(ask.branch, safe='')}",
+                      tok, None)
+        head = _field_of(_field_of(branch, "commit"), "sha")
+        if head != ask.sha:
+            raise TickRefused(
+                f"`{ask.branch}` is now at {str(head)[:12]}, not {ask.sha[:12]}: approve the "
+                "new head's ask instead", 409)
+        run = call("POST", f"{repo_api}/check-runs", tok, {
+            "name": APPROVAL_CHECK, "head_sha": ask.sha, "status": "completed",
+            "conclusion": "success", "completed_at": now,
+            "output": {"title": f"Red line {', '.join(map(str, ask.red_lines))} approved by {actor}",
+                       "summary": f"`{ask.branch}` at `{ask.sha}` may ride the next batch.",
+                       "text": render_record(ask, actor, now)}})
+    except TickRefused:
+        raise
+    except Exception as exc:  # noqa: BLE001 - shown to the reader, nothing changed here
+        raise TickRefused(f"GitHub refused the approval: {str(exc)[:200]}", 502) from None
+    act = mark(index, number, True)
+    if decl.writable:
+        check_url = _field_of(run, "html_url")
+        text = approval_comment(ask, actor, check_url if isinstance(check_url, str) else None)
+        base = f"{decl.api_url.rstrip('/')}/repos/{decl.org}/{decl.repo}/issues/{number}"
+
+        def follow() -> None:
+            try:
+                wtok = _mint(decl.write_token_command, decl)
+                call("POST", f"{base}/labels", wtok, {"labels": [decl.done_label]})
+            except Exception as exc:  # noqa: BLE001 - logged; the record stands
+                _LOG.warning("approval on #%s: record written, label not: %s", number, str(exc)[:200])
+                return
+            _say(call, f"{base}/comments", wtok, text, number)
+
+        if defer is None:
+            follow()
+        else:
+            defer(follow)
+    return act
+
+
 def mark(index: Any, number: int, done: bool, flag: str = "done") -> Action:
     """Reflect a tick the tracker accepted in the list already read, so the
     page answering the POST shows it. The next rebuild re-reads the tracker
@@ -1236,7 +1442,7 @@ def as_json(found: Listing | None) -> dict[str, Any]:
         "declared": True, "title": decl.title, "repo": f"{decl.org}/{decl.repo}",
         "labels": list(decl.labels), "done_label": decl.done_label,
         "agent_label": decl.agent_label,
-        "writable": decl.writable, "read_at": found.read_at, "error": found.error,
+        "writable": decl.writable, "can_approve": decl.can_approve, "read_at": found.read_at, "error": found.error,
         "open": len(found.todo),
         "decisions": len(found.decisions),
         "needs_fixing": len(found.needs_fixing),
@@ -1259,6 +1465,9 @@ def _action_json(a: Action) -> dict[str, Any]:
             "pr_state": a.pr_state, "merge_ask": a.merge_ask,
             "command": a.command, "commands": list(a.commands), "command_labels": list(a.command_labels),
             "prs": [{"url": u, "ref": r, "state": st} for u, r, st in a.prs],
+            "approval": ({"repo": a.approval.repo, "branch": a.approval.branch,
+                          "sha": a.approval.sha, "red_lines": list(a.approval.red_lines),
+                          "diff_url": a.approval.diff_url} if a.approval else None),
             "closed": a.closed,
             "closed_at": a.closed_at, "created_at": a.created_at,
             "updated_at": a.updated_at}

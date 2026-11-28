@@ -2699,7 +2699,7 @@ def _action_row(a: "Action", decl: "ActionsDeclaration", writable: bool, today: 
     # (Brian 2026-11-05: atlas#656, merged long ago, headed the list).
     title = (f'<a href="{esc(a.pr_url)}">{esc(a.title)}</a>' if a.pr_url and a.merge_ask
              else f"<strong>{esc(a.title)}</strong>")
-    ask = _action_ask(a, writable)
+    ask = _action_ask(a, writable, decl.can_approve)
     to_merge = _prs_to_merge(a)
     parts: list[str] = []
     if to_merge:
@@ -2709,6 +2709,8 @@ def _action_row(a: "Action", decl: "ActionsDeclaration", writable: bool, today: 
         parts.append(f"run {n} command{'s' if n != 1 else ''}")
     if a.options:
         parts.append("pick an option")
+    if a.approval:
+        parts.append(f"approve red line {', '.join(map(str, a.approval.red_lines))}")
     what = " · ".join(parts) or "step"
     return (f'<tr id="a{a.number}" class="action{" action-done" if checked else ""}">'
             f'<td class="action-cell">{control}{_agent_flag(a, decl, writable)}</td>'
@@ -2820,7 +2822,37 @@ def _action_commands(a: "Action") -> str:
                                         a.commands, strict=False)) + "</ol></div>")
 
 
-def _action_ask(a: "Action", writable: bool = False) -> str:
+def _action_approval(a: "Action", can_approve: bool) -> str:
+    """A red-line branch waiting for approval of its exact head
+    (alpha-engine-config-I14713): the diff, the red line(s), the full SHA, and
+    the Approve button when this console holds the approval credential."""
+    ask = a.approval
+    if ask is None:
+        return ""
+    lines = ", ".join(map(str, ask.red_lines))
+    out = ('<div class="action-run action-approval"><ul class="action-prs">'
+           f'<li>Diff: <a href="{esc(ask.diff_url)}">{esc(ask.repo)} {esc(ask.branch)}</a></li>'
+           f'<li>Red line: {esc(lines)}</li>'
+           f'<li>SHA: <code>{esc(ask.sha)}</code></li></ul>')
+    if can_approve:
+        out += (f'<form method="post" action="/actions/{a.number}" class="action-option">'
+                '<input type="hidden" name="done" value="1">'
+                '<input type="hidden" name="flag" value="approve">'
+                # The identity this row shows: the server writes the record
+                # for it only while it is still the listed ask.
+                f'<input type="hidden" name="repo" value="{esc(ask.repo)}">'
+                f'<input type="hidden" name="branch" value="{esc(ask.branch)}">'
+                f'<input type="hidden" name="sha" value="{esc(ask.sha)}">'
+                f'<input type="hidden" name="lines" value="{esc(",".join(map(str, ask.red_lines)))}">'
+                f'<button type="submit" aria-label="Approve {esc(ask.branch)} at {esc(ask.sha[:12])}">'
+                f'Approve {esc(ask.sha[:12])}</button></form>')
+    else:
+        out += ('<p class="muted">Approving is off on this console: the approval identity '
+                '(a credential no agent holds) is not granted yet.</p>')
+    return out + "</div>"
+
+
+def _action_ask(a: "Action", writable: bool = False, can_approve: bool = False) -> str:
     """The ask, spelled out (Brian 2026-11-05): every PR to merge, linked,
     then every command to run, each in its own copy box. The row is one line
     until opened, so this is what an opened row shows."""
@@ -2836,6 +2868,7 @@ def _action_ask(a: "Action", writable: bool = False) -> str:
             lines.append(f'<li class="muted">Related <a href="{esc(u)}">{esc(r)}</a>'
                          + (f" ({esc(st)})" if st else "") + "</li>")
     out = f'<ul class="action-prs">{"".join(lines)}</ul>' if lines else ""
+    out += _action_approval(a, can_approve)
     if a.options:
         out += _action_options(a, writable)
     elif not a.has_step:

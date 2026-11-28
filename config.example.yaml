@@ -1488,6 +1488,14 @@ self:
 # read-only and says so. Both commands print a short-lived token for exactly
 # `{repo}` — the console holds no credential.
 #
+# An issue carrying a red-line approval ask (the batcher's
+# `<!-- redline-approval-ask: ... -->` marker) shows its diff, red line and
+# SHA, and — only with `approval_token_command` — an Approve button that writes
+# a `redline-approval` check run on that SHA. That command must mint a token
+# for an identity no agent can also use (the batcher trusts the record by the
+# App that wrote it); it must differ from both commands above. Without it the
+# row says approving is off.
+#
 # actions:
 #   org: your-org
 #   repo: your-tracker
@@ -1495,6 +1503,7 @@ self:
 #   done_label: operator-done
 #   token_command: ["/usr/local/bin/your-token-helper", "--token", "{repo}", "issues"]
 #   write_token_command: ["/usr/local/bin/your-token-helper", "--token", "{repo}", "issues-write"]
+#   approval_token_command: ["/usr/local/bin/your-approval-helper", "--token", "{repo}"]
 #   title: Your actions
 #   done_text: Done — waiting for a check that it deployed and looks good.
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 import http.client
 import json
 import threading
+from urllib.parse import urlencode
 
 import pytest
 
@@ -29,6 +30,8 @@ MARK = f"<!-- redline-approval-ask: acme/ops:batch/tighten-merge@{SHA} lines=3,1
 ASK_BODY = ("Approve `batch/tighten-merge` in ops at `cccccccccccc` so it rides the next batch.\n\n"
             f"**Diff:** https://github.com/acme/ops/compare/main...{SHA}\n**Red line:** 1, 3\n\n"
             + MARK)
+#: What the row's Approve form posts back: the identity it displayed.
+SHOWN = {"repo": "acme/ops", "branch": "batch/tighten-merge", "sha": SHA, "lines": "1,3"}
 
 
 class BranchHost(FakeHost):
@@ -69,6 +72,9 @@ def test_the_page_shows_the_diff_link_red_line_and_full_sha_with_an_approve_butt
     assert f'href="https://github.com/acme/ops/compare/main...{SHA}"' in html
     assert "Red line: 1, 3" in html and f"<code>{SHA}</code>" in html
     assert 'name="flag" value="approve"' in html and "approve red line 1, 3" in html
+    # the form carries the identity it shows, so the server approves only that
+    assert f'name="sha" value="{SHA}"' in html and 'name="repo" value="acme/ops"' in html
+    assert 'name="branch" value="batch/tighten-merge"' in html and 'name="lines" value="1,3"' in html
     doc = render_json.payload(idx, resolve("/actions"))
     assert doc["can_approve"] is True
     assert doc["actions"][0]["approval"]["sha"] == SHA
@@ -80,14 +86,16 @@ def test_without_the_approval_credential_there_is_no_button_and_a_post_is_refuse
     assert 'value="approve"' not in html and "Approving is off on this console" in html
     host = BranchHost()
     with pytest.raises(actions.TickRefused) as exc:
-        actions.approve(idx, 5, "brian@example.test", "2026-11-28T17:00:00Z", request=host)
+        actions.approve(idx, 5, "brian@example.test", "2026-11-28T17:00:00Z", request=host,
+                        displayed=SHOWN)
     assert exc.value.status == 403 and host.calls == []
 
 
 def test_approve_writes_one_check_run_on_the_exact_sha_with_the_approval_token():
     idx, _ = _approval_index()
     host = BranchHost()
-    act = actions.approve(idx, 5, "brian@example.test", "2026-11-28T17:00:00Z", request=host)
+    act = actions.approve(idx, 5, "brian@example.test", "2026-11-28T17:00:00Z", request=host,
+                        displayed=SHOWN)
     assert act.done and actions.listing(idx).actions[0].done
     (m1, u1, t1, _), (m2, u2, t2, run) = host.calls[:2]
     assert (m1, u1, t1) == ("GET", "https://api.github.com/repos/acme/ops/branches/batch%2Ftighten-merge",
@@ -109,7 +117,8 @@ def test_a_moved_branch_is_refused_and_writes_no_record():
     idx, _ = _approval_index()
     host = BranchHost(head=OTHER)
     with pytest.raises(actions.TickRefused) as exc:
-        actions.approve(idx, 5, "brian@example.test", "2026-11-28T17:00:00Z", request=host)
+        actions.approve(idx, 5, "brian@example.test", "2026-11-28T17:00:00Z", request=host,
+                        displayed=SHOWN)
     assert exc.value.status == 409 and "dddddddddddd" in str(exc.value)
     assert [c[0] for c in host.calls] == ["GET"]
     assert not actions.listing(idx).actions[0].done
@@ -120,7 +129,8 @@ def test_an_unsigned_reader_an_unlisted_issue_or_a_row_with_no_ask_cannot_approv
     host = BranchHost()
     for number, actor, status in ((5, None, 403), (77, "b@x.test", 404), (6, "b@x.test", 400)):
         with pytest.raises(actions.TickRefused) as exc:
-            actions.approve(idx, number, actor, "2026-11-28T17:00:00Z", request=host)
+            actions.approve(idx, number, actor, "2026-11-28T17:00:00Z", request=host,
+                        displayed=SHOWN)
         assert exc.value.status == status
     assert host.calls == []
 
@@ -129,7 +139,8 @@ def test_an_ask_for_a_repository_outside_the_declared_org_is_refused():
     idx, _ = _approval_index(body=ASK_BODY.replace("acme/ops", "elsewhere/ops"))
     host = BranchHost()
     with pytest.raises(actions.TickRefused) as exc:
-        actions.approve(idx, 5, "brian@example.test", "2026-11-28T17:00:00Z", request=host)
+        actions.approve(idx, 5, "brian@example.test", "2026-11-28T17:00:00Z", request=host,
+                        displayed=SHOWN)
     assert exc.value.status == 400 and host.calls == []
 
 
@@ -143,7 +154,8 @@ def test_a_refused_record_write_changes_nothing_here():
             return super().__call__(method, url, token, body)
 
     with pytest.raises(actions.TickRefused) as exc:
-        actions.approve(idx, 5, "brian@example.test", "2026-11-28T17:00:00Z", request=Refuses())
+        actions.approve(idx, 5, "brian@example.test", "2026-11-28T17:00:00Z", request=Refuses(),
+                        displayed=SHOWN)
     assert exc.value.status == 502 and not actions.listing(idx).actions[0].done
 
 
@@ -156,8 +168,61 @@ def test_a_failed_label_after_the_record_never_unsaves_it():
                 raise RuntimeError("HTTP 500")
             return super().__call__(method, url, token, body)
 
-    act = actions.approve(idx, 5, "brian@example.test", "2026-11-28T17:00:00Z", request=NoLabel())
+    act = actions.approve(idx, 5, "brian@example.test", "2026-11-28T17:00:00Z", request=NoLabel(),
+                        displayed=SHOWN)
     assert act.done
+
+
+def test_the_displayed_sha_equal_to_the_listed_one_is_the_sha_approved():
+    idx, _ = _approval_index()
+    host = BranchHost()
+    act = actions.approve(idx, 5, "brian@example.test", "2026-11-28T17:00:00Z", request=host,
+                          displayed=SHOWN)
+    assert act.done
+    run = next(c[3] for c in host.calls if c[1].endswith("/check-runs"))
+    assert run["head_sha"] == SHA and json.loads(run["output"]["text"])["sha"] == SHA
+
+
+def test_a_marker_that_moved_under_an_open_page_is_refused_and_writes_nothing():
+    # The reader loaded the page showing SHA; the ask then moved to OTHER, the
+    # index refreshed, and the branch now points at OTHER too. A click on the
+    # old row must not approve OTHER.
+    idx, _ = _approval_index(body=ASK_BODY.replace(SHA, OTHER))
+    host = BranchHost(head=OTHER)
+    with pytest.raises(actions.TickRefused) as exc:
+        actions.approve(idx, 5, "brian@example.test", "2026-11-28T17:00:00Z", request=host,
+                        displayed=SHOWN)
+    assert exc.value.status == 409 and "dddddddddddd" in str(exc.value)
+    assert "cccccccccccc" in str(exc.value) and "Nothing was approved" in str(exc.value)
+    assert host.calls == [] and not actions.listing(idx).actions[0].done
+
+
+@pytest.mark.parametrize("change", [{"repo": "acme/other"}, {"branch": "batch/else"},
+                                    {"lines": "1"}])
+def test_any_other_displayed_identity_than_the_listed_ask_is_refused(change):
+    idx, _ = _approval_index()
+    host = BranchHost()
+    with pytest.raises(actions.TickRefused) as exc:
+        actions.approve(idx, 5, "brian@example.test", "2026-11-28T17:00:00Z", request=host,
+                        displayed={**SHOWN, **change})
+    assert exc.value.status == 409 and host.calls == []
+    assert not actions.listing(idx).actions[0].done
+
+
+@pytest.mark.parametrize("shown", [
+    None, {}, {**SHOWN, "sha": ""}, {**SHOWN, "sha": SHA[:12]}, {**SHOWN, "sha": SHA.upper()},
+    {**SHOWN, "sha": "g" * 40}, {**SHOWN, "sha": SHA + "c"},
+    {k: v for k, v in SHOWN.items() if k != "sha"},
+    {k: v for k, v in SHOWN.items() if k != "repo"}, {**SHOWN, "lines": "9"},
+])
+def test_a_missing_or_malformed_displayed_sha_is_refused_and_writes_nothing(shown):
+    idx, _ = _approval_index()
+    host = BranchHost()
+    with pytest.raises(actions.TickRefused) as exc:
+        actions.approve(idx, 5, "brian@example.test", "2026-11-28T17:00:00Z", request=host,
+                        displayed=shown)
+    assert exc.value.status == 400 and host.calls == []
+    assert not actions.listing(idx).actions[0].done
 
 
 @pytest.mark.parametrize("same", ["token_command", "write_token_command"])
@@ -193,12 +258,22 @@ def _post(port, path, body, headers):
 
 def test_over_http_a_same_origin_signed_in_approve_writes_the_record(live):
     port, host = live
-    status, body = _post(port, "/actions/5", "done=1&flag=approve", {
+    form = urlencode({"done": "1", "flag": "approve", **SHOWN})
+    status, body = _post(port, "/actions/5", form, {
         "Origin": f"http://127.0.0.1:{port}", "Accept": "application/json",
         "Cf-Access-Authenticated-User-Email": "brian@example.test"})
     assert status == 200 and json.loads(body)["ok"] is True
     assert any(c[1].endswith("/check-runs") for c in host.calls)
     actions.wait_for_comments()
+
+
+def test_over_http_an_approve_without_the_displayed_sha_is_refused(live):
+    port, host = live
+    status, body = _post(port, "/actions/5", "done=1&flag=approve", {
+        "Origin": f"http://127.0.0.1:{port}", "Accept": "application/json",
+        "Cf-Access-Authenticated-User-Email": "brian@example.test"})
+    assert status == 400 and json.loads(body)["ok"] is False
+    assert host.calls == []
 
 
 def test_over_http_a_cross_site_approve_is_refused(live):

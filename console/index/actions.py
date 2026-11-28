@@ -46,8 +46,11 @@ repository, whose ``output.text`` is the approval record the batcher verifies
 that wrote it, so the write uses ``approval_token_command`` — a credential no
 agent holds — never ``write_token_command``. Without it the button is not
 drawn and a POST is refused: approving is off until that identity exists. The
-bounds are the tick's, plus: the head must still be the asked SHA (a moved
-branch is refused, its new head gets its own ask), the repository must be in
+bounds are the tick's, plus: the form posts the SHA (and repository, branch
+and red lines) the row showed, and anything else than the ask listed now is
+refused, so a marker that moved under an open page is never approved by a
+click on the old one; the head must still be the asked SHA (a moved
+branch is refused, its new head gets its own ask); the repository must be in
 the declared org, and the reader must be signed in, since the record names
 who approved.
 
@@ -1300,10 +1303,47 @@ def approval_comment(ask: RedlineAsk, actor: str, check_url: str | None) -> str:
               "voids the approval and files a new ask.")
 
 
+def _displayed_ask(ask: RedlineAsk, displayed: Mapping[str, str] | None) -> RedlineAsk:
+    """The ask the reader had on screen, checked against the one listed now.
+
+    The form carries the identity the row showed (repository, branch, SHA,
+    red lines). Without it, a marker that moved from SHA A to SHA B between
+    the page load and the click would have the record written for B on a
+    click that approved A. Missing or malformed is refused; any difference
+    from the current listing is refused; only on equality is the displayed
+    ask the one written."""
+    shown = displayed or {}
+    sha = (shown.get("sha") or "").strip()
+    if not _SHA40.match(sha):
+        raise TickRefused(
+            "the approval did not say which SHA it approves (a full 40-character head "
+            "SHA): reload the page and approve what it shows", 400)
+    repo = (shown.get("repo") or "").strip()
+    branch = (shown.get("branch") or "").strip()
+    raw_lines = (shown.get("lines") or "").strip()
+    if not repo or not branch or not re.fullmatch(r"[1-5](?:,[1-5])*", raw_lines):
+        raise TickRefused(
+            "the approval did not say which repository, branch and red lines it approves: "
+            "reload the page and approve what it shows", 400)
+    lines = tuple(sorted({int(n) for n in raw_lines.split(",")}))
+    if (repo, branch, sha, lines) != (ask.repo, ask.branch, ask.sha, ask.red_lines):
+        raise TickRefused(
+            f"the ask changed since the page was read: it now asks for {ask.repo[:80]} "
+            f"`{ask.branch[:80]}` at {ask.sha[:12]}, not {repo[:80]} `{branch[:80]}` at "
+            f"{sha[:12]}. Nothing was approved; reload the page and approve what it shows", 409)
+    return RedlineAsk(repo, branch, sha, lines)
+
+
 def approve(index: object, number: int, actor: str | None, now: str,
             request: Request | None = None, token: str | None = None,
-            defer: Defer | None = None) -> Action:
+            defer: Defer | None = None,
+            displayed: Mapping[str, str] | None = None) -> Action:
     """Write the approval record for one LISTED red-line ask, then tick it.
+
+    ``displayed`` is the identity the reader's row showed (``repo``,
+    ``branch``, ``sha``, ``lines``, posted by the form): the record is written
+    for that SHA, and only when it is still the one the listing asks about
+    (`_displayed_ask`) and the branch still points at it.
 
     The record is the check run, written with ``approval_token_command`` and
     nothing else; it is confirmed when GitHub accepts it, and only then. The
@@ -1316,8 +1356,8 @@ def approve(index: object, number: int, actor: str | None, now: str,
     current = next((a for a in found.actions if a.number == number), None)
     if current is None:
         raise TickRefused(f"#{number} is not on the actions list", 404)
-    ask = current.approval
-    if ask is None:
+    listed = current.approval
+    if listed is None:
         raise TickRefused(f"#{number} asks for no red-line approval", 400)
     if not decl.can_approve:
         raise TickRefused(
@@ -1325,9 +1365,11 @@ def approve(index: object, number: int, actor: str | None, now: str,
             "approval identity (a credential no agent holds) is not granted yet", 403)
     if not actor:
         raise TickRefused("an approval names who approved; sign in through the edge proxy", 403)
-    owner, _, name = ask.repo.partition("/")
-    if owner != decl.org or not _NAME.match(name) or not _SHA40.match(ask.sha):
-        raise TickRefused(f"{ask.repo[:80]} is not a repository in {decl.org}", 400)
+    owner, _, name = listed.repo.partition("/")
+    if owner != decl.org or not _NAME.match(name) or not _SHA40.match(listed.sha):
+        raise TickRefused(f"{listed.repo[:80]} is not a repository in {decl.org}", 400)
+    # Before any read or write: the record is for what the reader saw.
+    ask = _displayed_ask(listed, displayed)
     call = request or _http
     repo_api = f"{decl.api_url.rstrip('/')}/repos/{owner}/{name}"
     try:

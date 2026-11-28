@@ -237,7 +237,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 from ..index.build import now_iso
 
                 act = actions.approve(index, number, actor, now_iso(),
-                                      defer=actions.in_background)
+                                      defer=actions.in_background,
+                                      displayed={k: form.get(k, "") for k in
+                                                 ("repo", "branch", "sha", "lines")})
             else:
                 act = actions.tick(index, number, done, actor, defer=actions.in_background,
                                    choice=form.get("choice") or None,

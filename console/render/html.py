@@ -2838,6 +2838,12 @@ def _action_approval(a: "Action", can_approve: bool) -> str:
         out += (f'<form method="post" action="/actions/{a.number}" class="action-option">'
                 '<input type="hidden" name="done" value="1">'
                 '<input type="hidden" name="flag" value="approve">'
+                # The identity this row shows: the server writes the record
+                # for it only while it is still the listed ask.
+                f'<input type="hidden" name="repo" value="{esc(ask.repo)}">'
+                f'<input type="hidden" name="branch" value="{esc(ask.branch)}">'
+                f'<input type="hidden" name="sha" value="{esc(ask.sha)}">'
+                f'<input type="hidden" name="lines" value="{esc(",".join(map(str, ask.red_lines)))}">'
                 f'<button type="submit" aria-label="Approve {esc(ask.branch)} at {esc(ask.sha[:12])}">'
                 f'Approve {esc(ask.sha[:12])}</button></form>')
     else:

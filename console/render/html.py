@@ -3191,10 +3191,12 @@ def _plain_value(f: Field | None, signed: bool) -> tuple[str, str]:
 
 
 def _plain_table(ents: list[Entity], sec: Mapping[str, object],
-                 pg: dict[str, object] | None) -> str:
+                 pg: dict[str, object] | None, links: Citations | None) -> str:
     """A plain table (`plain: true`): the declared labels as headers, values
     written for a reader, the first column linking each row's own page, and
     no provenance columns (they stay on the row's page)."""
+    from . import markdown
+
     cols = cast("list[str]", sec["columns"])
     labels = cast("dict[str, str]", sec.get("labels") or {})
     signed = set(cast("list[str]", sec.get("signed") or []))
@@ -3206,16 +3208,23 @@ def _plain_table(ents: list[Entity], sec: Mapping[str, object],
         by_name = {f.name: f for f in parse_fields(raw_fields)}
         cells: list[str] = []
         for i, c in enumerate(cols):
-            text, tone = _plain_value(by_name.get(c), c in signed)
-            numeric = by_name.get(c) is not None and _is_num(by_name[c].value)
+            field = by_name.get(c)
+            text, tone = _plain_value(field, c in signed)
+            numeric = field is not None and _is_num(field.value)
             cls = ("num" if numeric else "txt") + tone
-            inner = f'<a href="{esc(e.route)}">{esc(text)}</a>' if i == 0 else esc(text)
+            if i == 0:
+                inner = f'<a href="{esc(e.route)}">{esc(text)}</a>'
+            elif field is not None and field.render is Render.LINK:
+                inner = markdown.link_value(text, links)
+            else:
+                inner = esc(text)
             cells.append(f'<td class="{cls}">{inner}</td>')
         body.append(f"<tr>{''.join(cells)}</tr>")
     total = cast("int", sec["total"])
     more = (f'<p class="list-window">showing {len(ents)} of {total}</p>'
             if total > len(ents) else "")
-    return (f'<div class="table-wrap"><table class="plain"><thead><tr>{head}</tr></thead>'
+    table_class = "plain sticky-first-column" if sec.get("sticky_first_column") else "plain"
+    return (f'<div class="table-wrap"><table class="{table_class}"><thead><tr>{head}</tr></thead>'
             f'<tbody>{"".join(body)}</tbody></table></div>{more}')
 
 
@@ -3234,7 +3243,7 @@ def _page_rows(index: Index, sec: dict, links: Citations | None, pg: dict | None
     cols = sec["columns"]
     if cast("Mapping[str, object]", sec).get("plain"):
         return _plain_table(ents, cast("Mapping[str, object]", sec),
-                            cast("dict[str, object] | None", pg))
+                            cast("dict[str, object] | None", pg), links)
     labels = {r["id"]: r["label"] for r in sec["rows"]}
     tick = sec.get("tick")
     if tick:

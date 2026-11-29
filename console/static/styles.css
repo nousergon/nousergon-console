@@ -419,6 +419,16 @@ table.plain td.num { text-align: right; white-space: nowrap; }
 table.plain td.num-pos { color: var(--good); }
 table.plain td.num-neg { color: var(--bad); }
 
+table.plain.sticky-first-column :is(thead th, tbody td):first-child {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  background: var(--bg);
+  white-space: nowrap;
+}
+table.plain.sticky-first-column thead th { z-index: 2; }
+table.plain.sticky-first-column thead th:first-child { z-index: 3; }
+
 /* The /actions docket uses only the shared theme palette. */
 .decision-project { margin: 1.4rem 0 .6rem; }
 .docket-decision .decision-title, .docket-decision .decision-brief { overflow-wrap: anywhere; }

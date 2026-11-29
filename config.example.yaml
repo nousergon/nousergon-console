@@ -1691,7 +1691,9 @@ home:
 # a table: `sortable: [field, ...]`, fields (from its `fields`) a reader may
 # sort by: `?sort=<field>` or `?sort=-<field>` reorders that table, its column
 # headers link to the other direction, and a `sort` the table does not list
-# leaves its declared `sort` in place. Optional on
+# leaves its declared `sort` in place. A `plain: true` table may also set
+# `sticky_first_column: true` to keep its first field visible when readers
+# scroll sideways. Optional on
 # a chart: `annotations: [{label, select, at, text?}]`, event marks (deploys,
 # promotions, incidents) from rows other adapters mint — `at` is the declared
 # field holding each event's date or instant, `text` the field naming it (else

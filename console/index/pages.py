@@ -222,6 +222,8 @@ class Section:
     #: the row, and no id, state, source, as-of or evidence columns. The
     #: provenance stays one click away on the row's own page.
     plain: bool = False
+    #: plain tables: keep the first column visible as the table scrolls sideways.
+    sticky_first_column: bool = False
     #: plain tables: fields written with a sign and toned as a gain or a
     #: loss (a trade: +891 bought, -88 sold). The sign carries it; the tone
     #: only adds to it.
@@ -419,6 +421,11 @@ def _section(raw: Any, where: str, feeds: set[str] | None,
     where = f"{where} ({kind})"
     title = str(raw.get("title") or "").strip()
     empty = _empty(raw, where)
+    sticky_first_column = raw.get("sticky_first_column", False)
+    if not isinstance(sticky_first_column, bool):
+        raise PagesConfigError(f"{where}: `sticky_first_column` is true or false")
+    if "sticky_first_column" in raw and (kind != "table" or raw.get("plain") is not True):
+        raise PagesConfigError(f"{where}: only a plain table takes `sticky_first_column`")
     if empty is not None and kind == "report":
         raise PagesConfigError(f"{where}: a report section already says \"no report yet\"; "
                                "`empty` is for selector sections")
@@ -548,7 +555,8 @@ def _section(raw: Any, where: str, feeds: set[str] | None,
     return Section(type=kind, title=title, select=select, fields=fields,
                    sort=sort, limit=limit, sort_order=sort_order, empty=empty,
                    annotations=annotations, sortable=sortable, tick=tick, x=x,
-                   y=y, columns=columns, plain=plain, labels=labels, signed=signed)
+                   y=y, columns=columns, plain=plain, labels=labels, signed=signed,
+                   sticky_first_column=sticky_first_column)
 
 
 _WRITE_PATH = re.compile(r"^/[A-Za-z0-9][A-Za-z0-9._~/-]{0,199}$")
@@ -1353,6 +1361,8 @@ def _section_doc(index: Any, s: Section, variables: Mapping[str, str],
         table.sort(key=lambda r: state_rank(r["state"]))  # stable: newest within a state
     if s.plain:
         doc.update(plain=True, labels=dict(s.labels), signed=list(s.signed))
+    if s.sticky_first_column:
+        doc["sticky_first_column"] = True
     doc.update(columns=columns, matched=len(rows), total=len(table),
                rows=table[:s.limit], outside_range=len(rows) - len(in_range))
     if s.tick is not None:

@@ -586,6 +586,54 @@ def test_sortable_headers_link_to_the_other_direction_and_keep_the_page_state():
     assert '<input type="hidden" name="sort" value="mtd">' in html
 
 
+def test_plain_table_can_keep_its_first_column_visible_when_scrolling():
+    table = {**SORTABLE["cost"]["sections"][0], "plain": True}
+    decl = {"cost": {**DECL["cost"], "sections": [
+        {**table, "sticky_first_column": True},
+        {**table, "sticky_first_column": False},
+    ]}}
+    idx = _index(decl)
+
+    pinned, ordinary = _page(idx)["sections"]
+    assert pinned["sticky_first_column"] is True
+    assert "sticky_first_column" not in ordinary
+    html = _html(idx, resolve("/page/cost", ""))
+    assert '<div class="table-scroll"><table class="plain sticky-first-column">' in html
+    assert '<div class="table-scroll"><table class="plain">' in html
+
+
+def test_plain_table_links_fields_declared_as_links():
+    table = {**SORTABLE["cost"]["sections"][0], "plain": True,
+             "fields": ["mtd", "reference"], "sortable": ["mtd"]}
+    decl = {"cost": {**DECL["cost"], "sections": [table]}}
+    good = _spend("good", State.HEALTHY, 1, NOW.isoformat())
+    unsafe = _spend("unsafe", State.HEALTHY, 2, NOW.isoformat())
+    good.detail["fields"]["reference"] = {"render": "link", "value": "https://example.org/records/2"}
+    unsafe.detail["fields"]["reference"] = {"render": "link", "value": "javascript:alert(1)"}
+    idx = Index()
+    idx.add_result(AdapterResult(name="fixture", status=AdapterStatus.OK,
+                                 claim_class=ClaimClass.OBSERVATION, entities=(good, unsafe)))
+    pages.attach(idx, pages.parse(decl))
+    idx.finalize()
+
+    html = _html(idx, resolve("/page/cost", ""))
+    assert '<td class="txt"><a href="https://example.org/records/2"' in html
+    assert "javascript:alert(1)" in html
+    assert 'href="javascript:alert(1)"' not in html
+
+
+@pytest.mark.parametrize("section, message", [
+    ({"type": "table", "plain": True, "sticky_first_column": "true"}, "true or false"),
+    ({"type": "table", "sticky_first_column": True}, "only a plain table"),
+    ({"type": "text", "sticky_first_column": True}, "only a plain table"),
+])
+def test_sticky_first_column_rejects_malformed_or_unhandled_config(section, message):
+    section = {"title": "x", "fields": ["mtd"], "body": "text",
+               "select": {"facets": {"meter": "spend"}}, **section}
+    with pytest.raises(pages.PagesConfigError, match=message):
+        pages.parse({"p": {"title": "t", "question": "q", "sections": [section]}})
+
+
 @pytest.mark.parametrize("section, message", [
     ({"type": "chart", "title": "x", "fields": ["s3"], "sortable": ["s3"],
       "select": {"facets": {"a": "b"}}}, "only a table"),

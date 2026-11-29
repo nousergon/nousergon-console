@@ -421,10 +421,11 @@ def _section(raw: Any, where: str, feeds: set[str] | None,
     where = f"{where} ({kind})"
     title = str(raw.get("title") or "").strip()
     empty = _empty(raw, where)
-    sticky_first_column = raw.get("sticky_first_column", False)
+    spec = cast("Mapping[str, object]", raw)
+    sticky_first_column = spec.get("sticky_first_column", False)
     if not isinstance(sticky_first_column, bool):
         raise PagesConfigError(f"{where}: `sticky_first_column` is true or false")
-    if "sticky_first_column" in raw and (kind != "table" or raw.get("plain") is not True):
+    if "sticky_first_column" in spec and (kind != "table" or spec.get("plain") is not True):
         raise PagesConfigError(f"{where}: only a plain table takes `sticky_first_column`")
     if empty is not None and kind == "report":
         raise PagesConfigError(f"{where}: a report section already says \"no report yet\"; "
@@ -474,7 +475,6 @@ def _section(raw: Any, where: str, feeds: set[str] | None,
         return _posts(cast("Mapping[str, object]", raw), where, title, select, empty)
     if "act" in raw:
         raise PagesConfigError(f"{where}: only a decisions section takes `act`")
-    spec = cast("Mapping[str, object]", raw)
     plain: object = spec.get("plain", False)
     if not isinstance(plain, bool):
         raise PagesConfigError(f"{where}: `plain` is true or false")

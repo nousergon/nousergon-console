@@ -698,6 +698,10 @@ def pull_requests(body: str | None) -> tuple[tuple[str, str], ...]:
 
 
 _OPTIONS_HEAD = re.compile(r"^\s*\*\*Options:?\*\*:?\s*(?P<rest>.*)$", re.MULTILINE)
+#: A Markdown heading form (``## Options``) that filers also write, its options
+#: as bullets such as ``- **A.** text`` (alpha-engine-config-I14536, -I14318
+#: sat in "Decisions that need fixing" with no buttons until this was read).
+_OPTIONS_HEADING = re.compile(r"^\s*#{1,6}\s*Options:?\s*$", re.MULTILINE)
 #: The form the fleet's filers are told to write. Tried first and alone, so a
 #: body that parsed before a looser form was accepted parses exactly as it did.
 _OPTION_STRICT = re.compile(r"(?:^|\s)(?P<l>[A-H])\)\s+")
@@ -725,6 +729,20 @@ OPTION_CHARS = 200
 def _options_paragraph(body: str, m: re.Match[str]) -> str:
     """The Options header's own line plus every following line up to a blank
     line or the next bold heading (options may sit on one line or as bullets)."""
+    if m.re is _OPTIONS_HEADING:
+        # Heading form: blank lines may follow the heading; the block ends at
+        # the first blank line after an option, or the next heading. Bold
+        # markers are dropped so ``**A.**`` reads as an ``A.`` marker.
+        para = ""
+        for line in body[m.end():].splitlines():
+            if not line.strip():
+                if para:
+                    break
+                continue
+            if line.lstrip().startswith("#"):
+                break
+            para += " " + line.strip().replace("**", "")
+        return para.strip()
     para = m.group("rest")
     # splitlines()[0] is the rest of the header's own line, already in `para`.
     for line in body[m.end():].splitlines()[1:]:
@@ -734,12 +752,17 @@ def _options_paragraph(body: str, m: re.Match[str]) -> str:
     return para
 
 
+def _options_head(body: str) -> re.Match[str] | None:
+    """The bold ``**Options:**`` label, else a ``## Options`` heading."""
+    return _OPTIONS_HEAD.search(body) or _OPTIONS_HEADING.search(body)
+
+
 def options(body: str | None) -> tuple[tuple[str, str], ...]:
     """The lettered choices of an issue that asks for a ruling: the
     ``**Options:** A) ... B) ...`` paragraph the fleet's filers write. Empty
     when there is none, or fewer than two, or the letters are not A, B, C...
     in order (a stray "A)" in prose is not a choice)."""
-    m = _OPTIONS_HEAD.search(body or "")
+    m = _options_head(body or "")
     if not m:
         return ()
     para = _options_paragraph(body or "", m)
@@ -763,7 +786,7 @@ def recommended(body: str | None) -> str | None:
     m = _RECOMMEND.search(body or "")
     if m:
         return m.group("l").upper()
-    m = _OPTIONS_HEAD.search(body or "")
+    m = _options_head(body or "")
     if not m:
         return None
     para = _options_paragraph(body or "", m)

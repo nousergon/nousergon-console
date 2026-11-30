@@ -347,6 +347,7 @@ tr.tick-arrived > td { background: var(--off); transition: background 1.5s; }
 article.decision { border: 1px solid var(--border); border-radius: .6rem; background: var(--surface);
   padding: .9rem 1rem; margin: 0 0 1rem; max-width: 52rem; }
 .decision-title { font-size: 1.05rem; margin: 0 0 .2rem; line-height: 1.35; }
+.decision-ask { margin: .6rem 0 0; font-weight: 600; line-height: 1.4; }
 .decision-brief { margin: .6rem 0 .4rem; line-height: 1.5; }
 .decision-links { margin: .3rem 0 .7rem; font-size: .9rem; overflow-wrap: anywhere; }
 .decision-options { display: flex; flex-direction: column; gap: .45rem; }

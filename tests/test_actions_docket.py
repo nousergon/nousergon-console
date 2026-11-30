@@ -41,7 +41,7 @@ def test_what_this_is():
     assert actions.what_this_is(None) == ''
 
 
-OPTIONS = '\n\n**Options:** A) My pick: Ship — reversible B) Other: Wait — more evidence\n\n**Recommendation:** A — reversible.'
+OPTIONS = '\n\n**Ask:** Ship it now?\n\n**Options:** A) My pick: Ship — reversible B) Other: Wait — more evidence\n\n**Recommendation:** A — reversible.'
 
 
 def test_groups_preserve_listing_order_with_other_last():

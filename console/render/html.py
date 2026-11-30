@@ -2773,7 +2773,10 @@ def _decision_card(a: "Action", writable: bool, today: str,
             f'{"within 3 days" if state == "soon" else state}</span>' if state else "")
     head = (f'<h4 class="decision-title"><a href="{esc(a.url)}">{esc(a.title)}</a></h4>'
             f'{chip}<div class="muted">{esc(a.ref)} · opened {as_of_html(a.created_at)}</div>')
-    body = f'<p class="decision-brief">{esc(a.what or a.summary)}</p>'
+    # Brian 2026-11-30: the question first, in the filer's plain words; the
+    # context paragraph only after it.
+    body = ((f'<p class="decision-ask">{esc(a.ask.replace("`", ""))}</p>' if a.ask else "")
+            + f'<p class="decision-brief">{esc(a.what or a.summary)}</p>')
     opts: list[str] = []
     for letter, text in a.options:
         rec = letter == a.recommended
@@ -3006,9 +3009,11 @@ def actions_page(index: Index, notice: str | None = None) -> str:
                 body += '<p class="absent">Nothing to do.</p>'
             if fixing:
                 body += ('<section class="actions-fixing">'
-                         '<h2>Decisions that need fixing</h2><ul>'
+                         '<h2>Decisions agents are rewriting</h2>'
+                         '<p class="muted">Not yours yet: each is missing what a decision needs '
+                         'to read at a glance. Agents rewrite it, then it moves up to Decisions.</p><ul>'
                          + "".join(f'<li><a href="{esc(a.url)}">{esc(a.ref)}: {esc(a.title)}</a>'
-                                   ' — no Options block</li>' for a in fixing)
+                                   f' — {esc("; ".join(a.plain_faults))}</li>' for a in fixing)
                          + '</ul></section>')
             if waiting:
                 body += ('<details class="actions-waiting"><summary><h2>With agents · '

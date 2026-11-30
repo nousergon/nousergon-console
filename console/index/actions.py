@@ -229,6 +229,18 @@ class Action:
     #: Decision-only projections; command and archive timing stay unchanged.
     decision_date: str | None = None
     what: str = ""
+    #: The one question a decision asks, as the filer wrote it on its
+    #: ``**Ask:**`` line (`ask`); empty when there is none.
+    ask: str = ""
+
+    @property
+    def plain_faults(self) -> tuple[str, ...]:
+        """Why a decision is not yet readable on the page (Brian 2026-11-30:
+        "i can't read the decisions ... these should be rephrased more
+        clearly"). Empty when it is: a short plain Ask, short plain options,
+        and a recommendation. A decision with faults is shown apart, as
+        agent work, until it is rewritten (`plain_faults_of`)."""
+        return plain_faults_of(self.ask, self.options, self.recommended)
 
     @property
     def project(self) -> str:
@@ -296,7 +308,7 @@ class Listing:
     def decisions(self) -> tuple[Action, ...]:
         """To do and asking for a ruling: pick one of its lettered options
         (Brian 2026-11-11: decision cards first, then commands and PRs)."""
-        return tuple(a for a in self.todo if a.options)
+        return tuple(a for a in self.todo if a.options and not a.plain_faults)
 
     @property
     def decision_groups(self) -> tuple[tuple[str, tuple[Action, ...]], ...]:
@@ -320,7 +332,8 @@ class Listing:
     def needs_fixing(self) -> tuple[Action, ...]:
         """Unresolved decision gates with no choices, visible for repair."""
         return tuple(a for a in self.todo
-                     if "gate:decision" in a.labels and not a.options
+                     if ("gate:decision" in a.labels or a.options)
+                     and (not a.options or a.plain_faults)
                      and "needs-agent" not in a.labels and "operator-done" not in a.labels)
 
     @property
@@ -797,6 +810,49 @@ def recommended(body: str | None) -> str | None:
     return hits[0] if len(hits) == 1 else None
 
 
+#: The most a decision's Ask and each option may run and still read at a
+#: glance on a card (Brian 2026-11-30). Longer text is context, which belongs
+#: in the issue body, not on a button.
+ASK_CHARS = 200
+PLAIN_OPTION_CHARS = 160
+#: Code on a card: a backtick, a snake_case name or a dotted call. A reader
+#: deciding from the page should never need to know what one means.
+_CODE_NAME = re.compile(r"`|\b[A-Za-z0-9]+_[A-Za-z0-9_]+\b|\b[a-z]+\.[a-z_]+\(")
+
+
+def ask(body: str | None) -> str:
+    """The ``**Ask:**`` line: the one question a decision asks, with link
+    targets and bold dropped but code marks kept (`plain_faults_of` reads
+    them)."""
+    text = _field(str(body or ""), "Ask")
+    if not text:
+        return ""
+    text = _MD_LINK.sub(lambda m: m.group("t"), text).replace("**", "")
+    return " ".join(text.split())
+
+
+def plain_faults_of(ask_text: str, opts: tuple[tuple[str, str], ...],
+                    rec: str | None) -> tuple[str, ...]:
+    """Each reason a decision card would not read plainly, in reading order."""
+    if not opts:
+        return ("no options to choose from",)
+    out: list[str] = []
+    if not ask_text:
+        out.append("no Ask line saying, in plain words, what is being decided")
+    elif len(ask_text) > ASK_CHARS:
+        out.append(f"the Ask runs over {ASK_CHARS} characters")
+    elif _CODE_NAME.search(ask_text):
+        out.append("the Ask uses code names")
+    for letter, text in opts:
+        if len(text) > PLAIN_OPTION_CHARS or text.endswith("…"):
+            out.append(f"option {letter} runs over {PLAIN_OPTION_CHARS} characters")
+        elif _CODE_NAME.search(text):
+            out.append(f"option {letter} uses code names")
+    if rec is None or rec not in dict(opts):
+        out.append("no recommended option")
+    return tuple(out)
+
+
 #: The most a brief shows: four sentences is about this long.
 BRIEF_CHARS = 700
 _FIELD = r"^\s*(?:\*\*{name}:?\*\*:?|#+\s*{name}\s*$)\s*(?P<rest>.*)$"
@@ -889,6 +945,7 @@ def _action(decl: Declaration, issue: Mapping[str, Any]) -> Action:
         summary=summary(issue.get("body")),
         decision_date=decision_due(issue.get("body")),
         what=what_this_is(issue.get("body")),
+        ask=ask(issue.get("body")),
         created_at=issue.get("created_at"), updated_at=issue.get("updated_at"),
         **dict(zip(("due", "due_source", "when"),
                    timing(issue.get("body"), issue.get("milestone")))),
@@ -992,6 +1049,7 @@ def _comment_options(decl: Declaration, actions: list[Action], call: Request,
                 text, declared = brief(body)
                 out[a.number] = replace(
                     a, options=opts, recommended=recommended(body), rec_reason=rec_reason(body),
+                    ask=ask(body) or a.ask,
                     brief=text if declared else a.brief,
                     brief_declared=declared or a.brief_declared,
                     links=links(body) or a.links)

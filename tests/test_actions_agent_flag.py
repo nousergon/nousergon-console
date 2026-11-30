@@ -24,7 +24,7 @@ AGENT = {**DECL, "agent_label": "needs-agent"}
 def _agent_index(issues=None):
     return _index(AGENT, issues if issues is not None else [
         _issue(1, "Merge ops#2324", body="Merge https://github.com/acme/ops/pull/2324 now."),
-        _issue(2, "Rule on it", body="**Options:**\nA) yes\nB) no\n"),
+        _issue(2, "Rule on it", body="**Ask:** Rule on it?\n\n**Options:**\nA) yes\nB) no\n\n**Recommendation:** A\n"),
         _issue(4, "Already sent back", labels=("gate:operator", "needs-agent"),
                body="Merge https://github.com/acme/ops/pull/9."),
     ])

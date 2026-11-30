@@ -117,7 +117,7 @@ def test_the_json_payload_carries_the_cards() -> None:
 # console page alone"). The buttons are /actions' own: same card, same bar,
 # same POST to the issue.
 
-OPTIONS = ("Pick one.\n\n**Options:** A) My pick: Ship — reversible "
+OPTIONS = ("Pick one.\n\n**Ask:** Ship it now?\n\n**Options:** A) My pick: Ship — reversible "
            "B) Other: Wait — more evidence\n\n**Recommendation:** A — reversible.")
 
 

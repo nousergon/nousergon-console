@@ -780,8 +780,9 @@ def test_options_are_read_from_a_bulleted_or_inline_options_paragraph():
 
 def test_options_are_read_from_a_markdown_options_heading():
     # alpha-engine-config-I14536 / -I14318: a "## Options" heading with bold
-    # bullet letters left a real ruling in "Decisions that need fixing".
-    body = ("## Context\nwhy\n\n## Options\n\n"
+    # bullet letters left a real ruling in "Decisions agents are rewriting".
+    body = ("**Ask:** Should a waiting label hold the change?\n\n**Recommendation:** B\n\n"
+            "## Context\nwhy\n\n## Options\n\n"
             "- **A. Keep as is (recommended).** Nothing changes.\n"
             "- **B.** Drop the label.\n\n"
             "B removes a hold, so Brian decides.\n\n## Done when\nx")
@@ -905,6 +906,8 @@ _BRIEFED = """Context the filer wrote.
 
 **Links:** [the incident](https://example.test/inc) https://example.test/runbook
 
+**Ask:** Should the trader retry once before paging?
+
 **Options:**
 - A) Keep paging.
 - B) Retry once, then page.
@@ -960,7 +963,7 @@ def test_a_tick_made_while_a_rebuild_reads_is_not_undone_by_it():
     ("(a)", "(b)"), ("A.", "B."), ("a.", "b."),
 ])
 def test_option_marker_forms_normalize_buttons_and_rulings(first, second):
-    body = f"**Options:** {first} Ship it {second} Leave it (recommended)"
+    body = f"**Ask:** Ship it?\n\n**Options:** {first} Ship it {second} Leave it (recommended)"
     assert actions.options(body) == (("A", "Ship it"), ("B", "Leave it"))
     assert actions.recommended(body) == "B"
     idx, _ = _index(issues=[_issue(7, labels=("gate:decision",), body=body)])
@@ -987,11 +990,11 @@ def test_malformed_decision_is_visible_and_counted(body):
     page = render_html.actions_page(idx)
     start = page.index('<section class="actions-fixing">')
     section = page[start:page.index('</section>', start)]
-    assert "Decisions that need fixing" in section
+    assert "Decisions agents are rewriting" in section
     assert 'href="https://example.test/7"' in section
-    assert "no Options block" in section
+    assert "no options to choose from" in section
     assert "<details" not in section
-    assert page.index("Decisions that need fixing") < page.index("With agents")
+    assert page.index("Decisions agents are rewriting") < page.index("With agents")
     assert "2 decisions · 1 needs fixing" in page
     assert actions.as_json(found)["needs_fixing"] == 1
 
@@ -1003,7 +1006,7 @@ def test_malformed_decisions_already_handed_off_are_not_needs_fixing(label):
     found = actions.listing(idx)
     assert not found.needs_fixing
     page = render_html.actions_page(idx)
-    assert "Decisions that need fixing" not in page
+    assert "Decisions agents are rewriting" not in page
     if label == "needs-agent":
         assert [a.number for a in found.not_ready] == [7]
         assert page.index("With agents") < page.index('<tr id="a7"')
@@ -1139,3 +1142,42 @@ def test_a_well_formed_empty_waiting_record_is_empty_without_an_error():
     found = _waiting_found('{"rows": [], "errors": []}')
     assert found.waiting == () and found.waiting_error is None
     assert "could not read" not in _waiting_section(found)
+
+
+# ------------------------------------------- plain decisions (2026-11-30) ---
+# Brian: "i can't read the decisions in console/actions. these should be
+# rephrased more clearly!" A decision reaches his list only when it reads at a
+# glance; otherwise it is shown apart, with the reasons, as agent work.
+
+_PLAIN = ("**Ask:** Should a waiting label hold finished work for you?\n\n"
+          "**Options:** A) Keep holding it. B) Let it merge once the wait clears.\n\n"
+          "**Recommendation:** B — the wait still blocks on its own.")
+
+
+def test_a_plain_decision_reaches_the_list_with_its_question_first():
+    idx, _ = _index(issues=[_issue(7, labels=("gate:decision",), body=_PLAIN)])
+    found = actions.listing(idx)
+    assert [a.number for a in found.decisions] == [7] and not found.needs_fixing
+    page = render_html.actions_page(idx)
+    card = page[page.index('<article id="a7"'):page.index("</article>")]
+    assert card.index('class="decision-ask"') < card.index('class="decision-options"')
+    assert "Should a waiting label hold finished work for you?" in card
+
+
+@pytest.mark.parametrize("body,fault", [
+    (_PLAIN.replace("**Ask:** Should a waiting label hold finished work for you?\n\n", ""),
+     "no Ask line"),
+    (_PLAIN.replace("Should a waiting label", "Should `gate:dependency`"), "the Ask uses code names"),
+    (_PLAIN.replace("Keep holding it.", "Keep `red_line` as is."), "option A uses code names"),
+    (_PLAIN.replace("Keep holding it.", "Keep holding it " + "and more " * 25 + "."),
+     "option A runs over 160 characters"),
+    (_PLAIN.replace("\n\n**Recommendation:** B — the wait still blocks on its own.", ""),
+     "no recommended option"),
+])
+def test_an_unreadable_decision_is_shown_apart_with_its_reason(body, fault):
+    idx, _ = _index(issues=[_issue(7, labels=("gate:decision",), body=body)])
+    found = actions.listing(idx)
+    assert not found.decisions and [a.number for a in found.needs_fixing] == [7]
+    page = render_html.actions_page(idx)
+    assert "Decisions agents are rewriting" in page and fault in page
+    assert 'name="choice"' not in page

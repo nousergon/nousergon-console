@@ -778,6 +778,21 @@ def test_options_are_read_from_a_bulleted_or_inline_options_paragraph():
     assert actions.recommended(inline) == "B"
 
 
+def test_options_are_read_from_a_markdown_options_heading():
+    # alpha-engine-config-I14536 / -I14318: a "## Options" heading with bold
+    # bullet letters left a real ruling in "Decisions that need fixing".
+    body = ("## Context\nwhy\n\n## Options\n\n"
+            "- **A. Keep as is (recommended).** Nothing changes.\n"
+            "- **B.** Drop the label.\n\n"
+            "B removes a hold, so Brian decides.\n\n## Done when\nx")
+    assert actions.options(body) == (("A", "Keep as is (recommended). Nothing changes"),
+                                     ("B", "Drop the label"))
+    assert actions.options("## Options\n\n- **A.** only\n") == ()
+    idx, _ = _index(issues=[_issue(7, body=body, labels=["gate:decision"])])
+    found = actions.listing(idx)
+    assert [a.number for a in found.decisions] == [7] and not found.needs_fixing
+
+
 def test_prose_with_a_stray_letter_is_not_a_choice():
     assert actions.options("We chose A) earlier.") == ()
     assert actions.options("**Options:** B) only\n") == ()

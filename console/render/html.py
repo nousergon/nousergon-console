@@ -2655,6 +2655,14 @@ def _action_due(a: "Action", today: str) -> str:
 _ANY_TIME = '<em class="absent">any time</em>'
 
 
+def _ask_html(text: str, org: str) -> str:
+    """An Ask with every target it names (a PR, an issue, a page) as a link."""
+    from ..index.actions import ask_segments
+
+    return "".join(f'<a href="{esc(u)}">{esc(t)}</a>' if u else esc(t)
+                   for t, u in ask_segments(text.replace("`", ""), org))
+
+
 def _action_row(a: "Action", decl: "ActionsDeclaration", writable: bool, today: str) -> str:
     """One action as a table row: the tick, the ask (title linking its PR when
     it has one, then its first paragraph and its command), when it is due, any bound on when it may
@@ -2719,7 +2727,7 @@ def _action_row(a: "Action", decl: "ActionsDeclaration", writable: bool, today: 
             f"<td>{title}"
             # The filer's Ask, as written, first: the plain summary drops "#"
             # from refs like ops#2663 (Brian 2026-12-01).
-            + (f'<div class="action-ask">{esc(a.ask.replace("`", ""))}</div>' if a.ask
+            + (f'<div class="action-ask">{_ask_html(a.ask, decl.org)}</div>' if a.ask
                else f'<div class="muted">{esc(a.summary)}</div>' if a.summary else "")
             + ask + status + "</td>"
             f"<td>{_action_due(a, today)}</td>"
@@ -2780,7 +2788,8 @@ def _decision_card(a: "Action", writable: bool, today: str,
             f'{chip}<div class="muted">{esc(a.ref)} · opened {as_of_html(a.created_at)}</div>')
     # Brian 2026-11-30: the question first, in the filer's plain words; the
     # context paragraph only after it.
-    body = ((f'<p class="decision-ask">{esc(a.ask.replace("`", ""))}</p>' if a.ask else "")
+    body = ((f'<p class="decision-ask">{_ask_html(a.ask, decl.org if decl else "nousergon")}</p>'
+             if a.ask else "")
             + f'<p class="decision-brief">{esc(a.what or a.summary)}</p>')
     opts: list[str] = []
     for letter, text in a.options:

@@ -2711,11 +2711,16 @@ def _action_row(a: "Action", decl: "ActionsDeclaration", writable: bool, today: 
         parts.append("pick an option")
     if a.approval:
         parts.append(f"approve red line {', '.join(map(str, a.approval.red_lines))}")
+    if not parts and a.ask:
+        parts.append("do the ask, then tick")
     what = " · ".join(parts) or "step"
     return (f'<tr id="a{a.number}" class="action{" action-done" if checked else ""}">'
             f'<td class="action-cell">{control}{_agent_flag(a, decl, writable)}</td>'
             f"<td>{title}"
-            + (f'<div class="muted">{esc(a.summary)}</div>' if a.summary else "")
+            # The filer's Ask, as written, first: the plain summary drops "#"
+            # from refs like ops#2663 (Brian 2026-12-01).
+            + (f'<div class="action-ask">{esc(a.ask.replace("`", ""))}</div>' if a.ask
+               else f'<div class="muted">{esc(a.summary)}</div>' if a.summary else "")
             + ask + status + "</td>"
             f"<td>{_action_due(a, today)}</td>"
             f"<td>{esc(a.when) if a.when else _ANY_TIME}</td>"
@@ -2935,7 +2940,13 @@ def _waiting_section(found: "Listing") -> str:
     out = '<section class="actions-reach"><h2>Waiting to reach you</h2>'
     if found.waiting_error:
         return out + f'<p class="state-MISSED">could not read the waiting list: {esc(found.waiting_error)}</p></section>'
-    out += "".join(f'<p class="state-MISSED">could not read: {esc(e)}</p>' for e in found.waiting_errors)
+    # Read failures are agent work, not Brian's: one line, details folded.
+    if found.waiting_errors:
+        errs = list(found.waiting_errors)
+        out += (f'<details class="reach-errors"><summary class="state-MISSED">'
+                f'{len(errs)} PR{"s" if len(errs) != 1 else ""} could not be read (agent work, '
+                'nothing for you)</summary><ul>'
+                + "".join(f'<li>{esc(e)}</li>' for e in errs) + '</ul></details>')
     if not found.waiting:
         return out + "</section>"
     rows = ""

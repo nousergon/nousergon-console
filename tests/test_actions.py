@@ -1068,7 +1068,7 @@ def test_waiting_list_is_read_and_rendered_and_a_missing_one_is_an_error():
     found, _ = actions.read(d, "2026-11-04T12:00:00Z", request=host)
     html = _waiting_section(found)
     assert "Waiting to reach you" in html and "no review verdict at the current head" in html
-    assert "could not read: acme/bad" in html
+    assert "1 PR could not be read" in html and "acme/bad" in html
     missing, _ = actions.read(d, "2026-11-04T12:00:00Z", request=lambda *a: [])
     assert "could not read the waiting list" in _waiting_section(missing)
 
@@ -1181,3 +1181,18 @@ def test_an_unreadable_decision_is_shown_apart_with_its_reason(body, fault):
     page = render_html.actions_page(idx)
     assert "Decisions agents are rewriting" in page and fault in page
     assert 'name="choice"' not in page
+
+
+def test_an_operator_ask_with_an_ask_line_is_on_the_to_do_list():
+    """Brian 2026-12-01: every ask for him belongs on /actions. aec#15043 ("Close
+    ops#2663 unmerged") had an Ask line but no command, PR or options, so it sat
+    under "With agents" and he saw "Nothing to do"."""
+    body = "**Ask:** Close ops#2663 without merging.\n\nOwner: cipher813\nDue: 2026-12-02"
+    idx, _ = _index(issues=[_issue(5, labels=("gate:operator",), body=body)])
+    found = actions.listing(idx)
+    assert [a.number for a in found.steps] == [5] and not found.not_ready
+    page = render_html.actions_page(idx)
+    assert "Nothing to do." not in page and "Close ops#2663 without merging." in page
+    # Without an Ask line it still waits with the agents.
+    idx, _ = _index(issues=[_issue(6, labels=("gate:operator",), body="Notes only.")])
+    assert [a.number for a in actions.listing(idx).not_ready] == [6]

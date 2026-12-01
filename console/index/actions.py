@@ -255,7 +255,11 @@ class Action:
         run, or options to pick (Brian 2026-11-11: a row with none of these
         gave him nothing to do)."""
         return bool(self.commands or self.options or self.prs_to_merge or self.approval
-                    or (self.pr_url and self.pr_state not in _SETTLED))
+                    or (self.pr_url and self.pr_state not in _SETTLED)
+                    # Brian 2026-12-01: every ask for him is on this page. A plain
+                    # ``**Ask:**`` line on a gate:operator issue IS the step (close
+                    # a PR, press buttons on a page); its done box clears it.
+                    or (bool(self.ask) and "gate:operator" in self.labels))
 
     @property
     def prs_to_merge(self) -> tuple[tuple[str, str, str | None], ...]:

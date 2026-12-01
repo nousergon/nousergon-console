@@ -1335,6 +1335,35 @@ def listing(index: Any) -> Listing | None:
     return found
 
 
+#: How old the list may be when the page is opened before it is re-read from
+#: the tracker (Brian 2026-12-01: a decision filed at 19:53Z was not on the
+#: page at 19:55Z; the whole index rebuilds only every few minutes).
+LIVE_READ_SECONDS = 60.0
+_LIVE_LOCK = threading.Lock()
+
+
+def refresh_if_old(index: object, request: Request | None = None,
+                   max_age: float = LIVE_READ_SECONDS) -> None:
+    """Re-read the tracker for the actions list alone when the one in `index`
+    is older than `max_age` seconds, so a new ask shows within a minute. One
+    reader at a time; a failed read keeps the list it had (the page already
+    says how old it is)."""
+    found: Listing | None = getattr(index, _ATTR, None)
+    if found is None or time.monotonic() - found.read_started < max_age:
+        return
+    if not _LIVE_LOCK.acquire(blocking=False):
+        return  # another request is re-reading; this one shows what is there
+    try:
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        fresh, result = read(found.declaration, now, request=request)
+        if result.status == AdapterStatus.OK and not fresh.error:
+            attach(index, fresh)
+    except Exception:  # noqa: BLE001 - the cached list stays; the next view retries
+        _LOG.warning("live actions read failed", exc_info=True)
+    finally:
+        _LIVE_LOCK.release()
+
+
 # ------------------------------------------------------------------ write ---
 
 class TickRefused(Exception):

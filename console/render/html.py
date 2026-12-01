@@ -2655,7 +2655,8 @@ def _action_due(a: "Action", today: str) -> str:
 _ANY_TIME = '<em class="absent">any time</em>'
 
 
-def _action_row(a: "Action", decl: "ActionsDeclaration", writable: bool, today: str) -> str:
+def _action_row(a: "Action", decl: "ActionsDeclaration", writable: bool, today: str,
+                links: Citations | None = None) -> str:
     """One action as a table row: the tick, the ask (title linking its PR when
     it has one, then its first paragraph and its command), when it is due, any bound on when it may
     happen, and how long it has waited. The tick is a form POST, so it works
@@ -2719,7 +2720,7 @@ def _action_row(a: "Action", decl: "ActionsDeclaration", writable: bool, today: 
             f"<td>{title}"
             # The filer's Ask, as written, first: the plain summary drops "#"
             # from refs like ops#2663 (Brian 2026-12-01).
-            + (f'<div class="action-ask">{esc(a.ask.replace("`", ""))}</div>' if a.ask
+            + (f'<div class="action-ask">{_ask_html(a.ask, links)}</div>' if a.ask
                else f'<div class="muted">{esc(a.summary)}</div>' if a.summary else "")
             + ask + status + "</td>"
             f"<td>{_action_due(a, today)}</td>"
@@ -2769,7 +2770,8 @@ def _action_options(a: "Action", writable: bool) -> str:
 
 
 def _decision_card(a: "Action", writable: bool, today: str,
-                   decl: "ActionsDeclaration | None" = None) -> str:
+                   decl: "ActionsDeclaration | None" = None,
+                   links: Citations | None = None) -> str:
     """A docket item. Option forms retain the non-script individual POST path."""
     from ..index.actions import due_class, option_card
 
@@ -2780,7 +2782,7 @@ def _decision_card(a: "Action", writable: bool, today: str,
             f'{chip}<div class="muted">{esc(a.ref)} · opened {as_of_html(a.created_at)}</div>')
     # Brian 2026-11-30: the question first, in the filer's plain words; the
     # context paragraph only after it.
-    body = ((f'<p class="decision-ask">{esc(a.ask.replace("`", ""))}</p>' if a.ask else "")
+    body = ((f'<p class="decision-ask">{_ask_html(a.ask, links)}</p>' if a.ask else "")
             + f'<p class="decision-brief">{esc(a.what or a.summary)}</p>')
     opts: list[str] = []
     for letter, text in a.options:
@@ -2895,10 +2897,19 @@ def _login_note(cmd: str) -> str:
     return (f'<div class="muted">If a browser sign-in opens: {esc(" · ".join(names))}.</div>')
 
 
-def _actions_table(rows: "Sequence[Action]", decl: "ActionsDeclaration", today: str) -> str:
+def _ask_html(ask: str, links: Citations | None) -> str:
+    """The filer's Ask with every cited PR or issue and every URL a link
+    (Brian 2026-12-01: "the actions should have links to the files i need to
+    do something about"), by the declared `citations:` block."""
+    from . import markdown
+    return markdown.link_text(ask.replace("`", ""), links)
+
+
+def _actions_table(rows: "Sequence[Action]", decl: "ActionsDeclaration", today: str,
+                   links: Citations | None = None) -> str:
     return ('<table class="actions"><thead><tr><th aria-label="done"></th><th>action</th>'
             '<th>due</th><th>when it can happen</th><th>what · opened</th></tr></thead><tbody>'
-            + "".join(_action_row(a, decl, decl.writable, today) for a in rows)
+            + "".join(_action_row(a, decl, decl.writable, today, links) for a in rows)
             + "</tbody></table>")
 
 
@@ -2910,7 +2921,8 @@ def action_row(index: Index, number: int) -> str:
     found = actions.listing(index)
     a = next(a for a in found.actions if a.number == number)
     decl = found.declaration
-    return _action_row(a, decl, decl.writable, render_now().date().isoformat())
+    return _action_row(a, decl, decl.writable, render_now().date().isoformat(),
+                       citations.declared(index))
 
 
 def action_section(index: Index, a: "Action") -> str:
@@ -2973,6 +2985,7 @@ def actions_page(index: Index, notice: str | None = None) -> str:
     from ..index import actions
 
     found = actions.listing(index)
+    links = citations.declared(index)
     if found is None:
         body = ('<p class="absent">no actions are declared — the `actions:` '
                 'config block is empty</p>')
@@ -3010,12 +3023,12 @@ def actions_page(index: Index, notice: str | None = None) -> str:
                          '<p class="muted">Select options, then submit the decisions below.</p>'
                          '<noscript>Without JavaScript, each option submits its own ruling.</noscript>'
                          + "".join(f'<section class="decision-group"><h3 class="decision-project">{esc(name)}</h3>'
-                                   + "".join(_decision_card(a, decl.writable, today, decl) for a in rows)
+                                   + "".join(_decision_card(a, decl.writable, today, decl, links) for a in rows)
                                    + '</section>' for name, rows in found.decision_groups)
                          + '</section>')
             if steps:
                 body += ("<h2>Commands and PRs</h2>"
-                         + _actions_table(steps, decl, today))
+                         + _actions_table(steps, decl, today, links))
             if not decisions and not steps and not fixing:
                 body += '<p class="absent">Nothing to do.</p>'
             if fixing:
@@ -3032,12 +3045,12 @@ def actions_page(index: Index, notice: str | None = None) -> str:
                          '<p class="muted">Nothing for you here: either no command, PR or '
                          'options yet, or you sent it back with "needs an agent". Agents work '
                          'these until each needs one specific step from you, then it moves up.</p>'
-                         + _actions_table(waiting, decl, today) + "</details>")
+                         + _actions_table(waiting, decl, today, links) + "</details>")
             # Brian 2026-11-05: the list is actionable only; everything else
             # is an archive, ticked.
             if done:
                 body += ('<details class="actions-done"><summary><h2>Done · '
-                         f'{len(done)}</h2></summary>' + _actions_table(done, decl, today)
+                         f'{len(done)}</h2></summary>' + _actions_table(done, decl, today, links)
                          + "</details>")
             if decisions:
                 missing = sum(a.recommended not in dict(a.options) for a in decisions)
@@ -3448,7 +3461,7 @@ def _page_posts(sec: dict[str, object], links: Citations | None,
             said = " ".join(_decision_value(values.get(f)) for f in fields)
             named = [a for a in _named_decisions(said, decisions[1]) if a not in shown]
             shown.extend(named)
-            asked = "".join(_decision_card(a, decisions[0].writable, today, decisions[0])
+            asked = "".join(_decision_card(a, decisions[0].writable, today, decisions[0], links)
                             for a in named)
             if asked:
                 asked = f'<div class="post-decisions">{asked}</div>'

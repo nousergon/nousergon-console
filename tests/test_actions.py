@@ -1196,3 +1196,18 @@ def test_an_operator_ask_with_an_ask_line_is_on_the_to_do_list():
     # Without an Ask line it still waits with the agents.
     idx, _ = _index(issues=[_issue(6, labels=("gate:operator",), body="Notes only.")])
     assert [a.number for a in actions.listing(idx).not_ready] == [6]
+
+
+
+def test_ask_refs_and_urls_are_links():
+    """Brian 2026-12-01: the actions should link what he must act on. Only a
+    declared repository or alias is linked."""
+    from console.index.citations import parse
+    from console.render.html import _ask_html
+    links = parse({"base_url": "https://git.example/org", "repos": ["ops-repo"],
+                   "aliases": {"ops": "ops-repo"}})
+    out = _ask_html("Close ops#2663; see `x` https://git.example/org/other/pull/9 and zz#4.", links)
+    assert '<a href="https://git.example/org/ops-repo/issues/2663">ops#2663</a>' in out
+    assert '<a href="https://git.example/org/other/pull/9">' in out
+    assert "zz#4" in out and "issues/4" not in out
+    assert _ask_html("a <b>", None) == "a &lt;b&gt;"

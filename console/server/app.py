@@ -506,6 +506,9 @@ def _page(index: Index, req: "Resolved") -> str:
     if req.view == "exceptions":
         return render_html.exceptions_page(index)
     if req.view == "actions":
+        from ..index import actions as your_actions
+
+        your_actions.refresh_if_old(index)
         return render_html.actions_page(index)
     if req.view == "page":
         return render_html.page_page(index, req.page_id or "", dict(req.params))

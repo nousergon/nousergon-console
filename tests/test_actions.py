@@ -1215,3 +1215,20 @@ def test_an_ask_links_every_pr_issue_and_page_it_names():
     page = render_html.actions_page(idx)
     assert '<a href="https://github.com/acme/nous-ergon-ops/issues/2663">ops#2663</a>' in page or \
         'nous-ergon-ops/issues/2663">ops#2663</a>' in page
+
+
+def test_an_old_list_is_re_read_when_the_page_is_opened():
+    """Brian 2026-12-01: a decision filed two minutes earlier was not on the
+    page; the list now re-reads the tracker when it is over a minute old."""
+    idx, _ = _index(issues=[_issue(1)])
+    fresh = FakeHost([_issue(1), _issue(2, "New ask", body="**Ask:** Do it.\n\nRun:\n```sh\necho hi\n```")])
+    actions.refresh_if_old(idx, request=fresh, max_age=3600)
+    assert [a.number for a in actions.listing(idx).actions] == [1]  # young: not re-read
+    actions.refresh_if_old(idx, request=fresh, max_age=0)
+    assert sorted(a.number for a in actions.listing(idx).actions) == [1, 2]
+
+    class Down(FakeHost):
+        def __call__(self, *a, **k):
+            raise RuntimeError("HTTP 502")
+    actions.refresh_if_old(idx, request=Down([]), max_age=0)
+    assert sorted(a.number for a in actions.listing(idx).actions) == [1, 2]  # kept on failure

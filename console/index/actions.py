@@ -922,6 +922,45 @@ def rec_reason(body: str | None) -> str:
     return _plain(text, 300)
 
 
+#: Short repo names the fleet writes in asks ("ops#2663"), to their repos.
+_REPO_ALIASES = {"ops": "nous-ergon-ops", "aec": "alpha-engine-config", "config": "alpha-engine-config",
+                 "console": "nousergon-console", "data": "nousergon-data", "lib": "nousergon-lib"}
+#: Something an ask names that the reader acts on: a full URL, a ``repo#N``
+#: reference, or a console page path (Brian 2026-12-01: "the actions should
+#: have links to the files i need to do something about").
+_ASK_TARGET = re.compile(
+    r"(?P<url>https://[^\s)>\]`]+)"
+    r"|(?<![\w/.-])(?P<repo>[a-z][a-z0-9-]*)-?I?#(?P<n>\d+)\b"
+    r"|(?<![\w.:/-])(?P<page>/(?:page|run|actions|exceptions|planner|reports|demo)/[\w./?=&-]*[\w/])")
+
+
+def ask_segments(text: str, org: str) -> tuple[tuple[str, str | None], ...]:
+    """An Ask split into (text, link) pieces: every URL, ``repo#N`` and console
+    page it names becomes a link; the rest is plain text (link None)."""
+    out: list[tuple[str, str | None]] = []
+    at = 0
+    for m in _ASK_TARGET.finditer(text):
+        if m.group("url"):
+            url = m.group("url").rstrip(".,;:")
+            end = m.start() + len(url)
+        elif m.group("repo"):
+            name = m.group("repo")
+            repo = _REPO_ALIASES.get(name, name if "-" in name else None)
+            if repo is None:
+                continue
+            url, end = f"https://github.com/{org}/{repo}/issues/{m.group('n')}", m.end()
+        else:
+            url = m.group("page")
+            end = m.end()
+        if m.start() > at:
+            out.append((text[at:m.start()], None))
+        out.append((text[m.start():end], url))
+        at = end
+    if at < len(text):
+        out.append((text[at:], None))
+    return tuple(out)
+
+
 def links(body: str | None) -> tuple[tuple[str, str], ...]:
     """Where to read more: every link in the ``**Links:**`` paragraph, named
     by its markdown text or else by its path."""

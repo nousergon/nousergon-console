@@ -1192,7 +1192,26 @@ def test_an_operator_ask_with_an_ask_line_is_on_the_to_do_list():
     found = actions.listing(idx)
     assert [a.number for a in found.steps] == [5] and not found.not_ready
     page = render_html.actions_page(idx)
-    assert "Nothing to do." not in page and "Close ops#2663 without merging." in page
+    assert "Nothing to do." not in page and "ops#2663</a> without merging." in page
     # Without an Ask line it still waits with the agents.
     idx, _ = _index(issues=[_issue(6, labels=("gate:operator",), body="Notes only.")])
     assert [a.number for a in actions.listing(idx).not_ready] == [6]
+
+
+def test_an_ask_links_every_pr_issue_and_page_it_names():
+    """Brian 2026-12-01: "the actions should have links to the files i need to
+    do something about"."""
+    segs = actions.ask_segments(
+        "Close ops#2663; see nous-ergon-ops#2692 and /page/back-office, or https://example.test/x.", "nousergon")
+    links = [u for _, u in segs if u]
+    assert links == ["https://github.com/nousergon/nous-ergon-ops/issues/2663",
+                     "https://github.com/nousergon/nous-ergon-ops/issues/2692",
+                     "/page/back-office", "https://example.test/x"]
+    assert "".join(t for t, _ in segs).startswith("Close ops#2663; see")
+    # Unknown short names and prose stay text.
+    assert [u for _, u in actions.ask_segments("issue #5 and foo#3", "nousergon") if u] == []
+    body = "**Ask:** Close ops#2663 without merging.\n\nOwner: cipher813\nDue: 2026-12-02"
+    idx, _ = _index(issues=[_issue(5, labels=("gate:operator",), body=body)])
+    page = render_html.actions_page(idx)
+    assert '<a href="https://github.com/acme/nous-ergon-ops/issues/2663">ops#2663</a>' in page or \
+        'nous-ergon-ops/issues/2663">ops#2663</a>' in page

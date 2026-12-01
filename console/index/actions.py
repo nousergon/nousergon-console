@@ -1342,7 +1342,7 @@ LIVE_READ_SECONDS = 60.0
 _LIVE_LOCK = threading.Lock()
 
 
-def refresh_if_old(index: Any, request: Request | None = None,
+def refresh_if_old(index: object, request: Request | None = None,
                    max_age: float = LIVE_READ_SECONDS) -> None:
     """Re-read the tracker for the actions list alone when the one in `index`
     is older than `max_age` seconds, so a new ask shows within a minute. One

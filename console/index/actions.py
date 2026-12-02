@@ -218,6 +218,10 @@ class Action:
     #: The reader flagged it back to the agents (the declared agent label):
     #: off the to-do list until an agent fixes it and removes the label.
     agent: bool = False
+    #: Why the ask's ``# Run:`` lines cannot be pasted as they stand (`sign_in_gap`):
+    #: one starts an AWS command under a profile no earlier line signed in to.
+    #: Empty when they can. A row with a gap is not the reader's step.
+    sign_in_gap: str = ""
     #: The option the reader picked on the console, as (letter, text), read
     #: back from the ruling comment (Brian 2026-11-15: a decision he had
     #: already ruled on was reported to him as still waiting).
@@ -331,7 +335,7 @@ class Listing:
         """The reader can act on it here. A red-line approval with nothing else
         to do is his only while this console can approve (Brian 2026-12-02: a
         row he could not act on, "approving is off", is not his to do)."""
-        if not a.has_step:
+        if not a.has_step or a.sign_in_gap:
             return False
         only_approval = bool(a.approval) and not (a.commands or a.options or a.prs_to_merge
                                                    or (a.pr_url and a.pr_state not in _SETTLED))
@@ -608,6 +612,16 @@ def pull_request(body: str | None) -> tuple[str | None, str | None]:
 LOGIN_LABELS = {"ne-admin": "PROD login (user cipher813)"}
 
 _PROFILE = re.compile(r"--profile[ =]([\w.-]+)")
+#: AWS run under a named profile from the environment: ``AWS_PROFILE=P cmd``
+#: (or ``export AWS_PROFILE=P``) at the start of a command.
+_PROFILE_ENV = re.compile(r"(?:^|[\s;&|({])(?:export\s+)?AWS_PROFILE=(?P<p>[\w.-]+)")
+
+
+def _profiles(cmd: str) -> tuple[str, ...]:
+    """Each AWS profile a command runs under, in order, once each."""
+    found = sorted([(m.start(), m.group(1)) for m in _PROFILE.finditer(cmd)]
+                   + [(m.start("p"), m.group("p")) for m in _PROFILE_ENV.finditer(cmd)])
+    return tuple(dict.fromkeys(p for _, p in found))
 
 
 def complete(cmd: str) -> str:
@@ -620,7 +634,7 @@ def complete(cmd: str) -> str:
     pre: list[str] = []
     if not re.search(r"(^|&&|;|\n)\s*cd\s", cmd) and not re.search(r"(^|&&|;|\n|\|)\s*git\s", cmd):
         pre.append("cd ~")
-    for prof in dict.fromkeys(_PROFILE.findall(cmd)):
+    for prof in _profiles(cmd):
         if not re.search(rf"aws\s+sso\s+login\b[^\n&;]*--profile[ =]{re.escape(prof)}\b", cmd):
             pre.append(f"(aws sts get-caller-identity --profile {prof} >/dev/null 2>&1 "
                        f"|| aws sso login --profile {prof})")
@@ -634,7 +648,56 @@ def complete(cmd: str) -> str:
 def logins(cmd: str) -> tuple[str, ...]:
     """Which sign-ins a command may open in the browser, named for Brian."""
     return tuple(LOGIN_LABELS.get(p, f"AWS login for profile {p}")
-                 for p in dict.fromkeys(_PROFILE.findall(cmd)))
+                 for p in _profiles(cmd))
+
+
+#: A ``# Run:`` line: one shell line of an ask, pasted in order (aec#15227).
+_RUN_LINE = re.compile(r"^[ \t]*#+[ \t]*Run:[ \t]*(?P<cmd>\S[^\n]*?)[ \t]*\r?$", re.MULTILINE)
+#: A sign-in to profile P: ``aws sso login --profile P``, or the kit run line's
+#: form that signs in only when the session has expired
+#: (``aws sts get-caller-identity --profile P ... || ... aws sso login --profile P``,
+#: nous-ergon-ops ``scripts/operator/build_wrapper.py::run_line``, and `complete`).
+_SSO_LOGIN = re.compile(r"\baws\s+sso\s+login\b[^\n;&|}]*?--profile[ =](?P<p>[\w.-]+)")
+_KIT_LOGIN = re.compile(
+    r"\baws\s+sts\s+get-caller-identity\b[^\n;&|]*?--profile[ =](?P<p>[\w.-]+)"
+    r"[^\n]*?\|\|[^\n]*?\baws\s+sso\s+login\b[^\n;&|}]*?--profile[ =](?P=p)\b")
+
+
+def run_lines(body: str | None) -> tuple[str, ...]:
+    """Every ``# Run:`` line of the body, in order, as written (inline-code
+    ticks around the whole command dropped)."""
+    out: list[str] = []
+    for m in _RUN_LINE.finditer(str(body or "")):
+        cmd = m.group("cmd")
+        if len(cmd) > 2 and cmd.startswith("`") and cmd.endswith("`"):
+            cmd = cmd.strip("`").strip()
+        out.append(cmd)
+    return tuple(out)
+
+
+def sign_in_gap(lines: tuple[str, ...]) -> str:
+    """Why these ``# Run:`` lines, pasted in order, fail on an expired AWS
+    session; empty when they do not. A line that runs AWS under a named
+    profile (``--profile P`` or ``AWS_PROFILE=P``) needs an earlier sign-in to
+    that profile, on an earlier line or earlier on its own line (Brian
+    2026-12-02, aec#15227: the first AWS line failed "The SSO session
+    associated with this profile has expired" — "the command should be
+    exactly what I need to run!!!")."""
+    signed: set[str] = set()
+    for line in lines:
+        events: list[tuple[int, bool, str]] = []
+        text = line
+        for rx in (_KIT_LOGIN, _SSO_LOGIN):
+            events += [(m.start(), True, m.group("p")) for m in rx.finditer(text)]
+            text = rx.sub(lambda m: " " * len(m.group(0)), text)
+        events += [(m.start(), False, m.group(1)) for m in _PROFILE.finditer(text)]
+        events += [(m.start("p"), False, m.group("p")) for m in _PROFILE_ENV.finditer(text)]
+        for _, signs_in, prof in sorted(events):
+            if signs_in:
+                signed.add(prof)
+            elif prof not in signed:
+                return f"starts an AWS command without `aws sso login --profile {prof}` first"
+    return ""
 
 
 def command(body: str | None) -> str | None:
@@ -1024,6 +1087,7 @@ def _action(decl: Declaration, issue: Mapping[str, Any]) -> Action:
         rec_reason=rec_reason(issue.get("body")),
         links=links(issue.get("body")),
         approval=redline_ask(issue.get("body")),
+        sign_in_gap=sign_in_gap(run_lines(issue.get("body"))),
     )
 
 
@@ -1698,6 +1762,7 @@ def _action_json(a: Action) -> dict[str, Any]:
             "pr_state": a.pr_state, "merge_ask": a.merge_ask,
             "command": a.command, "commands": list(a.commands), "command_labels": list(a.command_labels),
             "prs": [{"url": u, "ref": r, "state": st} for u, r, st in a.prs],
+            "sign_in_gap": a.sign_in_gap or None,
             "approval": ({"repo": a.approval.repo, "branch": a.approval.branch,
                           "sha": a.approval.sha, "red_lines": list(a.approval.red_lines),
                           "diff_url": a.approval.diff_url} if a.approval else None),

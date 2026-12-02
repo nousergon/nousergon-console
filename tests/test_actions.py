@@ -1198,6 +1198,20 @@ def test_an_operator_ask_with_an_ask_line_is_on_the_to_do_list():
     assert [a.number for a in actions.listing(idx).not_ready] == [6]
 
 
+def test_an_operator_ask_with_no_link_or_command_waits_with_the_agents():
+    """Brian 2026-12-02: "these items in console/actions are useless to me! ...
+    there is no explicit pr to merge or command to run". "Sweep not ready"
+    and "Close two superseded pull requests" had Ask lines and nothing else."""
+    for n, ask in ((7, "nothing for you unless a line below names Brian."),
+                   (8, "Close two pull requests whose work already merged in other PRs.")):
+        idx, _ = _index(issues=[_issue(n, labels=("gate:operator",), body=f"**Ask:** {ask}\n\nOwner: x")])
+        found = actions.listing(idx)
+        assert not found.steps and [a.number for a in found.not_ready] == [n]
+    body = "**Ask:** Open and merge https://github.com/acme/x/compare/main...fix-y\n\nOwner: x"
+    idx, _ = _index(issues=[_issue(9, labels=("gate:operator",), body=body)])
+    assert [a.number for a in actions.listing(idx).steps] == [9]
+
+
 def test_an_ask_links_every_pr_issue_and_page_it_names():
     """Brian 2026-12-01: "the actions should have links to the files i need to
     do something about"."""

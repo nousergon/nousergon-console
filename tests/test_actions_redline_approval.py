@@ -94,6 +94,14 @@ def test_without_the_approval_credential_there_is_no_button_and_a_post_is_refuse
     assert exc.value.status == 403 and host.calls == []
 
 
+def test_an_approval_row_that_also_carries_a_command_stays_on_the_list():
+    """Only a row whose ONE step is an approval leaves the list while approving
+    is off; a command beside it is still something the reader can do."""
+    body = ASK_BODY + "\n\nRun:\n```sh\necho check\n```"
+    idx, _ = _approval_index(DECL, body=body)
+    assert 5 in [a.number for a in actions.listing(idx).steps]
+
+
 def test_approve_writes_one_check_run_on_the_exact_sha_with_the_approval_token():
     idx, _ = _approval_index()
     host = BranchHost()

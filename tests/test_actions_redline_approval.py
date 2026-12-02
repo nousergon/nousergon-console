@@ -83,7 +83,10 @@ def test_the_page_shows_the_diff_link_red_line_and_full_sha_with_an_approve_butt
 def test_without_the_approval_credential_there_is_no_button_and_a_post_is_refused():
     idx, _ = _approval_index(DECL)
     html = _html(idx, resolve("/actions"))
-    assert 'value="approve"' not in html and "that tick approves this exact" in html
+    assert 'value="approve"' not in html and "Approving from this console is not switched on" in html
+    # Brian 2026-12-02: a row he cannot act on is not on his to-do list.
+    found = actions.listing(idx)
+    assert not found.steps and 5 in [a.number for a in found.not_ready]
     host = BranchHost()
     with pytest.raises(actions.TickRefused) as exc:
         actions.approve(idx, 5, "brian@example.test", "2026-11-28T17:00:00Z", request=host,

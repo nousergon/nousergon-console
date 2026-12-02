@@ -2867,8 +2867,8 @@ def _action_approval(a: "Action", can_approve: bool) -> str:
         # Brian 2026-12-02: a row must say what to do. Without the button, his
         # tick is the tap that the owning thread records for this exact SHA
         # (redline_approval_write.py, option A).
-        out += ('<p>Read the diff, then tick <strong>done</strong>: that tick approves this exact '
-                'SHA, and an agent records it so the branch rides the next batch.</p>')
+        out += ('<p class="muted">Approving from this console is not switched on yet, so this '
+                'waits with the agents until there is a working way for you to approve it.</p>')
     return out + "</div>"
 
 

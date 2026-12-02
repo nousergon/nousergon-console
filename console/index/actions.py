@@ -327,12 +327,22 @@ class Listing:
             names.append("Other")
         return tuple((name, tuple(groups[name])) for name in names)
 
+    def _his(self, a: Action) -> bool:
+        """The reader can act on it here. A red-line approval with nothing else
+        to do is his only while this console can approve (Brian 2026-12-02: a
+        row he could not act on, "approving is off", is not his to do)."""
+        if not a.has_step:
+            return False
+        only_approval = bool(a.approval) and not (a.commands or a.options or a.prs_to_merge
+                                                   or (a.pr_url and a.pr_state not in _SETTLED))
+        return not (only_approval and not self.declaration.can_approve)
+
     @property
     def steps(self) -> tuple[Action, ...]:
         """To do with a command to run or a PR to merge, and no ruling."""
         fixing = {a.number for a in self.needs_fixing}
         return tuple(a for a in self.todo
-                     if a.has_step and not a.options and a.number not in fixing)
+                     if self._his(a) and not a.options and a.number not in fixing)
 
     @property
     def needs_fixing(self) -> tuple[Action, ...]:
@@ -348,7 +358,7 @@ class Listing:
         options. Off the to-do list (Brian 2026-11-11), listed apart so it
         never falls off the map while agents work it to a concrete step."""
         fixing = {a.number for a in self.needs_fixing}
-        return (tuple(a for a in self.todo if not a.has_step and a.number not in fixing)
+        return (tuple(a for a in self.todo if not self._his(a) and a.number not in fixing)
                 + self.flagged)
 
     @property

@@ -83,12 +83,23 @@ def test_the_page_shows_the_diff_link_red_line_and_full_sha_with_an_approve_butt
 def test_without_the_approval_credential_there_is_no_button_and_a_post_is_refused():
     idx, _ = _approval_index(DECL)
     html = _html(idx, resolve("/actions"))
-    assert 'value="approve"' not in html and "that tick approves this exact" in html
+    assert 'value="approve"' not in html and "Approving from this console is not switched on" in html
+    # Brian 2026-12-02: a row he cannot act on is not on his to-do list.
+    found = actions.listing(idx)
+    assert not found.steps and 5 in [a.number for a in found.not_ready]
     host = BranchHost()
     with pytest.raises(actions.TickRefused) as exc:
         actions.approve(idx, 5, "brian@example.test", "2026-11-28T17:00:00Z", request=host,
                         displayed=SHOWN)
     assert exc.value.status == 403 and host.calls == []
+
+
+def test_an_approval_row_that_also_carries_a_command_stays_on_the_list():
+    """Only a row whose ONE step is an approval leaves the list while approving
+    is off; a command beside it is still something the reader can do."""
+    body = ASK_BODY + "\n\nRun:\n```sh\necho check\n```"
+    idx, _ = _approval_index(DECL, body=body)
+    assert 5 in [a.number for a in actions.listing(idx).steps]
 
 
 def test_approve_writes_one_check_run_on_the_exact_sha_with_the_approval_token():

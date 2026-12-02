@@ -2864,8 +2864,11 @@ def _action_approval(a: "Action", can_approve: bool) -> str:
                 f'<button type="submit" aria-label="Approve {esc(ask.branch)} at {esc(ask.sha[:12])}">'
                 f'Approve {esc(ask.sha[:12])}</button></form>')
     else:
-        out += ('<p class="muted">Approving is off on this console: the approval identity '
-                '(a credential no agent holds) is not granted yet.</p>')
+        # Brian 2026-12-02: a row must say what to do. Without the button, his
+        # tick is the tap that the owning thread records for this exact SHA
+        # (redline_approval_write.py, option A).
+        out += ('<p>Read the diff, then tick <strong>done</strong>: that tick approves this exact '
+                'SHA, and an agent records it so the branch rides the next batch.</p>')
     return out + "</div>"
 
 

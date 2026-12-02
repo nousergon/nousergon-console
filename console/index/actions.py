@@ -257,9 +257,11 @@ class Action:
         return bool(self.commands or self.options or self.prs_to_merge or self.approval
                     or (self.pr_url and self.pr_state not in _SETTLED)
                     # Brian 2026-12-01: every ask for him is on this page. A plain
-                    # ``**Ask:**`` line on a gate:operator issue IS the step (close
-                    # a PR, press buttons on a page); its done box clears it.
-                    or (bool(self.ask) and "gate:operator" in self.labels))
+                    # ``**Ask:**`` line on a gate:operator issue is the step only
+                    # when it links what to act on (a PR, issue or page). Brian
+                    # 2026-12-02: rows with no PR link or command were "useless
+                    # to me!", so an Ask with no link waits with the agents.
+                    or ("gate:operator" in self.labels and ask_links(self.ask)))
 
     @property
     def prs_to_merge(self) -> tuple[tuple[str, str, str | None], ...]:
@@ -932,6 +934,12 @@ _ASK_TARGET = re.compile(
     r"(?P<url>https://[^\s)>\]`]+)"
     r"|(?<![\w/.-])(?P<repo>[a-z][a-z0-9-]*)-?I?#(?P<n>\d+)\b"
     r"|(?<![\w.:/-])(?P<page>/(?:page|run|actions|exceptions|planner|reports|demo)/[\w./?=&-]*[\w/])")
+
+
+def ask_links(text: str) -> bool:
+    """Whether an Ask names something to act on: a URL, a known ``repo#N`` or
+    a console page (`ask_segments`). The org does not change the answer."""
+    return any(link for _, link in ask_segments(text, "_")) if text else False
 
 
 def ask_segments(text: str, org: str) -> tuple[tuple[str, str | None], ...]:

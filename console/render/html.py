@@ -2889,7 +2889,13 @@ def _action_ask(a: "Action", writable: bool = False, can_approve: bool = False) 
                          + (f" ({esc(st)})" if st else "") + "</li>")
     out = f'<ul class="action-prs">{"".join(lines)}</ul>' if lines else ""
     out += _action_approval(a, can_approve)
-    if a.options:
+    if a.sign_in_gap:
+        # aec#15227: a pasted line failed on an expired session. Until the
+        # issue signs in first, its lines are not his to run.
+        out += (f'<p class="muted">Not yours yet: the issue {esc(a.sign_in_gap)}, so its lines '
+                'fail on an expired session. Agents add the sign-in line, then it moves up. '
+                f'<a href="{esc(a.url)}">Open the issue</a>.</p>')
+    elif a.options:
         out += _action_options(a, writable)
     elif not a.has_step:
         out += ('<p class="muted">No command, PR or options yet: agents are working it. '

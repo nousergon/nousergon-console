@@ -79,3 +79,32 @@ def test_a_table_sorts_by_a_field_it_does_not_show():
 def test_bad_plain_tables_fail_by_name(bad, why):
     with pytest.raises(pages.PagesConfigError, match=why):
         pages.parse({"ob": {"title": "OB", "question": "q?", "sections": [{**TABLE, **bad}]}})
+
+
+def test_a_series_in_a_plain_table_is_drawn_against_its_reference():
+    """Brian 2026-12-03 (alpha-engine-config-I11792): one cost table whose
+    month-to-date trend sits beside its budget. A `timeseries` cell in a plain
+    table is the same inline chart a full table draws, never its raw list."""
+    line = Entity(kind=Kind.RUN, id="cost:s3", state=State.HEALTHY,
+                  provenance=Provenance("s3://b/cost.json", "2026-12-03T13:00:00+00:00"),
+                  facets={"meter": "budget-line"},
+                  detail={"fields": {
+                      "service": {"value": "S3", "render": "text"},
+                      "budget_usd": {"value": 20.0, "unit": "usd", "render": "value"},
+                      "mtd_trend": {"value": {"2026-12-01": 1.2, "2026-12-02": 2.5},
+                                    "unit": "usd", "render": "timeseries", "of": "budget_usd"}}})
+    idx = Index()
+    idx.add_result(AdapterResult(name="fixture", status=AdapterStatus.OK,
+                                 claim_class=ClaimClass.OBSERVATION, entities=(line,)))
+    pages.attach(idx, pages.parse({"c": {"title": "C", "question": "q?", "sections": [{
+        "type": "table", "title": "Lines", "plain": True,
+        "select": {"kind": "run", "facets": {"meter": "budget-line"}},
+        "fields": [{"field": "service", "label": "Service"},
+                   {"field": "budget_usd", "label": "Budget"},
+                   {"field": "mtd_trend", "label": "Trend"}]}]}}))
+    idx.finalize()
+    page = _html(idx, resolve("/page/c", ""))
+    table = page[page.index('<table class="plain">'):]
+    assert '<svg class="ts-chart"' in table and '<line class="ts-ref"' in table
+    assert "$20" in table and "2026-12-01" in table
+    assert "{" not in table[table.index("<tbody>"):table.index("<svg")]

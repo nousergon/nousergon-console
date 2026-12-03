@@ -3283,8 +3283,15 @@ def _plain_table(ents: list[Entity], sec: Mapping[str, object],
             text, tone = _plain_value(field, c in signed)
             numeric = field is not None and _is_num(field.value)
             cls = ("num" if numeric else "txt") + tone
+            chart = (_timeseries_html(field, by_name.get(field.of or ""))
+                     if field is not None and field.render is Render.TIMESERIES else None)
             if i == 0:
                 inner = f'<a href="{esc(e.route)}">{esc(text)}</a>'
+            elif chart is not None:
+                # A series is drawn, never printed as its raw list (Brian
+                # 2026-12-03: one cost table with each line's month-to-date
+                # trend beside its budget and forecast).
+                inner, cls = chart, "txt"
             elif field is not None and field.render is Render.LINK:
                 inner = markdown.link_value(text, links)
             else:

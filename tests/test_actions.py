@@ -1236,13 +1236,36 @@ def test_an_old_list_is_re_read_when_the_page_is_opened():
     page; the list now re-reads the tracker when it is over a minute old."""
     idx, _ = _index(issues=[_issue(1)])
     fresh = FakeHost([_issue(1), _issue(2, "New ask", body="**Ask:** Do it.\n\nRun:\n```sh\necho hi\n```")])
-    actions.refresh_if_old(idx, request=fresh, max_age=3600)
+    actions.refresh_if_old(idx, request=fresh, max_age=3600, wait=True)
     assert [a.number for a in actions.listing(idx).actions] == [1]  # young: not re-read
-    actions.refresh_if_old(idx, request=fresh, max_age=0)
+    actions.refresh_if_old(idx, request=fresh, max_age=0, wait=True)
     assert sorted(a.number for a in actions.listing(idx).actions) == [1, 2]
 
     class Down(FakeHost):
         def __call__(self, *a, **k):
             raise RuntimeError("HTTP 502")
-    actions.refresh_if_old(idx, request=Down([]), max_age=0)
+    actions.refresh_if_old(idx, request=Down([]), max_age=0, wait=True)
     assert sorted(a.number for a in actions.listing(idx).actions) == [1, 2]  # kept on failure
+
+
+def test_an_old_list_is_re_read_without_holding_the_page():
+    """Brian 2026-12-03: "console/actions keeps timing out!!!". The re-read is
+    many GitHub calls; the page is served from the list it has meanwhile."""
+    import threading
+    idx, _ = _index(issues=[_issue(1)])
+    gate = threading.Event()
+
+    class Slow(FakeHost):
+        def __call__(self, *a, **k):
+            gate.wait(5)
+            return super().__call__(*a, **k)
+    actions.refresh_if_old(idx, request=Slow([_issue(1), _issue(2)]), max_age=0)
+    # Returned at once, with the list it had.
+    assert [a.number for a in actions.listing(idx).actions] == [1]
+    gate.set()
+    for _ in range(100):
+        if len(actions.listing(idx).actions) == 2:
+            break
+        import time as _t
+        _t.sleep(0.05)
+    assert sorted(a.number for a in actions.listing(idx).actions) == [1, 2]

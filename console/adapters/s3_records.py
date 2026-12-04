@@ -57,6 +57,11 @@ different ways a body expresses that:
   it never drops its neighbours or the source. An empty window is zero rows
   and an OK source, not a failure.
 
+``keep_days: N`` holds only the last N days: a key last written before the
+cutoff is not read, and a record whose as-of is older is dropped. A row with
+no date is kept. It bounds a source whose history grows every day, which the
+index otherwise holds in full, twice during each rebuild (I15010).
+
 Every field beyond id/state/provenance is declared in config (§5.8) — a
 ``{field_name: {path, unit, render, baseline}}`` map resolved against the
 merged record+body structure — so nothing about a specific source's business
@@ -185,6 +190,11 @@ def fetch(
                                     or not isinstance(window_days, int)
                                     or window_days < 1):
         return _failed(config, ("window_days",))
+    keep_days = config.get("keep_days")
+    if keep_days is not None and (isinstance(keep_days, bool)
+                                  or not isinstance(keep_days, int)
+                                  or keep_days < 1):
+        return _failed(config, ("keep_days",))
     label_template = config.get("label_template")
     if label_template is not None and (not isinstance(label_template, str)
                                        or not label_template.strip()):
@@ -223,6 +233,11 @@ def fetch(
         return _failed(config, cadence)
     cadence_seconds, declared_cadence_seconds, staleness_factor = cadence
     source_label = f"s3://{bucket}/{prefix}"
+    # `keep_days`: rows older than this are not held at all (I15010). The
+    # index is resident twice during a rebuild, so a source's whole history
+    # costs memory on every pass; a key last written before the cutoff is not
+    # even read.
+    cutoff = now - timedelta(days=keep_days) if keep_days is not None else None
 
     capped = False
     try:
@@ -247,6 +262,8 @@ def fetch(
     for key, last_modified in objects:
         m = regex.search(key)
         if not m:
+            continue
+        if cutoff is not None and _older_than(last_modified, cutoff):
             continue
         groups = {k: v for k, v in m.groupdict().items() if v is not None}
         if fmt == OBJECT_FORMAT:
@@ -282,6 +299,8 @@ def fetch(
             )
             if mapped is None:
                 partial = True
+                continue
+            if cutoff is not None and _older_than(mapped.provenance.as_of, cutoff):
                 continue
             if fmt == JSONL_FORMAT:
                 # Firehose delivers at least once: the same event can land in
@@ -516,6 +535,22 @@ def _with_document(ent: Entity, bucket: str, key: str, text_reader: TextReader,
         text = raw[:max_bytes].decode("utf-8", errors="ignore")
     doc = {"text": text, "bytes": len(raw), "truncated": truncated, "format": body_mode}
     return replace(ent, detail={**ent.detail, DOCUMENT_DETAIL: doc}), True
+
+
+def _older_than(stamp: str | None, cutoff: datetime) -> bool:
+    """Whether an ISO stamp (date or datetime) is before `cutoff`. A missing
+    or unparseable stamp is kept: absence of a date is not evidence of age."""
+    if not stamp:
+        return False
+    try:
+        ts = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    if cutoff.tzinfo is None:
+        cutoff = cutoff.replace(tzinfo=timezone.utc)
+    return ts < cutoff
 
 
 def _listing_record(key: str, last_modified: str | None,

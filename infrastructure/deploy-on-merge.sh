@@ -143,8 +143,9 @@ if [ -r "$summary" ]; then
 import json, sys
 d = json.load(open(sys.argv[1]))
 print(f"rss_kb={d.get('vm_rss_kb')} listed_keys={d.get('listed_keys')} cached_bytes={d.get('cached_bytes')} at={d.get('written_at')}")
-for r in d.get("prefixes", [])[:4]:
-    print(f"  {r['keys']:>6} keys {r['cached_bytes']:>10} B  s3://{r['bucket']}/{r['prefix']}")
+h = d.get("heap") or {}
+print(f"heap py_blocks={h.get('py_blocks')} malloc={h.get('malloc')}")
+print("gc_types " + " ".join(f"{n}:{c}/{s // 1024}K" for n, c, s in (h.get("gc_types") or [])[:12]))
 PY
 fi
 # The deploy workflow shows only the last 40 lines of this script's output,

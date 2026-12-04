@@ -1,0 +1,56 @@
+"""Print what the console's saved index holds, largest first.
+
+Run on the box by deploy-on-merge.sh against the warm-start pickle
+(alpha-engine-config-I15010): the console's working set is mostly this index,
+so naming its biggest sources and attributes is what tells us what to cut.
+Read-only. Sizes are pickled bytes, a stable proxy for resident size.
+"""
+from __future__ import annotations
+
+import collections
+import pickle
+import sys
+from typing import cast
+
+from .index.graph import Index
+from .model.entity import Entity
+
+
+def _size(obj: object) -> int:
+    try:
+        return len(pickle.dumps(obj, protocol=pickle.HIGHEST_PROTOCOL))
+    except Exception:  # noqa: BLE001 - a report line, never a failure
+        return -1
+
+
+def report(index: Index) -> list[str]:
+    """The report lines for one index object."""
+    fields: dict[str, object] = dict(vars(index))
+    attrs = sorted(((name, _size(value)) for name, value in fields.items()),
+                   key=lambda kv: kv[1], reverse=True)
+    lines = ["attrs: " + " ".join(f"{n}={s}" for n, s in attrs[:8])]
+    entities = cast("dict[str, Entity]", fields.get("_entities") or {})
+    claims = cast("dict[str, list[object]]", fields.get("_claims") or {})
+    lines.append(f"entities={len(entities)} claim_lists={len(claims)} "
+                 f"claims={sum(len(c) for c in claims.values())}")
+    by_source: dict[str, list[Entity]] = collections.defaultdict(list)
+    for ent in entities.values():
+        by_source[ent.provenance.source].append(ent)
+    rows = sorted(((src, len(ents), _size(ents)) for src, ents in by_source.items()),
+                  key=lambda r: r[2], reverse=True)
+    for src, count, size in rows[:15]:
+        lines.append(f"  {size:>10} B {count:>6} entities  {src}")
+    return lines
+
+
+def main(path: str) -> int:
+    with open(path, "rb") as fh:
+        saved = cast("dict[str, object] | Index", pickle.load(fh))
+    index = cast("Index", saved["index"]) if isinstance(saved, dict) else saved
+    for line in report(index):
+        print(line)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1]))

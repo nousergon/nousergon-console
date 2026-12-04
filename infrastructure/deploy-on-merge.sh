@@ -143,7 +143,7 @@ if [ -n "${pid:-}" ] && [ "$pid" != 0 ] && [ -r "/proc/$pid/status" ]; then
 fi
 log "before restart: cache dir $(du -sh /var/cache/nousergon-console 2>/dev/null | cut -f1) [$(ls -l /var/cache/nousergon-console 2>/dev/null | awk 'NR>1{printf "%s=%s ", $9, $5}')]"
 if [ -r /var/cache/nousergon-console/last_index.pickle ] && [ -x "$REPO_DIR/.venv/bin/python" ]; then
-    (cd "$REPO_DIR" && timeout 120 nice -n 10 .venv/bin/python scripts/index_memory_report.py \
+    (cd "$REPO_DIR" && timeout 120 nice -n 10 .venv/bin/python -m console.index_memory_report \
         /var/cache/nousergon-console/last_index.pickle 2>&1 | head -25) \
         | while IFS= read -r line; do log "index: $line"; done || true
 fi

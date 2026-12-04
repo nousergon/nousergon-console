@@ -392,8 +392,21 @@ class Supervisor:
                 "warm" if seed is not None else "cold")
 
     def _save_warm(self, index: Index) -> None:
+        """Save the warm-start copy, at most every `WARM_SAVE_SECONDS`.
+
+        Pickling the whole index builds a memo of every object in it, a
+        transient roughly the size of the index itself; doing that after every
+        3-minute rebuild kept the process at its peak and in swap
+        (alpha-engine-config-I15010). The copy only serves the minutes after a
+        restart, already marked stale, so an older one costs nothing.
+        """
         if not self._warm_start_path:
             return
+        now = self._monotonic()
+        last = getattr(self, "_warm_saved_at", None)
+        if last is not None and now - last < WARM_SAVE_SECONDS:
+            return
+        self._warm_saved_at = now
         from . import warm_start
         warm_start.save(index, self._warm_start_path, self._code_digest())
 
@@ -552,6 +565,10 @@ def _mark_stale(index: Index, clock: Callable[[], datetime], exc: Exception) -> 
         stale_since=now_iso(clock),
         last_error=f"{type(exc).__name__}: {exc}",
     )
+
+
+#: How often the warm-start copy is rewritten (see `Supervisor._save_warm`).
+WARM_SAVE_SECONDS = 30 * 60
 
 
 def _release_memory() -> None:

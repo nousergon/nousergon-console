@@ -1144,3 +1144,49 @@ def test_top_level_list_honours_limit_and_order():
                             limit=1, order="last")
     assert [r["name"] for r in records] == ["prediction_psi_ratio"]
     assert root == {}
+
+
+# ── keep_days: hold only recent history (alpha-engine-config-I15010) ─────────
+
+def _keep_cfg(**extra):
+    return {"bucket": "b", "prefix": "r/", "kind": "run", "format": "object",
+            "key_pattern": r"^r/(?P<cycle>\d{4}-\d{2}-\d{2})\.md$",
+            "id_template": "r-{cycle}", **extra}
+
+
+def _keep_lister(bucket, prefix):
+    return [("r/2026-08-01.md", "2026-08-01T00:00:00Z"),
+            ("r/2026-08-14.md", "2026-08-14T00:00:00Z"),
+            ("r/undated.md", None)]
+
+
+def test_keep_days_skips_keys_and_rows_older_than_the_cutoff():
+    now = datetime(2026, 8, 15, tzinfo=timezone.utc)
+    read = []
+
+    def text_reader(bucket, key):
+        read.append(key)
+        return "# doc"
+
+    kept = s3_records.fetch(_keep_cfg(keep_days=7, body="markdown"), lister=_keep_lister,
+                            now=now, text_reader=text_reader)
+    assert kept.status is AdapterStatus.OK
+    assert [e.id for e in kept.entities] == ["r-2026-08-14"]
+    assert read == ["r/2026-08-14.md"]
+    everything = s3_records.fetch(_keep_cfg(), lister=_keep_lister, now=now)
+    assert len(everything.entities) == 2
+
+
+def test_keep_days_must_be_a_positive_whole_number():
+    for bad in (0, -1, 1.5, True, "7"):
+        result = s3_records.fetch(_keep_cfg(keep_days=bad), lister=_keep_lister, now=NOW)
+        assert result.status is AdapterStatus.FAILED
+        assert result.unavailable == ("keep_days",)
+
+
+def test_older_than_keeps_rows_without_a_usable_date():
+    cutoff = datetime(2026, 8, 1, tzinfo=timezone.utc)
+    assert not s3_records._older_than(None, cutoff)
+    assert not s3_records._older_than("not a date", cutoff)
+    assert s3_records._older_than("2026-07-31", cutoff)
+    assert not s3_records._older_than("2026-08-02T00:00:00", cutoff.replace(tzinfo=None))

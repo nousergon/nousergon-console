@@ -469,6 +469,8 @@ class Supervisor:
             self._current = fresh
             self._built_once = True
         self._save_warm(fresh)
+        del fresh
+        _release_memory()
         return True
 
     def start(self) -> None:
@@ -550,3 +552,24 @@ def _mark_stale(index: Index, clock: Callable[[], datetime], exc: Exception) -> 
         stale_since=now_iso(clock),
         last_error=f"{type(exc).__name__}: {exc}",
     )
+
+
+def _release_memory() -> None:
+    """Hand the previous index and the build's garbage back to the OS.
+
+    The old index is unreachable once the new one is swapped in, but CPython
+    frees into glibc's heap, which keeps the pages; without a trim the process
+    holds its build PEAK forever and the cgroup pushes it into swap
+    (alpha-engine-config-I15010). `malloc_trim` is glibc-only; elsewhere this
+    is just a collection.
+    """
+    import gc
+
+    gc.collect()
+    try:
+        import ctypes
+
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+

@@ -137,6 +137,11 @@ if [ -r "$cg/memory.current" ]; then
     anon=$(awk '$1=="anon"{print $2}' "$cg/memory.stat" 2>/dev/null) || true  || true
     log "before restart: memory.current=$(cat "$cg/memory.current" 2>/dev/null) swap.current=$(cat "$cg/memory.swap.current" 2>/dev/null) peak=$(cat "$cg/memory.peak" 2>/dev/null) anon=${anon:-?} events=[$(tr '\n' ' ' < "$cg/memory.events" 2>/dev/null)] since=$(systemctl show -p ActiveEnterTimestamp --value nousergon-console.service 2>/dev/null)"
 fi
+pid=$(systemctl show -p MainPID --value nousergon-console.service 2>/dev/null) || true
+if [ -n "${pid:-}" ] && [ "$pid" != 0 ] && [ -r "/proc/$pid/status" ]; then
+    log "before restart: $(grep -E '^(VmHWM|VmRSS|VmSwap|Threads):' "/proc/$pid/status" | tr -s ' \t' ' ' | tr '\n' ' ')"
+fi
+log "before restart: cache dir $(du -sh /var/cache/nousergon-console 2>/dev/null | cut -f1) [$(ls -l /var/cache/nousergon-console 2>/dev/null | awk 'NR>1{printf "%s=%s ", $9, $5}')]"
 summary="/var/cache/nousergon-console/body-cache-summary.json"
 if [ -r "$summary" ]; then
     python3 - "$summary" <<'PY' 2>/dev/null | while IFS= read -r line; do log "before restart: $line"; done || true

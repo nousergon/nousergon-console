@@ -22,13 +22,20 @@ THE THREE RULES THAT KEEP IT HONEST
 - **Process memory only.** Nothing is persisted; a restart starts cold. The
   console renders, it never owns (CONTRIBUTING) — this is a transport saving,
   not a store.
+- **Bounded in bytes.** The cache holds at most ``max_bytes`` of bodies and
+  drops the least recently read first. Unbounded, it grew with every listed
+  prefix until the service sat on its 300 MB systemd cap and stopped answering
+  (2026-12-03/04). An evicted body is simply fetched again; a single body
+  larger than the whole budget is never cached.
 
 Raw bytes are cached, not decoded bodies: each caller decodes its own copy, so
 no adapter can mutate what the next pass reads.
 """
 from __future__ import annotations
 
+import os
 import threading
+from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from datetime import datetime
 
@@ -70,23 +77,62 @@ def response_tag(resp: Mapping[str, object]) -> str | None:
     return f"lm:{stamp}|{size}"
 
 
+#: Default byte budget for cached bodies. Well under the service's 300 MB
+#: MemoryHigh, leaving room for the index, renders and the interpreter.
+DEFAULT_MAX_BYTES = 48 * 1024 * 1024
+
+
+def _max_bytes_from_env() -> int:
+    raw = os.environ.get("CONSOLE_BODY_CACHE_MAX_BYTES", "")
+    try:
+        value = int(raw)
+    except ValueError:
+        return DEFAULT_MAX_BYTES
+    return value if value >= 0 else DEFAULT_MAX_BYTES
+
+
 class ListedBodyCache:
     """Bodies keyed by (bucket, key), valid only against the latest listing."""
 
-    def __init__(self) -> None:
+    def __init__(self, max_bytes: int | None = None) -> None:
         self._lock = threading.Lock()
         self._listed: dict[tuple[str, str], str | None] = {}
-        self._bodies: dict[tuple[str, str], tuple[str, bytes]] = {}
+        self._bodies: OrderedDict[tuple[str, str], tuple[str, bytes]] = OrderedDict()
+        self._bytes = 0
+        self.max_bytes = _max_bytes_from_env() if max_bytes is None else max_bytes
+
+    @property
+    def cached_bytes(self) -> int:
+        """Total size of the bodies held now."""
+        return self._bytes
+
+    def _drop_body(self, bk: tuple[str, str]) -> None:
+        old = self._bodies.pop(bk, None)
+        if old is not None:
+            self._bytes -= len(old[1])
+
+    def _store_body(self, bk: tuple[str, str], tag: str, raw: bytes) -> None:
+        self._drop_body(bk)
+        if len(raw) > self.max_bytes:
+            return
+        self._bodies[bk] = (tag, raw)
+        self._bytes += len(raw)
+        while self._bytes > self.max_bytes and self._bodies:
+            _, (_, evicted) = self._bodies.popitem(last=False)
+            self._bytes -= len(evicted)
 
     def observe_listing(self, bucket: str, prefix: str,
                         tags: dict[str, str | None]) -> None:
         """Record one COMPLETE listing of ``prefix``; forget what it omits."""
         with self._lock:
-            for store in (self._listed, self._bodies):
-                for b, k in [bk for bk in store
-                             if bk[0] == bucket and bk[1].startswith(prefix)
-                             and bk[1] not in tags]:
-                    del store[(b, k)]
+            for bk in [bk for bk in self._listed
+                       if bk[0] == bucket and bk[1].startswith(prefix)
+                       and bk[1] not in tags]:
+                del self._listed[bk]
+            for bk in [bk for bk in self._bodies
+                       if bk[0] == bucket and bk[1].startswith(prefix)
+                       and bk[1] not in tags]:
+                self._drop_body(bk)
             for key, tag in tags.items():
                 self._listed[(bucket, key)] = tag
 
@@ -96,14 +142,16 @@ class ListedBodyCache:
         with self._lock:
             listed = self._listed.get(bk)
             hit = self._bodies.get(bk)
+            if hit is not None:
+                self._bodies.move_to_end(bk)
         if listed is not None and hit is not None and hit[0] == listed:
             return hit[1]
         raw, tag = fetch()
         with self._lock:
             if tag is not None and bk in self._listed:
-                self._bodies[bk] = (tag, raw)
+                self._store_body(bk, tag, raw)
             else:
-                self._bodies.pop(bk, None)
+                self._drop_body(bk)
         return raw
 
     def clear(self) -> None:
@@ -111,6 +159,7 @@ class ListedBodyCache:
         with self._lock:
             self._listed.clear()
             self._bodies.clear()
+            self._bytes = 0
 
 
 #: One per process — shared by every body-reading adapter, keyed by bucket.

@@ -129,6 +129,14 @@ if [ -f "$UNIT_SRC" ]; then
 fi
 
 # 4. restart + health
+# Read what the old process held before it goes away, so every redeploy is also
+# a measurement (alpha-engine-config-I15010: the service grew from a measured
+# 167 MB to ~1.2 GB anon+swap and stalled on its cap). Never fails the deploy.
+cg="/sys/fs/cgroup/system.slice/nousergon-console.service"
+if [ -r "$cg/memory.current" ]; then
+    anon=$(awk '$1=="anon"{print $2}' "$cg/memory.stat" 2>/dev/null) || true  || true
+    log "before restart: memory.current=$(cat "$cg/memory.current" 2>/dev/null) swap.current=$(cat "$cg/memory.swap.current" 2>/dev/null) peak=$(cat "$cg/memory.peak" 2>/dev/null) anon=${anon:-?} events=[$(tr '\n' ' ' < "$cg/memory.events" 2>/dev/null)] since=$(systemctl show -p ActiveEnterTimestamp --value nousergon-console.service 2>/dev/null)"
+fi
 systemctl restart nousergon-console.service || fail "systemctl restart failed"
 log "restarted nousergon-console.service"
 wait_for_health "$HEALTH_URL" "nousergon-console" || fail "health check failed"

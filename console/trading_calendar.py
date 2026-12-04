@@ -32,11 +32,41 @@ class _CalendarModule(Protocol):
 
 
 def default_trading_day_checker() -> TradingDayChecker | None:
-    """`pandas-market-calendars`-backed NYSE trading-day check, when the
-    optional `calendar` extra is installed. `None` when it is not — callers
-    must declare themselves unable rather than silently assuming every day
-    is a trading day (the same refusal `pipeline_reliability` already makes).
+    """NYSE trading-day check.
+
+    Dates inside the shipped table's range (`nyse_closures`, 2015 to 2035)
+    are answered from it with no third-party import: pandas and numpy cost
+    the console about 85 MB of its memory cap (alpha-engine-config-I15010).
+    A date outside the range falls back to `pandas-market-calendars` when the
+    optional `calendar` extra is installed. With neither, `None`: callers
+    declare themselves unable rather than assume every day is a trading day.
     """
+    from . import nyse_closures
+
+    library: list[TradingDayChecker | None] = []
+
+    def checker(date_str: str) -> bool:
+        day = date_str[:10]
+        if nyse_closures.FIRST <= day <= nyse_closures.LAST:
+            from datetime import date
+
+            if date.fromisoformat(day).weekday() >= 5:
+                return False
+            return day not in nyse_closures.CLOSED
+        if not library:
+            library.append(_library_checker())
+        fallback = library[0]
+        if fallback is None:
+            from datetime import date
+
+            return date.fromisoformat(day).weekday() < 5
+        return fallback(day)
+
+    return checker
+
+
+def _library_checker() -> TradingDayChecker | None:
+    """`pandas-market-calendars`-backed check, for dates outside the table."""
     try:
         import pandas_market_calendars as mcal
     except ImportError:

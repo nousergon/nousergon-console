@@ -369,7 +369,10 @@ def test_no_reader_and_no_boto3_fails_loud_not_empty(monkeypatch):
     assert "reader" in result.unavailable
 
 
-def test_missing_trading_calendar_fails_loud_not_silent():
+def test_missing_trading_calendar_fails_loud_not_silent(monkeypatch):
+    # The default check now ships its own table (alpha-engine-config-I15010);
+    # the refusal path is still the contract when no checker can be built.
+    monkeypatch.setattr(pr, "_default_trading_day_checker", lambda: None)
     result = pr.fetch(_cfg(), reader=_reader_for([]), trading_day_checker=None, now=_now())
     from console.model.envelope import AdapterStatus
     assert result.status is AdapterStatus.FAILED

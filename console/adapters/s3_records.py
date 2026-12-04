@@ -58,7 +58,8 @@ different ways a body expresses that:
   and an OK source, not a failure.
 
 ``keep_days: N`` holds only the last N days: a key last written before the
-cutoff is not read, and a record whose as-of is older is dropped. A row with
+cutoff is not read, and a record whose as-of is older is dropped. ``keep_days:
+all`` keeps every key and requires a non-empty ``keep_reason``. A row with
 no date is kept. It bounds a source whose history grows every day, which the
 index otherwise holds in full, twice during each rebuild (I15010).
 
@@ -197,9 +198,13 @@ def fetch(
                                     or window_days < 1):
         return _failed(config, ("window_days",))
     keep_days = config.get("keep_days")
-    if keep_days is not None and (isinstance(keep_days, bool)
-                                  or not isinstance(keep_days, int)
-                                  or keep_days < 1):
+    keep_reason = config.get("keep_reason")
+    if keep_days == "all":
+        if not isinstance(keep_reason, str) or not keep_reason.strip():
+            return _failed(config, ("keep_reason",))
+    elif keep_days is not None and (isinstance(keep_days, bool)
+                                    or not isinstance(keep_days, int)
+                                    or keep_days < 1):
         return _failed(config, ("keep_days",))
     label_template = config.get("label_template")
     if label_template is not None and (not isinstance(label_template, str)
@@ -243,7 +248,7 @@ def fetch(
     # index is resident twice during a rebuild, so a source's whole history
     # costs memory on every pass; a key last written before the cutoff is not
     # even read.
-    cutoff = now - timedelta(days=keep_days) if keep_days is not None else None
+    cutoff = now - timedelta(days=keep_days) if isinstance(keep_days, int) else None
 
     capped = False
     try:

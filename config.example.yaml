@@ -221,6 +221,8 @@ adapters:
       bucket: your-research-bucket
       prefix: claude_code_usage/
       kind: signal                   # one Signal per (source, date, model)
+      keep_days: all
+      keep_reason: "example source; retention is deployment-specific"
       question: >-
         How much are we spending on pay-per-token LLM calls this week,
         personal vs. research-pipeline?
@@ -252,6 +254,8 @@ adapters:
         How much of the flat Claude Max 20x subscription quota has been used,
         and cache efficiency?
       key_pattern: "claude_code_usage/(?P<source>[^/]+)/(?P<date>\\d{4}-\\d{2}-\\d{2})\\.json$"
+      keep_days: all
+      keep_reason: "example source; retention is deployment-specific"
       id_template: "{source}:{date}"  # whole-body — no per-model fan-out
       as_of_field: date
       fields:
@@ -291,6 +295,8 @@ adapters:
       bucket: your-research-bucket
       prefix: groom/
       kind: run                      # one Run per groom/PR-sweep invocation
+      keep_days: all
+      keep_reason: "example source; retention is deployment-specific"
       question: >-
         Did the groom actually engage each queued backlog issue this run,
         and is the backlog draining?
@@ -330,6 +336,8 @@ adapters:
       bucket: your-research-bucket
       prefix: groom/
       kind: cycle                    # one Cycle per sweep run
+      keep_days: all
+      keep_reason: "example source; retention is deployment-specific"
       question: >-
         How are PR-sweep cycles trending over 14 days — bucket sizes, merge
         throughput, gate verdicts?
@@ -354,6 +362,8 @@ adapters:
         What did the SF Watch / CI Watch agents do the last time a run
         failed, and how well is watch performing?
       key_pattern: "consolidated/saturday_sf_watch/(?P<date>\\d{4}-\\d{2}-\\d{2})\\.json$"
+      keep_days: all
+      keep_reason: "example source; retention is deployment-specific"
       records_path: events            # many events nested in one date's key —
                                       # failure-driven: a date exists only
                                       # where the pipeline actually failed
@@ -377,6 +387,8 @@ adapters:
         What did the SF Watch / CI Watch agents do the last time a run
         failed, and how well is watch performing?
       key_pattern: "consolidated/ci_watch/(?P<date>\\d{4}-\\d{2}-\\d{2})\\.json$"
+      keep_days: all
+      keep_reason: "example source; retention is deployment-specific"
       records_path: events
       id_template: "{date}:{repo}:{run_id}"
       state_field: action
@@ -475,6 +487,8 @@ adapters:
       bucket: your-bucket
       prefix: models/training_summary_
       key_pattern: "models/training_summary_(?P<date>[^/]+)\\.json"
+      keep_days: all
+      keep_reason: "example source; retention is deployment-specific"
       id_template: "model-training:{date}"
       kind: run
       # No `records_path`: the object IS the entity (whole-body mode), which is
@@ -726,6 +740,8 @@ adapters:
         What did each merge cost — CI minutes, on which runner backend, in
         CodeBuild dollars — and did every workflow on its SHA pass?
       key_pattern: "changelog/deploy_cost/(?P<day>\\d{4}-\\d{2}-\\d{2})/(?P<event_id>[^/]+)\\.json$"
+      keep_days: all
+      keep_reason: "example source; retention is deployment-specific"
       id_template: "{event_id}"       # the SAME id `changelog-events` mints,
                                       # so the cost claim and the event claim
                                       # merge onto one entity (§2.5)
@@ -764,6 +780,8 @@ adapters:
         Does the per-deploy minutes estimate agree with what GitHub actually
         billed, per repo per day, and by how much?
       key_pattern: "changelog/deploy_cost_reconcile/(?P<day>\\d{4}-\\d{2}-\\d{2})\\.json$"
+      keep_days: all
+      keep_reason: "example source; retention is deployment-specific"
       records_path: repos             # fan the per-repo rows out of the day doc
       id_template: "{day}:{repo}"
       as_of_field: generated_at
@@ -892,6 +910,8 @@ adapters:
         selected window, and does the as-of day's EOD report match the
         emailed version?
       key_pattern: "consolidated/(?P<date>\\d{4}-\\d{2}-\\d{2})/eod_report\\.json$"
+      keep_days: all
+      keep_reason: "example source; retention is deployment-specific"
       id_template: "{date}"
       as_of_field: generated_at
       cadence: 1d
@@ -960,6 +980,8 @@ adapters:
       bucket: your-research-bucket
       prefix: predictor/optimizer_shadow/
       kind: decision                 # per-ticker sizing lens
+      keep_days: all
+      keep_reason: "example source; retention is deployment-specific"
       question: >-
         Why did the MVO optimizer assign each stock the target weight it did
         on a given day?
@@ -984,6 +1006,8 @@ adapters:
       bucket: your-research-bucket
       prefix: predictor/optimizer_shadow/
       kind: signal                   # per-day lever/risk-posture lens
+      keep_days: all
+      keep_reason: "example source; retention is deployment-specific"
       question: >-
         How have the optimizer's deployed risk levers and the live book's
         realized risk moved day to day?
@@ -1013,6 +1037,8 @@ adapters:
       # Alternation over the three JSON files this pane covers — one adapter
       # instance, `filename` a named group available to id_template.
       key_pattern: "backtest/(?P<date>\\d{4}-\\d{2}-\\d{2})/(?P<filename>trigger_scorecard|exit_timing|shadow_book)\\.json$"
+      keep_days: all
+      keep_reason: "example source; retention is deployment-specific"
       id_template: "{date}:{filename}"
       cadence: 7d
 
@@ -1027,6 +1053,8 @@ adapters:
       question: >-
         For a selected backtest run, what orders did the engine place?
       key_pattern: "backtest/(?P<date>\\d{4}-\\d{2}-\\d{2})/all_orders\\.csv$"
+      keep_days: all
+      keep_reason: "example source; retention is deployment-specific"
       format: csv
       id_template: "{date}:all_orders.csv"
       cadence: 7d
@@ -1044,6 +1072,8 @@ adapters:
         For a selected backtest run, do integrity checks pass, and which
         sub-scores predict the 21-day outcome?
       key_pattern: "backtest/(?P<date>\\d{4}-\\d{2}-\\d{2})/(?P<filename>pit_parity|sample_size|walk_forward_stability|optimizer_churn|attribution)\\.json$"
+      keep_days: all
+      keep_reason: "example source; retention is deployment-specific"
       id_template: "{date}:{filename}"
       state_field: status
       cadence: 7d
@@ -1060,6 +1090,8 @@ adapters:
         For a selected backtest run, which per-signal sub-scores predict the
         21-day outcome?
       key_pattern: "backtest/(?P<date>\\d{4}-\\d{2}-\\d{2})/signal_quality\\.csv$"
+      keep_days: all
+      keep_reason: "example source; retention is deployment-specific"
       format: csv
       id_template: "{date}:{ticker}"
       cadence: 7d
@@ -1150,6 +1182,8 @@ adapters:
         How large and fresh is the RAG corpus backing the research agents,
         by source and ticker?
       key_pattern: "rag/manifest/(?P<date>\\d{4}-\\d{2}-\\d{2})\\.json$"
+      keep_days: all
+      keep_reason: "example source; retention is deployment-specific"
       # Namespaced rather than a bare date (§3.6: one namespace, one name) —
       # a bare `{date}` here collides with any OTHER enabled instance minting
       # the same identifier for a different kind (e.g. a Cycle keyed by the
@@ -1228,6 +1262,8 @@ adapters:
         How does the daily think tank's independent rating compare to the
         scanner's attractiveness score?
       key_pattern: "thinktank/ratings/(?P<trading_day>\\d{4}-\\d{2}-\\d{2})\\.json$"
+      keep_days: all
+      keep_reason: "example source; retention is deployment-specific"
       # `rows` is a ticker-keyed OBJECT, not an array (load_thinktank_ratings()
       # → `{"rows": {"AAPL": {...}, ...}}`) — the grouped `*` mechanism (same
       # as `crucible-feedback`'s `loops.*` above) covers a dict-of-records at
@@ -1283,6 +1319,8 @@ adapters:
       # the manifest above declares — a deployment distinguishing editions
       # separately would keep `edition` as its own facet instead.
       key_pattern: "schedule/applied/(?P<date>\\d{4}-\\d{2}-\\d{2})(?:-(?:am|pm))?\\.json$"
+      keep_days: all
+      keep_reason: "example source; retention is deployment-specific"
       id_template: "{date}"
       state_default: aired            # this instance's whole claim IS "aired"
 
@@ -1311,6 +1349,8 @@ adapters:
         What did the weekly Director advisory pass propose, and what
         carried over from last week?
       key_pattern: "director/(?P<run_date>[^/]+)/action_plan\\.json$"
+      keep_days: all
+      keep_reason: "example source; retention is deployment-specific"
       records_path: action_items
       # `action_items` carries no stable id of its own — unlike the
       # companion `carryover_ledger.json`, whose items DO (`id`). `title` is

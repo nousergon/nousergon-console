@@ -222,3 +222,17 @@ def test_budget_reads_from_the_environment(monkeypatch):
     assert s3_body_cache.ListedBodyCache().max_bytes == 1234
     monkeypatch.setenv("CONSOLE_BODY_CACHE_MAX_BYTES", "nonsense")
     assert s3_body_cache.ListedBodyCache().max_bytes == s3_body_cache.DEFAULT_MAX_BYTES
+
+
+def test_summary_counts_keys_per_listed_prefix_and_is_written(tmp_path, monkeypatch):
+    monkeypatch.setenv("CACHE_DIRECTORY", str(tmp_path))
+    cache = s3_body_cache.ListedBodyCache(max_bytes=100)
+    cache.observe_listing("b", "big/", {f"big/{i}": f"etag:{i}" for i in range(3)})
+    cache.observe_listing("b", "small/", {"small/x": "etag:x"})
+    cache.read("b", "small/x", lambda: (b"abc", "etag:x"))
+    rows = cache.summary()["prefixes"]
+    assert [(r["prefix"], r["keys"]) for r in rows] == [("big/", 3), ("small/", 1)]
+    assert rows[1]["cached_bytes"] == 3
+    import json
+    written = json.loads((tmp_path / "body-cache-summary.json").read_text())
+    assert written["prefixes"][0]["prefix"] == "big/"

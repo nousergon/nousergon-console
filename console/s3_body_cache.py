@@ -33,7 +33,6 @@ no adapter can mutate what the next pass reads.
 """
 from __future__ import annotations
 
-import json
 import os
 import threading
 import time
@@ -115,7 +114,7 @@ class ListedBodyCache:
         self.max_bytes = _max_bytes_from_env() if max_bytes is None else max_bytes
         #: keys per listed (bucket, prefix): what each source makes the index read
         self._prefix_keys: dict[tuple[str, str], int] = {}
-        self._summary_written = 0.0
+        self._summary_written = float("-inf")
 
     def summary(self) -> dict[str, object]:
         """Keys and cached bytes per listed prefix, largest first.
@@ -149,8 +148,9 @@ class ListedBodyCache:
             body["vm_rss_kb"] = _vm_rss_kb()
             path = os.path.join(directory, "body-cache-summary.json")
             tmp = path + ".tmp"
+            from .render.json import dumps  # lazy: render imports adapters
             with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump(body, fh, indent=1)
+                fh.write(dumps(body))
             os.replace(tmp, path)
         except OSError:
             pass

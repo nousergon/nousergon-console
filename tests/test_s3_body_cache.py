@@ -176,3 +176,49 @@ def test_s3_records_text_reader_shares_the_cache(s3):
                                text_reader=text_reader)
         assert res.entities[0].detail["document"]["text"] == "# plan\n"
     assert s3.gets == [key]
+
+
+def test_cache_never_holds_more_than_its_byte_budget():
+    cache = s3_body_cache.ListedBodyCache(max_bytes=10)
+    cache.observe_listing("b", "p/", {f"p/{i}": f"etag:{i}" for i in range(5)})
+    for i in range(5):
+        cache.read("b", f"p/{i}", lambda i=i: (b"x" * 4, f"etag:{i}"))
+        assert cache.cached_bytes <= 10
+    # The two most recent bodies stay; the oldest were evicted and are fetched again.
+    assert cache.read("b", "p/4", lambda: pytest.fail("should not GET")) == b"xxxx"
+    calls = []
+    cache.read("b", "p/0", lambda: (calls.append(1) or b"xxxx", "etag:0"))
+    assert calls == [1]
+
+
+def test_recently_read_body_is_kept_over_older_ones():
+    cache = s3_body_cache.ListedBodyCache(max_bytes=8)
+    cache.observe_listing("b", "p/", {"p/a": "etag:a", "p/b": "etag:b", "p/c": "etag:c"})
+    cache.read("b", "p/a", lambda: (b"aaaa", "etag:a"))
+    cache.read("b", "p/b", lambda: (b"bbbb", "etag:b"))
+    cache.read("b", "p/a", lambda: pytest.fail("should not GET"))  # a is now newest
+    cache.read("b", "p/c", lambda: (b"cccc", "etag:c"))            # evicts b
+    assert cache.read("b", "p/a", lambda: pytest.fail("should not GET")) == b"aaaa"
+
+
+def test_body_larger_than_the_budget_is_never_cached():
+    cache = s3_body_cache.ListedBodyCache(max_bytes=3)
+    cache.observe_listing("b", "p/", {"p/k": "etag:1"})
+    cache.read("b", "p/k", lambda: (b"toolarge", "etag:1"))
+    assert cache.cached_bytes == 0
+
+
+def test_dropped_listing_entry_frees_its_bytes():
+    cache = s3_body_cache.ListedBodyCache(max_bytes=100)
+    cache.observe_listing("b", "p/", {"p/k": "etag:1"})
+    cache.read("b", "p/k", lambda: (b"12345", "etag:1"))
+    assert cache.cached_bytes == 5
+    cache.observe_listing("b", "p/", {})
+    assert cache.cached_bytes == 0
+
+
+def test_budget_reads_from_the_environment(monkeypatch):
+    monkeypatch.setenv("CONSOLE_BODY_CACHE_MAX_BYTES", "1234")
+    assert s3_body_cache.ListedBodyCache().max_bytes == 1234
+    monkeypatch.setenv("CONSOLE_BODY_CACHE_MAX_BYTES", "nonsense")
+    assert s3_body_cache.ListedBodyCache().max_bytes == s3_body_cache.DEFAULT_MAX_BYTES

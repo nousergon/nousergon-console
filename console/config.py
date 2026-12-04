@@ -14,6 +14,7 @@ import os
 import time
 from contextvars import ContextVar
 from dataclasses import replace
+from collections.abc import Iterator
 from typing import Any, Callable, ParamSpec, cast
 
 import yaml
@@ -637,11 +638,17 @@ class _Inbox:
         self._jobs.append((fetch, cfg))
 
     def fold_into(self, index: Index) -> None:
-        fetched = _fetch_all(self._jobs)
+        # Streamed: each result is folded as soon as it (and every result
+        # declared before it) is in, then dropped. Holding every adapter's
+        # whole result until the last one finished kept ~120 sources' raw
+        # rows resident at once on top of the index being served
+        # (alpha-engine-config-I15010).
+        fetched = _fetch_iter(self._jobs)
         for slot in self._slots:
             if isinstance(slot, int):
-                result, elapsed = fetched[slot]
+                result, elapsed = next(fetched)
                 index.add_result(result, elapsed_seconds=elapsed)
+                del result
             else:
                 index.add_result(slot)
 
@@ -655,22 +662,35 @@ class _Inbox:
 FETCH_WORKERS = 3
 
 
-def _fetch_all(
+def _fetch_iter(
     jobs: list[tuple[Callable[[dict[str, object]], AdapterResult], dict[str, object]]],
-) -> list[tuple[AdapterResult, float]]:
-    """Run each (fetch, config) via `_timed_fetch`, concurrently, in order.
-
-    An adapter that raises propagates as it did serially (first failure in
-    declared order), so a crashing source still fails the build.
-    """
+) -> Iterator[tuple[AdapterResult, float]]:
+    """Yield each job's `_timed_fetch` result in declared order, with at most
+    `FETCH_WORKERS` reads in flight and none finished ahead of the consumer
+    beyond that window, so results are never all resident at once."""
     if len(jobs) <= 1:
-        return [_timed_fetch(f, c) for f, c in jobs]
-    from concurrent.futures import ThreadPoolExecutor
+        for f, c in jobs:
+            yield _timed_fetch(f, c)
+        return
+    from collections import deque
+    from concurrent.futures import Future, ThreadPoolExecutor
 
-    with ThreadPoolExecutor(max_workers=min(FETCH_WORKERS, len(jobs)),
+    workers = min(FETCH_WORKERS, len(jobs))
+    with ThreadPoolExecutor(max_workers=workers,
                             thread_name_prefix="adapter-fetch") as pool:
-        futures = [pool.submit(_timed_fetch, f, c) for f, c in jobs]
-        return [fut.result() for fut in futures]
+        pending: deque[Future[tuple[AdapterResult, float]]] = deque()
+        queued = iter(jobs)
+        for f, c in queued:
+            pending.append(pool.submit(_timed_fetch, f, c))
+            if len(pending) >= workers:
+                break
+        while pending:
+            done = pending.popleft().result()
+            nxt = next(queued, None)
+            if nxt is not None:
+                pending.append(pool.submit(_timed_fetch, *nxt))
+            yield done
+            del done
 
 
 def _timed_fetch(fetch: Callable[..., Any], config: dict[str, Any]) -> tuple[Any, float]:

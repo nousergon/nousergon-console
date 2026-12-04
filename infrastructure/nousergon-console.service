@@ -13,6 +13,10 @@ WorkingDirectory=/home/ec2-user/nousergon-console
 # (never baked into the repo). The process binds loopback only — nginx is the
 # sole ingress; Cloudflare Access is the sole authenticator (console-policy §1.2).
 Environment=AWS_REGION=us-east-1
+# Two malloc arenas, not glibc's 8 per core: the build's fetch threads each
+# grew their own arena and freed pages stayed in them, so RSS sat at the build
+# peak between builds (alpha-engine-config-I15010).
+Environment=MALLOC_ARENA_MAX=2
 ExecStart=/home/ec2-user/nousergon-console/.venv/bin/python -m console serve --config /home/ec2-user/nousergon-console/config.yaml --host 127.0.0.1 --port 5180
 Restart=always
 RestartSec=5

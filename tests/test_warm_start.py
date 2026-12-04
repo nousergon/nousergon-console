@@ -161,3 +161,20 @@ def test_previous_code_cache_restores_search_and_transparency_payload(tmp_path: 
     assert [h.entity.id for h in search(restored, query, exact_only=True)] == [query]
     payload = render_json.payload(restored, resolve("/"))
     assert payload["numbers"]["transparency_gap"] == before
+
+
+def test_the_warm_copy_is_rewritten_at_most_every_half_hour(tmp_path, monkeypatch):
+    """Pickling the index is a transient as large as the index; doing it after
+    every rebuild kept the console at its memory peak (I15010)."""
+    from console.index import build as build_mod
+    now = [0.0]
+    saves: list[float] = []
+    monkeypatch.setattr(warm_start, "save", lambda *a, **k: saves.append(now[0]) or True)
+    sup = Supervisor(_index, refresh_seconds=180, clock=lambda: T0,
+                     defer_first_build=True, warm_start_path=str(tmp_path / "w.pickle"),
+                     monotonic=lambda: now[0])
+    for at in (0.0, 180.0, 360.0, 1900.0):
+        now[0] = at
+        assert sup.refresh_once()
+    assert saves == [0.0, 1900.0]
+    assert build_mod.WARM_SAVE_SECONDS == 1800

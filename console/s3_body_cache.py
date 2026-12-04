@@ -103,6 +103,38 @@ def _vm_rss_kb() -> int | None:
     return None
 
 
+def _heap_profile() -> dict[str, object]:
+    """Where the process's memory sits: glibc's in-use versus free heap, the
+    Python allocator's live blocks, and the gc-tracked object types holding
+    the most (shallow) bytes. Cheap enough for a five-minute cadence; it
+    exists to name what fills the console past its cap (I15010)."""
+    import ctypes
+    import gc
+    import sys
+
+    out: dict[str, object] = {"py_blocks": sys.getallocatedblocks()}
+    try:
+        class _MallInfo2(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_size_t) for n in (
+                "arena", "ordblks", "smblks", "hblks", "hblkhd", "usmblks",
+                "fsmblks", "uordblks", "fordblks", "keepcost")]
+        libc = ctypes.CDLL("libc.so.6")
+        libc.mallinfo2.restype = _MallInfo2
+        info = libc.mallinfo2()
+        out["malloc"] = {"heap": info.arena, "mmap": info.hblkhd,
+                         "in_use": info.uordblks, "free": info.fordblks}
+    except (OSError, AttributeError):
+        pass
+    counts: dict[str, list[int]] = {}
+    for obj in gc.get_objects():
+        row = counts.setdefault(type(obj).__name__, [0, 0])
+        row[0] += 1
+        row[1] += sys.getsizeof(obj, 0)
+    top = sorted(counts.items(), key=lambda kv: kv[1][1], reverse=True)[:12]
+    out["gc_types"] = [[name, n, size] for name, (n, size) in top]
+    return out
+
+
 class ListedBodyCache:
     """Bodies keyed by (bucket, key), valid only against the latest listing."""
 
@@ -146,6 +178,7 @@ class ListedBodyCache:
             body = self.summary()
             body["written_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             body["vm_rss_kb"] = _vm_rss_kb()
+            body["heap"] = _heap_profile()
             path = os.path.join(directory, "body-cache-summary.json")
             tmp = path + ".tmp"
             from .render.json import dumps  # lazy: render imports adapters

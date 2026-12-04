@@ -236,3 +236,9 @@ def test_summary_counts_keys_per_listed_prefix_and_is_written(tmp_path, monkeypa
     import json
     written = json.loads((tmp_path / "body-cache-summary.json").read_text())
     assert written["prefixes"][0]["prefix"] == "big/"
+
+
+def test_heap_profile_names_types_and_allocator_totals():
+    prof = s3_body_cache._heap_profile()
+    assert prof["py_blocks"] > 0
+    assert prof["gc_types"] and len(prof["gc_types"][0]) == 3

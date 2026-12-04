@@ -40,6 +40,17 @@ def report(index: Index) -> list[str]:
                   key=lambda r: r[2], reverse=True)
     for src, count, size in rows[:15]:
         lines.append(f"  {size:>10} B {count:>6} entities  {src}")
+    by_adapter: dict[str, list[Entity]] = collections.defaultdict(list)
+    for claim_list in claims.values():
+        for claim in claim_list:
+            name = str(getattr(claim, "adapter", "?"))
+            ent = getattr(claim, "entity", None)
+            if isinstance(ent, Entity):
+                by_adapter[name].append(ent)
+    adapters = sorted(((n, len(e), _size(e)) for n, e in by_adapter.items()),
+                      key=lambda r: r[2], reverse=True)
+    for adapter, count, size in adapters[:25]:
+        lines.append(f"  adapter {size:>10} B {count:>6} entities  {adapter}")
     return lines
 
 

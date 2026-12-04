@@ -80,7 +80,7 @@ def response_tag(resp: Mapping[str, object]) -> str | None:
 
 #: Default byte budget for cached bodies. Well under the service's 300 MB
 #: MemoryHigh, leaving room for the index, renders and the interpreter.
-DEFAULT_MAX_BYTES = 48 * 1024 * 1024
+DEFAULT_MAX_BYTES = 24 * 1024 * 1024
 
 
 def _max_bytes_from_env() -> int:

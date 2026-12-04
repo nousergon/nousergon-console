@@ -22,3 +22,10 @@ def test_report_lists_attributes_counts_and_sources(tmp_path, monkeypatch, capsy
     assert out[0].startswith("attrs: ")
     assert out[1].startswith("entities=")
     assert any("registry.d" in line for line in out[2:])
+
+
+def test_report_groups_claims_by_adapter(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(ROOT)
+    index = build_index(yaml.safe_load((ROOT / "config.example.yaml").read_text()))
+    lines = index_memory_report.report(index)
+    assert any(line.lstrip().startswith("adapter ") for line in lines)

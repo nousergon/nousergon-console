@@ -158,7 +158,13 @@ def fetch(
     now: datetime | None = None,
     text_reader: TextReader | None = None,
     trading_day_checker: TradingDayChecker | None = None,
+    reuse: bool | None = None,
 ) -> AdapterResult:
+    # Reuse an unchanged source's last result (alpha-engine-config-I15468):
+    # on by default only for the production S3 path, where a lister was not
+    # injected; tests opt in with reuse=True.
+    if reuse is None:
+        reuse = lister is None
     bucket = config.get("bucket")
     prefix = config.get("prefix", "")
     pattern = config.get("key_pattern")
@@ -252,6 +258,12 @@ def fetch(
             status=AdapterStatus.FAILED, unavailable=("source",),
         )
 
+    reuse_key = _reuse_key(config) if reuse else None
+    if reuse_key is not None:
+        hit = _REUSE.lookup(reuse_key, objects, now)
+        if hit is not None:
+            return replace(hit, fetched_at=now_iso())
+
     entities: list[Entity] = []
     edges: list[Edge] = []
     partial = False
@@ -343,7 +355,13 @@ def fetch(
                 if e.id != key
             )
 
-    return AdapterResult(
+    if isinstance(declared_cadence_seconds, (int, float)):
+        # The index stamps the source cadence onto every provenance that has
+        # none (`graph._stamp_source_cadence`), which made a NEW Entity per row
+        # on every rebuild. Stamped here, once, the index's stamp is a no-op
+        # and a reused result's entities are shared by the old and new index.
+        entities = [_with_cadence(e, declared_cadence_seconds) for e in entities]
+    result = AdapterResult(
         claim_class=CLAIM_CLASS,
         fetched_at=now_iso(),
         declared_cadence_seconds=declared_cadence_seconds,
@@ -355,6 +373,114 @@ def fetch(
         + ((f"malformed_lines:{malformed}",) if malformed else ())
         + (("max_objects",) if capped else ()),
     )
+    if reuse_key is not None and not partial:
+        # A pass that could not read every body is re-read next time.
+        _REUSE.store(reuse_key, objects, result, now, _reuse_expiry(
+            result.entities, now,
+            float(cadence_seconds) if isinstance(cadence_seconds, (int, float)) else None,
+            float(staleness_factor) if isinstance(staleness_factor, (int, float)) else 1.0))
+    return result
+
+
+#: The longest a source's parsed result is reused while its listing is
+#: unchanged. Bounds every `now`-dependent input the expiry below does not
+#: model exactly (the trading-day cadence, the `keep_days` cutoff).
+REUSE_MAX_SECONDS = 30 * 60
+
+
+def _reuse_key(config: dict[str, object]) -> str | None:
+    # Not an emission: a cache key. `repr` of the sorted top level is stable
+    # for one loaded config, and any change to it is a different key.
+    try:
+        return repr(sorted(config.items(), key=lambda kv: str(kv[0])))
+    except Exception:  # noqa: BLE001 - an unkeyable config is never reused
+        return None
+
+
+def _with_cadence(ent: Entity, cadence_seconds: float) -> Entity:
+    if ent.provenance.cadence_seconds is not None:
+        return ent
+    return replace(ent, provenance=replace(
+        ent.provenance, cadence_seconds=float(cadence_seconds)))
+
+
+def _reuse_expiry(entities: tuple[Entity, ...], now: datetime,
+                  cadence_seconds: float | None,
+                  staleness_factor: float) -> datetime:
+    """When a result parsed at `now` stops being what a re-parse would give.
+
+    Row state can depend on `now` (`records_shape.resolve_state`: fresh until
+    its age passes cadence x staleness factor), so the result expires at the
+    first such flip, at the next UTC midnight (day-keyed cadences and
+    cutoffs), and never later than `REUSE_MAX_SECONDS`.
+    """
+    tomorrow = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0,
+                                                 microsecond=0)
+    expiry = min(now + timedelta(seconds=REUSE_MAX_SECONDS), tomorrow)
+    if cadence_seconds is None:
+        return expiry
+    for ent in entities:
+        if ent.state != "fresh" or not ent.provenance.as_of:
+            continue
+        try:
+            stamp = datetime.fromisoformat(
+                str(ent.provenance.as_of).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        flip = stamp + timedelta(seconds=cadence_seconds * staleness_factor)
+        if flip < expiry:
+            expiry = flip
+    return expiry
+
+
+class _ResultReuse:
+    """Last parsed result per source, valid while its listing is unchanged.
+
+    Two full indexes used to be resident for most of every 3-minute rebuild,
+    because every source was re-parsed into new objects although almost none
+    had changed (alpha-engine-config-I15468). Returning the SAME result object
+    lets the index being built share its entities with the one being served.
+    """
+
+    def __init__(self) -> None:
+        import threading
+
+        self._lock = threading.Lock()
+        self._entries: dict[str, tuple[tuple[StoredObject, ...], AdapterResult,
+                                       datetime, datetime]] = {}
+
+    def lookup(self, key: str, objects: list[StoredObject],
+               now: datetime) -> AdapterResult | None:
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry is None:
+                return None
+            listing, result, expiry, _ = entry
+            if now >= expiry or listing != tuple(objects):
+                del self._entries[key]
+                return None
+            self._entries[key] = (listing, result, expiry, now)
+            return result
+
+    def store(self, key: str, objects: list[StoredObject],
+              result: AdapterResult, now: datetime, expiry: datetime) -> None:
+        with self._lock:
+            self._entries[key] = (tuple(objects), result, expiry, now)
+            # A source whose config changed or vanished is never looked up
+            # again: drop entries untouched for three reuse windows.
+            horizon = now - timedelta(seconds=3 * REUSE_MAX_SECONDS)
+            for stale in [k for k, (_, _, _, seen) in self._entries.items()
+                          if seen < horizon]:
+                del self._entries[stale]
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+
+
+_REUSE = _ResultReuse()
 
 
 def _row_cadence(

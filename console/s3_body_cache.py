@@ -33,8 +33,10 @@ no adapter can mutate what the next pass reads.
 """
 from __future__ import annotations
 
+import json
 import os
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from datetime import datetime
@@ -91,6 +93,17 @@ def _max_bytes_from_env() -> int:
     return value if value >= 0 else DEFAULT_MAX_BYTES
 
 
+def _vm_rss_kb() -> int | None:
+    try:
+        with open("/proc/self/status", encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
 class ListedBodyCache:
     """Bodies keyed by (bucket, key), valid only against the latest listing."""
 
@@ -100,6 +113,47 @@ class ListedBodyCache:
         self._bodies: OrderedDict[tuple[str, str], tuple[str, bytes]] = OrderedDict()
         self._bytes = 0
         self.max_bytes = _max_bytes_from_env() if max_bytes is None else max_bytes
+        #: keys per listed (bucket, prefix): what each source makes the index read
+        self._prefix_keys: dict[tuple[str, str], int] = {}
+        self._summary_written = 0.0
+
+    def summary(self) -> dict[str, object]:
+        """Keys and cached bytes per listed prefix, largest first.
+
+        Written beside the process (see ``maybe_write_summary``) so a deploy can
+        print which sources the index reads most before it restarts the
+        service (alpha-engine-config-I15010).
+        """
+        with self._lock:
+            rows: list[dict[str, str | int]] = []
+            for (bucket, prefix), keys in self._prefix_keys.items():
+                cached = sum(len(v[1]) for (b, k), v in self._bodies.items()
+                             if b == bucket and k.startswith(prefix))
+                rows.append({"bucket": bucket, "prefix": prefix, "keys": keys,
+                             "cached_bytes": cached})
+            total = self._bytes
+        rows.sort(key=lambda r: (int(r["keys"]), int(r["cached_bytes"])), reverse=True)
+        return {"cached_bytes": total, "max_bytes": self.max_bytes,
+                "listed_keys": sum(int(r["keys"]) for r in rows), "prefixes": rows}
+
+    def maybe_write_summary(self, every_seconds: float = 300.0) -> None:
+        """Write ``summary()`` to $CACHE_DIRECTORY at most every few minutes."""
+        directory = os.environ.get("CACHE_DIRECTORY")
+        now = time.monotonic()
+        if not directory or now - self._summary_written < every_seconds:
+            return
+        self._summary_written = now
+        try:
+            body = self.summary()
+            body["written_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            body["vm_rss_kb"] = _vm_rss_kb()
+            path = os.path.join(directory, "body-cache-summary.json")
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(body, fh, indent=1)
+            os.replace(tmp, path)
+        except OSError:
+            pass
 
     @property
     def cached_bytes(self) -> int:
@@ -135,6 +189,8 @@ class ListedBodyCache:
                 self._drop_body(bk)
             for key, tag in tags.items():
                 self._listed[(bucket, key)] = tag
+            self._prefix_keys[(bucket, prefix)] = len(tags)
+        self.maybe_write_summary()
 
     def read(self, bucket: str, key: str, fetch: Callable[[], Fetched]) -> bytes:
         """Cached bytes when the latest listed tag matches them, else ``fetch()``."""
@@ -160,6 +216,7 @@ class ListedBodyCache:
             self._listed.clear()
             self._bodies.clear()
             self._bytes = 0
+            self._prefix_keys.clear()
 
 
 #: One per process — shared by every body-reading adapter, keyed by bucket.

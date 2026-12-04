@@ -137,6 +137,16 @@ if [ -r "$cg/memory.current" ]; then
     anon=$(awk '$1=="anon"{print $2}' "$cg/memory.stat" 2>/dev/null) || true  || true
     log "before restart: memory.current=$(cat "$cg/memory.current" 2>/dev/null) swap.current=$(cat "$cg/memory.swap.current" 2>/dev/null) peak=$(cat "$cg/memory.peak" 2>/dev/null) anon=${anon:-?} events=[$(tr '\n' ' ' < "$cg/memory.events" 2>/dev/null)] since=$(systemctl show -p ActiveEnterTimestamp --value nousergon-console.service 2>/dev/null)"
 fi
+summary="/var/cache/nousergon-console/body-cache-summary.json"
+if [ -r "$summary" ]; then
+    python3 - "$summary" <<'PY' 2>/dev/null | while IFS= read -r line; do log "before restart: $line"; done || true
+import json, sys
+d = json.load(open(sys.argv[1]))
+print(f"rss_kb={d.get('vm_rss_kb')} listed_keys={d.get('listed_keys')} cached_bytes={d.get('cached_bytes')} at={d.get('written_at')}")
+for r in d.get("prefixes", [])[:15]:
+    print(f"  {r['keys']:>6} keys {r['cached_bytes']:>10} B  s3://{r['bucket']}/{r['prefix']}")
+PY
+fi
 systemctl restart nousergon-console.service || fail "systemctl restart failed"
 log "restarted nousergon-console.service"
 wait_for_health "$HEALTH_URL" "nousergon-console" || fail "health check failed"

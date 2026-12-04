@@ -1,4 +1,6 @@
-"""Hermetic coverage of the optional trading-calendar default and its cache."""
+"""The NYSE trading-day check answers from a shipped table, with no pandas
+import (alpha-engine-config-I15010), and falls back to the optional library
+only outside the table's range."""
 from __future__ import annotations
 
 import sys
@@ -6,25 +8,35 @@ from types import ModuleType
 
 import pytest
 
+from console import nyse_closures
 from console.trading_calendar import default_trading_day_checker
 
 
-def test_missing_calendar_library_returns_none(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_table_answers_without_importing_the_library(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "pandas_market_calendars", None)
+    checker = default_trading_day_checker()
+    assert checker is not None
+    assert checker("2026-08-14") is True          # Friday
+    assert checker("2026-08-15") is False         # Saturday
+    assert checker("2026-12-25") is False         # Christmas
+    assert checker("2026-11-26") is False         # Thanksgiving
+    assert checker("2026-11-27") is True          # early close is a session
+    assert checker("2025-01-09") is False         # special closure
+    assert checker("2026-07-03T13:00:00Z") is False  # observed Independence Day
 
-    assert default_trading_day_checker() is None
+
+def test_table_covers_its_declared_range() -> None:
+    assert min(nyse_closures.CLOSED) >= nyse_closures.FIRST
+    assert max(nyse_closures.CLOSED) <= nyse_closures.LAST
+    assert len(nyse_closures.CLOSED) > 150
 
 
-def test_calendar_checker_caches_dates_per_checker(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_outside_the_range_uses_the_library_once(monkeypatch: pytest.MonkeyPatch) -> None:
     calendar_calls: list[str] = []
-    valid_days_calls: list[tuple[str, str]] = []
-    trading_day = "2026-08-14"
-    closed_day = "2026-08-15"
 
     class FakeCalendar:
         def valid_days(self, *, start_date: str, end_date: str) -> list[str]:
-            valid_days_calls.append((start_date, end_date))
-            return [start_date] if start_date == trading_day else []
+            return [] if start_date == "2040-01-02" else [start_date]
 
     def get_calendar(name: str) -> FakeCalendar:
         calendar_calls.append(name)
@@ -36,21 +48,16 @@ def test_calendar_checker_caches_dates_per_checker(monkeypatch: pytest.MonkeyPat
 
     checker = default_trading_day_checker()
     assert checker is not None
-    assert calendar_calls == ["XNYS"]
-    assert checker(trading_day) is True
-    assert checker(trading_day) is True
-    assert checker(closed_day) is False
-    assert checker(closed_day) is False
-    assert valid_days_calls == [(trading_day, trading_day), (closed_day, closed_day)]
+    assert checker("2026-08-14") is True
+    assert calendar_calls == []                    # in range: no library
+    assert checker("2040-01-02") is False
+    assert checker("2040-01-03") is True
+    assert calendar_calls == ["XNYS"]              # built once
 
-    second_checker = default_trading_day_checker()
-    assert second_checker is not None
-    assert calendar_calls == ["XNYS", "XNYS"]
-    assert second_checker(trading_day) is True
-    assert second_checker(closed_day) is False
-    assert valid_days_calls == [
-        (trading_day, trading_day),
-        (closed_day, closed_day),
-        (trading_day, trading_day),
-        (closed_day, closed_day),
-    ]
+
+def test_outside_the_range_without_the_library_is_weekdays(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "pandas_market_calendars", None)
+    checker = default_trading_day_checker()
+    assert checker is not None
+    assert checker("2040-01-02") is True           # Monday
+    assert checker("2040-01-07") is False          # Saturday

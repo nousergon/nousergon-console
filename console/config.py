@@ -51,6 +51,7 @@ from .index import reports as report_feeds
 from .index import triage as triage_overlay
 from .index import baseline as exceptions_baseline
 from .index.build import BuildStage, Supervisor, now_iso
+from .index.source_schedule import scheduled_fetch, validate_source_refreshes
 from .index.graph import Index
 from .index.onboarding import compute_onboarding_cost
 from .model.descriptor import Descriptor
@@ -144,6 +145,10 @@ def _retention_gaps(config: dict[str, Any]) -> list[str]:  # pyright: ignore[rep
 
 
 def validate_config(config: dict[str, Any]) -> None:
+    try:
+        validate_source_refreshes(config)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
     """Refuse a config whose declarations would manufacture findings.
 
     **One rule so far** (alpha-engine-config-I8765): a `declared-registry` may
@@ -345,6 +350,10 @@ def _staged(build: Callable[P, Index]) -> Callable[P, Index]:
 
 @_staged
 def build_index(config: dict[str, Any]) -> Index:
+    try:
+        validate_source_refreshes(config)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
     """Run every enabled adapter once and fold its projection into the index.
 
     A FAILED adapter contributes its entities as UNREPORTED (handled in the
@@ -481,7 +490,11 @@ def build_index(config: dict[str, Any]) -> Index:
             except ConfigError as exc:
                 inbox.add_result(_config_error_result(str(name), exc))
                 continue
-        cfg = {**entry.get("config", {}), "_name": name}
+        cfg = {
+            **entry.get("config", {}),
+            "_name": name,
+            "_refresh_seconds": entry.get("refresh_seconds"),
+        }
         inbox.queue_fetch(module.fetch, cast("dict[str, object]", cfg))
     inbox.fold_into(index)
 
@@ -758,8 +771,7 @@ def _timed_fetch(fetch: Callable[..., Any], config: dict[str, Any]) -> tuple[Any
     cadence decision (deliverable 3) is a guess, and raising refresh_seconds
     to fit a slow build would hide whichever source actually dominates.
     """
-    started = time.monotonic()
-    return fetch(config), time.monotonic() - started
+    return scheduled_fetch(config.get("_name"), fetch, config)
 
 
 def _unknown_adapter(name: str, kind: Any) -> AdapterResult:

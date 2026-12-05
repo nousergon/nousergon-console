@@ -36,6 +36,7 @@ from .adapters import (
     yaml_directory,
 )
 from . import demo as demo_mode
+from . import platform_cost
 from .drivers import KNOWN_DRIVERS, resolve_bindings
 from .drivers.context import defaults as driver_defaults
 from .index import milestones as milestone_predicates
@@ -272,7 +273,10 @@ def _staged(build: Callable[P, Index]) -> Callable[P, Index]:
         clock = _StageClock()
         token = _CLOCK.set(clock)
         try:
+            platform_cost.begin_rebuild()
+            rebuild_started = time.monotonic()
             index = build(*args, **kwargs)
+            platform_cost.record_rebuild(time.monotonic() - rebuild_started)
         except BaseException as exc:
             clock.fail(exc)
             raise
@@ -700,8 +704,21 @@ def _timed_fetch(fetch: Callable[..., Any], config: dict[str, Any]) -> tuple[Any
     cadence decision (deliverable 3) is a guess, and raising refresh_seconds
     to fit a slow build would hide whichever source actually dominates.
     """
+    source_config = cast("dict[str, object]", config)
+    raw_id = source_config.get("_name")
+    source = raw_id if isinstance(raw_id, str) and raw_id else "unknown"
+    platform_cost.begin_source(source)
     started = time.monotonic()
-    return fetch(config), time.monotonic() - started
+    cpu_started = time.process_time()
+    result = cast("AdapterResult", fetch(config))
+    elapsed = time.monotonic() - started
+    platform_cost.end_source(
+        source,
+        wall_seconds=elapsed,
+        cpu_seconds=time.process_time() - cpu_started,
+        entities=len(result.entities),
+    )
+    return result, elapsed
 
 
 def _unknown_adapter(name: str, kind: Any) -> AdapterResult:

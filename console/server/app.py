@@ -18,10 +18,12 @@ from __future__ import annotations
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import re
+import time
 from typing import TYPE_CHECKING, cast
 from urllib.parse import parse_qsl, urlsplit
 
 from .. import demo as demo_mode
+from .. import platform_cost
 from ..index import pages, planner, reports
 from ..index.graph import Index
 from ..render import html as render_html
@@ -89,9 +91,16 @@ class ConsoleHandler(BaseHTTPRequestHandler):
     """Serves the four views in two representations. ``index`` is on the server."""
 
     server: "ConsoleServer"
+    _request_started: float | None = None
 
     def do_GET(self) -> None:  # noqa: N802 (stdlib naming)
+        self._request_started = time.perf_counter()
         parts = urlsplit(self.path)
+        # Cost telemetry is process state, not index state: it must answer
+        # before the first build and without resolving an entity.
+        if parts.path in ("/platform-cost", "/platform-cost.json"):
+            self._platform_cost(parts.path)
+            return
         if parts.path in _STATIC:
             name, content_type = _STATIC[parts.path]
             # `no-cache` = revalidate before reuse: a stylesheet held past a
@@ -199,6 +208,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         never reloads: ``{"ok": true, ...}`` once the write is accepted, or
         ``{"ok": false, "error": ...}`` with the refusal's status."""
         parts = urlsplit(self.path)
+        self._request_started = time.perf_counter()
         m = _ACTION_POST.match(parts.path)
         length = int(self.headers.get("Content-Length") or 0)
         whole_board = parts.path == "/planner"
@@ -432,6 +442,23 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         except AttributeError:
             return None
 
+    def _platform_cost(self, path: str) -> None:
+        data = platform_cost.payload()
+        if path.endswith(".json"):
+            self._send(
+                200,
+                platform_cost.json_dumps(data),
+                "application/json; charset=utf-8",
+                cache_control="no-cache",
+            )
+            return
+        self._send(
+            200,
+            platform_cost.render_page(data),
+            "text/html; charset=utf-8",
+            cache_control="no-cache",
+        )
+
     def _send(self, status: int, body: str, content_type: str,
               cache_control: str | None = None) -> None:
         if content_type.startswith("text/html"):
@@ -439,6 +466,12 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 "<head>", "<head>" + render_html.head_inject(self._build_info()), 1
             ))
         payload = body.encode("utf-8")
+        started = self._request_started
+        if started is not None:
+            route = urlsplit(self.path).path
+            platform_cost.record_request(
+                route, (time.perf_counter() - started) * 1000.0, len(payload)
+            )
         try:
             self.send_response(status)
             self.send_header("Content-Type", content_type)

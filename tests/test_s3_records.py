@@ -1184,6 +1184,24 @@ def test_keep_days_must_be_a_positive_whole_number():
         assert result.unavailable == ("keep_days",)
 
 
+def test_keep_days_all_requires_a_reason():
+    for extra in ({"keep_days": "all"},
+                  {"keep_days": "all", "keep_reason": ""},
+                  {"keep_days": "all", "keep_reason": "   "}):
+        result = s3_records.fetch(_keep_cfg(**extra), lister=_keep_lister, now=NOW)
+        assert result.status is AdapterStatus.FAILED
+        assert result.unavailable == ("keep_reason",)
+
+
+def test_keep_days_all_with_reason_keeps_the_full_history():
+    result = s3_records.fetch(
+        _keep_cfg(keep_days="all", keep_reason="audit history"),
+        lister=_keep_lister, now=NOW,
+    )
+    assert result.status is AdapterStatus.OK
+    assert len(result.entities) == 2
+
+
 def test_older_than_keeps_rows_without_a_usable_date():
     cutoff = datetime(2026, 8, 1, tzinfo=timezone.utc)
     assert not s3_records._older_than(None, cutoff)

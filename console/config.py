@@ -101,6 +101,44 @@ class ConfigError(Exception):
     """
 
 
+def _key_pattern_has_date(pattern: str) -> bool:
+    if r"\d{4}-\d{2}-\d{2}" in pattern:
+        return True
+    for named in pattern.split("(?P<")[1:]:
+        group = named.split(">", 1)[0]
+        tokens = group.split("_")
+        if "date" in tokens or "day" in tokens:
+            return True
+    return False
+
+
+def _retention_gaps(config: dict[str, Any]) -> list[str]:
+    adapters = config.get("adapters")
+    if not isinstance(adapters, list):
+        return []
+    missing: list[str] = []
+    for index, entry in enumerate(adapters):
+        if not isinstance(entry, dict) or entry.get("kind") != "s3-records":
+            continue
+        cfg = entry.get("config")
+        if not isinstance(cfg, dict):
+            continue
+        pattern = cfg.get("key_pattern")
+        if not isinstance(pattern, str) or not _key_pattern_has_date(pattern):
+            continue
+        keep_days = cfg.get("keep_days")
+        keep_reason = cfg.get("keep_reason")
+        if keep_days == "all":
+            if isinstance(keep_reason, str) and keep_reason.strip():
+                continue
+        elif isinstance(keep_days, int) and not isinstance(keep_days, bool):
+            if keep_days >= 1:
+                continue
+        name = entry.get("name")
+        missing.append(str(name) if name else f"adapters[{index}]")
+    return missing
+
+
 def validate_config(config: dict[str, Any]) -> None:
     """Refuse a config whose declarations would manufacture findings.
 
@@ -126,6 +164,22 @@ def validate_config(config: dict[str, Any]) -> None:
     The message names the FRAGMENT so the fix is a one-line edit in a file
     the operator already has open.
     """
+    retention_mode = os.environ.get("CONSOLE_RETENTION_CHECK", "warn")
+    if retention_mode not in ("warn", "enforce"):
+        raise ConfigError(
+            "CONSOLE_RETENTION_CHECK must be 'warn' or 'enforce', "
+            f"not {retention_mode!r}"
+        )
+    missing_retention = _retention_gaps(config)
+    if missing_retention:
+        message = (
+            "retention check: dated s3-records sources must declare keep_days "
+            "or keep_days: all with keep_reason: " + ", ".join(missing_retention)
+        )
+        if retention_mode == "enforce":
+            raise ConfigError(message)
+        print(message)
+
     for label, cfg in _declared_registry_configs(config):
         _check_declared_registry_default_state(label, cfg)
     # Second rule (alpha-engine-config-I10035): a malformed

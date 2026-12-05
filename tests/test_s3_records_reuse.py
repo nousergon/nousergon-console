@@ -88,11 +88,70 @@ def test_new_key_reparses():
     assert {e.id for e in second.entities} == {"a", "b", "c"}
 
 
-def test_expires_after_max_window():
+def test_calendar_cadence_expires_after_max_window():
+    store = _Store()
+    cfg = _cfg(cadence="weekday_sf")
+    _fetch(store, T0, cfg)
+    _fetch(store, T0 + timedelta(seconds=s3_records.REUSE_MAX_SECONDS + 1), cfg)
+    assert store.gets == 4
+
+
+def test_flat_cadence_with_domain_state_reused_until_midnight():
     store = _Store()
     _fetch(store, T0)
-    _fetch(store, T0 + timedelta(seconds=s3_records.REUSE_MAX_SECONDS + 1))
+    _fetch(store, T0 + timedelta(hours=2))
+    assert store.gets == 2
+    _fetch(store, T0 + timedelta(hours=12, minutes=1))  # next UTC day
     assert store.gets == 4
+
+
+def test_warm_start_seeds_reuse_sharing_entities(tmp_path):
+    from console.index import warm_start
+
+    store = _Store()
+    index = Index()
+    index.add_result(_fetch(store, T0))
+    path = str(tmp_path / "last_index.pickle")
+    assert warm_start.save(index, path, "d1")
+    s3_records._REUSE.clear()
+    restored = warm_start.load(path, "d1")
+    assert restored is not None
+    again = _fetch(store, T0 + timedelta(minutes=3))
+    assert store.gets == 2  # served from the restored entry, no GET
+    restored_ents = {c.entity.id: c.entity for cl in restored._claims.values() for c in cl}
+    assert all(restored_ents[e.id] is e for e in again.entities)
+
+
+def test_warm_start_skips_reuse_when_parse_code_changed(tmp_path, monkeypatch):
+    from console.index import warm_start
+
+    store = _Store()
+    index = Index()
+    index.add_result(_fetch(store, T0))
+    path = str(tmp_path / "last_index.pickle")
+    assert warm_start.save(index, path, "d1")
+    s3_records._REUSE.clear()
+    monkeypatch.setattr(warm_start, "parse_digest", lambda: "other")
+    assert warm_start.load(path, "d1") is not None
+    _fetch(store, T0 + timedelta(minutes=3))
+    assert store.gets == 4
+
+
+def test_write_elsewhere_under_shared_prefix_still_reuses():
+    store = _Store()
+    _fetch(store, T0)
+    store.listing.append(("runs/other-tool/x.txt", "2026-12-04T12:02:00+00:00"))
+    _fetch(store, T0 + timedelta(minutes=3))
+    assert store.gets == 2
+    assert s3_records._REUSE.summary()["hit"] == 1
+
+
+def test_one_entry_per_source():
+    store = _Store()
+    _fetch(store, T0)
+    _fetch(store, T0 + timedelta(minutes=3), _cfg(cadence="2h"))
+    _fetch(store, T0 + timedelta(minutes=6), _cfg(cadence="3h"))
+    assert s3_records._REUSE.summary()["entries"] == 1
 
 
 def test_config_change_is_a_different_entry():

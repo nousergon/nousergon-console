@@ -259,8 +259,13 @@ def fetch(
         )
 
     reuse_key = _reuse_key(config) if reuse else None
+    # Only the keys this source would read count: many sources list a shared
+    # prefix (ops/checks/ holds ~14,000 keys), and a write anywhere under it
+    # must not invalidate a source whose own keys did not change.
+    matched = [o for o in objects if regex.search(o[0])] if reuse_key else []
+    source_name = str(config.get("_name", name))
     if reuse_key is not None:
-        hit = _REUSE.lookup(reuse_key, objects, now)
+        hit = _REUSE.lookup(source_name, reuse_key, matched, now)
         if hit is not None:
             return replace(hit, fetched_at=now_iso())
 
@@ -375,7 +380,7 @@ def fetch(
     )
     if reuse_key is not None and not partial:
         # A pass that could not read every body is re-read next time.
-        _REUSE.store(reuse_key, objects, result, now, _reuse_expiry(
+        _REUSE.store(source_name, reuse_key, matched, result, now, _reuse_expiry(
             result.entities, now,
             float(cadence_seconds) if isinstance(cadence_seconds, (int, float)) else None,
             float(staleness_factor) if isinstance(staleness_factor, (int, float)) else 1.0))
@@ -436,51 +441,63 @@ def _reuse_expiry(entities: tuple[Entity, ...], now: datetime,
 
 
 class _ResultReuse:
-    """Last parsed result per source, valid while its listing is unchanged.
+    """Last parsed result per source, valid while its own keys are unchanged.
 
     Two full indexes used to be resident for most of every 3-minute rebuild,
     because every source was re-parsed into new objects although almost none
     had changed (alpha-engine-config-I15468). Returning the SAME result object
     lets the index being built share its entities with the one being served.
+    One entry per source name, so a miss replaces rather than accumulates.
     """
 
     def __init__(self) -> None:
         import threading
 
         self._lock = threading.Lock()
-        self._entries: dict[str, tuple[tuple[StoredObject, ...], AdapterResult,
-                                       datetime, datetime]] = {}
+        self._entries: dict[str, tuple[str, tuple[StoredObject, ...], AdapterResult,
+                                       datetime]] = {}
+        #: hit / miss counts by reason since start, for the deploy readout.
+        self.stats: dict[str, int] = {}
 
-    def lookup(self, key: str, objects: list[StoredObject],
+    def _count(self, outcome: str) -> None:
+        self.stats[outcome] = self.stats.get(outcome, 0) + 1
+
+    def lookup(self, source: str, key: str, objects: list[StoredObject],
                now: datetime) -> AdapterResult | None:
         with self._lock:
-            entry = self._entries.get(key)
+            entry = self._entries.get(source)
             if entry is None:
+                self._count("miss_new")
                 return None
-            listing, result, expiry, _ = entry
-            if now >= expiry or listing != tuple(objects):
-                del self._entries[key]
+            config_key, listing, result, expiry = entry
+            reason = ("miss_config" if config_key != key
+                      else "miss_expired" if now >= expiry
+                      else "miss_listing" if listing != tuple(objects) else "")
+            if reason:
+                del self._entries[source]
+                self._count(reason)
                 return None
-            self._entries[key] = (listing, result, expiry, now)
+            self._count("hit")
             return result
 
-    def store(self, key: str, objects: list[StoredObject],
+    def store(self, source: str, key: str, objects: list[StoredObject],
               result: AdapterResult, now: datetime, expiry: datetime) -> None:
+        del now  # kept for call-site symmetry; expiry carries the time
         with self._lock:
-            self._entries[key] = (tuple(objects), result, expiry, now)
-            # A source whose config changed or vanished is never looked up
-            # again: drop entries untouched for three reuse windows.
-            horizon = now - timedelta(seconds=3 * REUSE_MAX_SECONDS)
-            for stale in [k for k, (_, _, _, seen) in self._entries.items()
-                          if seen < horizon]:
-                del self._entries[stale]
+            self._entries[source] = (key, tuple(objects), result, expiry)
+
+    def summary(self) -> dict[str, object]:
+        with self._lock:
+            return {"entries": len(self._entries), **self.stats}
 
     def clear(self) -> None:
         with self._lock:
             self._entries.clear()
+            self.stats.clear()
 
 
 _REUSE = _ResultReuse()
+BODY_CACHE.extra_summary["result_reuse"] = _REUSE.summary
 
 
 def _row_cadence(

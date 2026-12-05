@@ -95,6 +95,23 @@ def test_expires_after_max_window():
     assert store.gets == 4
 
 
+def test_write_elsewhere_under_shared_prefix_still_reuses():
+    store = _Store()
+    _fetch(store, T0)
+    store.listing.append(("runs/other-tool/x.txt", "2026-12-04T12:02:00+00:00"))
+    _fetch(store, T0 + timedelta(minutes=3))
+    assert store.gets == 2
+    assert s3_records._REUSE.summary()["hit"] == 1
+
+
+def test_one_entry_per_source():
+    store = _Store()
+    _fetch(store, T0)
+    _fetch(store, T0 + timedelta(minutes=3), _cfg(cadence="2h"))
+    _fetch(store, T0 + timedelta(minutes=6), _cfg(cadence="3h"))
+    assert s3_records._REUSE.summary()["entries"] == 1
+
+
 def test_config_change_is_a_different_entry():
     store = _Store()
     _fetch(store, T0)

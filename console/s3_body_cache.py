@@ -147,6 +147,9 @@ class ListedBodyCache:
         #: keys per listed (bucket, prefix): what each source makes the index read
         self._prefix_keys: dict[tuple[str, str], int] = {}
         self._summary_written = float("-inf")
+        #: Other in-process readouts written into the same summary file
+        #: (e.g. s3_records' result reuse hit rate).
+        self.extra_summary: dict[str, Callable[[], object]] = {}
 
     def summary(self) -> dict[str, object]:
         """Keys and cached bytes per listed prefix, largest first.
@@ -179,6 +182,8 @@ class ListedBodyCache:
             body["written_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             body["vm_rss_kb"] = _vm_rss_kb()
             body["heap"] = _heap_profile()
+            for name, read in list(self.extra_summary.items()):
+                body[name] = read()
             path = os.path.join(directory, "body-cache-summary.json")
             tmp = path + ".tmp"
             from .render.json import dumps  # lazy: render imports adapters

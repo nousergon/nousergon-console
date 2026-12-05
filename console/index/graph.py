@@ -115,6 +115,7 @@ class Index:
         # derived at ingest from the forward declarations (§3.3).
         self._out: dict[str, list[Edge]] = {}
         self._in: dict[str, list[Edge]] = {}
+        self._source_edges: dict[str, list[Edge]] = {}
         self._declared_registries: set[str] = set()
         self._rendered_registries: set[str] = set()
         # §7's fleet-declared registry set (alpha-engine-config-I10035): the
@@ -429,6 +430,7 @@ class Index:
             )
         for edge in result.edges:
             self._add_edge(edge)
+            self._source_edges.setdefault(result.name, []).append(edge)
 
     def finalize(self) -> "Index":
         """Resolve every identifier's claims into one entity (§2.5).
@@ -927,6 +929,44 @@ class Index:
         from .numbers import staleness_honesty as _staleness_honesty
 
         return _staleness_honesty(self, now=now, staleness_factor=staleness_factor)
+
+    def remove_source(self, name: str) -> None:
+        """Drop every contribution one source made to this index.
+
+        Claims other sources make about the same entity identifiers are
+        untouched, so shared identifiers keep the surviving contributions.
+        """
+        for entity_id, claims in list(self._claims.items()):
+            kept = [claim for claim in claims if claim.adapter != name]
+            if kept:
+                self._claims[entity_id] = kept
+            else:
+                del self._claims[entity_id]
+        if self._source_edges.pop(name, None) is not None:
+            self._rebuild_edges()
+        self.build_info = dataclasses.replace(
+            self.build_info,
+            adapters=tuple(
+                fetch for fetch in self.build_info.adapters if fetch.name != name
+            ),
+        )
+        self._finalized = False
+        self._landing_model = None
+
+    def replace_source(
+        self, result: AdapterResult, elapsed_seconds: float | None = None
+    ) -> None:
+        """Replace one source's contributions with a fresh pass over it."""
+        self.remove_source(result.name)
+        self.add_result(result, elapsed_seconds=elapsed_seconds)
+
+    def _rebuild_edges(self) -> None:
+        """Re-derive adjacency from the edges the remaining sources still own."""
+        self._out = {}
+        self._in = {}
+        for edges in self._source_edges.values():
+            for edge in edges:
+                self._add_edge(edge)
 
     def _add_edge(self, edge: Edge) -> None:
         if edge.rel not in RELATIONS:

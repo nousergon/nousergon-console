@@ -42,7 +42,11 @@ from typing import Any
 _LOG = logging.getLogger(__name__)
 
 #: Bumped whenever the payload shape changes; any other value is ignored.
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
+#: Fixed prefix written ahead of the pickle. A cache without it predates the
+#: header and is rejected before its payload is deserialized.
+CACHE_MAGIC = b"NOUSERGON_CONSOLE_INDEX_CACHE"
+CACHE_HEADER = CACHE_MAGIC + b" " + str(FORMAT_VERSION).encode("ascii") + b"\n"
 
 #: Explicit path; wins over ``$CACHE_DIRECTORY``.
 PATH_ENV = "NOUSERGON_CONSOLE_INDEX_CACHE"
@@ -78,6 +82,7 @@ def save(index: Any, path: str | None, digest: str) -> bool:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         fd, tmp = tempfile.mkstemp(prefix=".last_index.", dir=os.path.dirname(path) or ".")
         with os.fdopen(fd, "wb") as fh:
+            fh.write(CACHE_HEADER)
             pickle.dump({"version": FORMAT_VERSION, "digest": digest, "index": index},
                         fh, protocol=pickle.HIGHEST_PROTOCOL)
         os.chmod(tmp, 0o600)
@@ -115,6 +120,8 @@ def load(path: str | None, digest: str) -> Any | None:
         return None
     try:
         with open(path, "rb") as fh:
+            if fh.read(len(CACHE_HEADER)) != CACHE_HEADER:
+                return None
             payload = pickle.load(fh)  # noqa: S301 - written by this service only
     except Exception as exc:  # noqa: BLE001 - corrupt or foreign: cold start
         _LOG.warning("warm start: ignoring unreadable %s: %s", path, exc)

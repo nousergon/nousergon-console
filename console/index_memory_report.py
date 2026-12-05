@@ -13,6 +13,7 @@ import sys
 from typing import cast
 
 from .index.graph import Index
+from .index.warm_start import CACHE_HEADER
 from .model.entity import Entity
 
 
@@ -56,6 +57,8 @@ def report(index: Index) -> list[str]:
 
 def main(path: str) -> int:
     with open(path, "rb") as fh:
+        if fh.read(len(CACHE_HEADER)) != CACHE_HEADER:
+            fh.seek(0)  # a cache written before the header existed
         saved = cast("dict[str, object] | Index", pickle.load(fh))
     index = cast("Index", saved["index"]) if isinstance(saved, dict) else saved
     for line in report(index):

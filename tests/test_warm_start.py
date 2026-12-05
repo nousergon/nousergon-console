@@ -178,3 +178,30 @@ def test_the_warm_copy_is_rewritten_at_most_every_half_hour(tmp_path, monkeypatc
         assert sup.refresh_once()
     assert saves == [0.0, 1900.0]
     assert build_mod.WARM_SAVE_SECONDS == 1800
+
+
+def test_a_legacy_pickle_only_cache_is_ignored_before_unpickling(tmp_path, monkeypatch):
+    path = tmp_path / "last_index.pickle"
+    path.write_bytes(pickle.dumps({"version": 1, "digest": "d", "index": _index()}))
+
+    unpickled: list[tuple[object, ...]] = []
+
+    def _unpickled(*args: object, **kwargs: object) -> None:
+        unpickled.append(args)
+        return None
+
+    monkeypatch.setattr(warm_start.pickle, "load", _unpickled)
+    assert warm_start.load(str(path), "d") is None
+    assert not unpickled
+
+
+def test_a_cache_with_an_incompatible_header_gets_a_cold_start(tmp_path):
+    path = tmp_path / "last_index.pickle"
+    path.write_bytes(warm_start.CACHE_MAGIC + b" 1\n" + b"payload")
+    assert warm_start.load(str(path), "d") is None
+
+
+def test_a_newly_written_cache_round_trips(tmp_path):
+    path = tmp_path / "last_index.pickle"
+    assert warm_start.save(_index(), str(path), "d")
+    assert warm_start.load(str(path), "d") is not None

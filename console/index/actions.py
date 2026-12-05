@@ -714,7 +714,7 @@ MAX_PRS = 6
 #: every line of it is one (or continues one): an issue also fences evidence
 #: (`LastModified ...`, JSON, logs), which must never be offered to paste.
 _CMD_START = re.compile(
-    r"^(?:[A-Z_][A-Z0-9_]*=\S*\s+)*(?:sudo\s+)?(?:aws|gcloud|gsutil|gh|git|bash|sh|zsh|cd|cp|mv|"
+    r"^(?:[A-Z_][A-Z0-9_]*=\S*\s+)*(?:sudo\s+)?(?:env|aws|gcloud|gsutil|gh|git|bash|sh|zsh|cd|cp|mv|"
     r"open|launchctl|python3?|pip3?|curl|tofu|terraform|kubectl|docker|make|npm|npx|"
     r"ssh|scp|export|source|\.|chmod|mkdir|ls|cat|echo|jq|brew|uv|claude|codex)\b")
 
@@ -766,6 +766,22 @@ def command_steps(body: str | None) -> tuple[tuple[str, str], ...]:
             found.append((m.start(), m.group(1).strip()))
     ends = {m.start(): m.end() for m in _FENCE.finditer(text)}
     ends.update({m.start(): m.end() for m in _CODE_LINE.finditer(text)})
+    # A ``# Run:`` line is the filers' own command form (`run_lines`). A fence
+    # of only such lines reads as comments to `_is_command_block`, so a body
+    # carrying its commands this way showed none and its row offered nothing
+    # to run. Each one that names a command is a step, unless the same command
+    # is already shown from a fence or a code line.
+    shown = {cmd for _, cmd in found}
+    taken = [(m.start(), m.end()) for m in _FENCE.finditer(text) if _is_command_block(m.group(1))]
+    for m in _RUN_LINE.finditer(text):
+        if any(a <= m.start() < b for a, b in taken):
+            continue  # already part of a fenced command shown whole
+        cmd = m.group("cmd")
+        if len(cmd) > 2 and cmd.startswith("`") and cmd.endswith("`"):
+            cmd = cmd.strip("`").strip()
+        if cmd not in shown and _is_command_block(cmd):
+            found.append((m.start(), cmd))
+            ends[m.start()] = m.end()
     out: list[tuple[str, str]] = []
     prev_end = 0
     for start, cmd in sorted(found):

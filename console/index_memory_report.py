@@ -13,6 +13,7 @@ import sys
 from typing import cast
 
 from .index.graph import Index
+from .index.merge import Claim
 from .model.entity import Entity
 
 
@@ -30,7 +31,7 @@ def report(index: Index) -> list[str]:
                    key=lambda kv: kv[1], reverse=True)
     lines = ["attrs: " + " ".join(f"{n}={s}" for n, s in attrs[:8])]
     entities = cast("dict[str, Entity]", fields.get("_entities") or {})
-    claims = cast("dict[str, list[object]]", fields.get("_claims") or {})
+    claims = cast("dict[str, list[Claim]]", fields.get("_claims") or {})
     lines.append(f"entities={len(entities)} claim_lists={len(claims)} "
                  f"claims={sum(len(c) for c in claims.values())}")
     by_source: dict[str, list[Entity]] = collections.defaultdict(list)
@@ -40,6 +41,18 @@ def report(index: Index) -> list[str]:
                   key=lambda r: r[2], reverse=True)
     for src, count, size in rows[:15]:
         lines.append(f"  {size:>10} B {count:>6} entities  {src}")
+    claims_by_source: dict[str, list[Claim]] = collections.defaultdict(list)
+    for claim_list in claims.values():
+        for claim in claim_list:
+            claims_by_source[claim.entity.provenance.source].append(claim)
+    for src in sorted(set(by_source) | set(claims_by_source)):
+        ents = by_source.get(src, [])
+        source_claims = claims_by_source.get(src, [])
+        provenances = {id(ent.provenance) for ent in ents}
+        provenances.update(id(claim.entity.provenance) for claim in source_claims)
+        lines.append(f"  source {src}: entities={len(ents)} entity_bytes={_size(ents)} "
+                     f"claims={len(source_claims)} claim_bytes={_size(source_claims)} "
+                     f"provenance_objects={len(provenances)}")
     by_adapter: dict[str, list[Entity]] = collections.defaultdict(list)
     for claim_list in claims.values():
         for claim in claim_list:

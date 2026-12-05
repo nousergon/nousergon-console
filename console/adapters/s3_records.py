@@ -112,7 +112,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable
+from typing import Any, Callable, cast
 
 from ..model.entity import (
     DOCUMENT_DETAIL, DOCUMENT_MARKDOWN, JOB_LABEL_DETAIL, LABEL_DETAIL, WINDOW_DETAIL, Edge, Entity, Provenance,
@@ -383,14 +383,23 @@ def fetch(
         _REUSE.store(source_name, reuse_key, matched, result, now, _reuse_expiry(
             result.entities, now,
             float(cadence_seconds) if isinstance(cadence_seconds, (int, float)) else None,
-            float(staleness_factor) if isinstance(staleness_factor, (int, float)) else 1.0))
+            float(staleness_factor) if isinstance(staleness_factor, (int, float)) else 1.0,
+            capped=_calendar_cadence(config)))
     return result
 
 
-#: The longest a source's parsed result is reused while its listing is
-#: unchanged. Bounds every `now`-dependent input the expiry below does not
-#: model exactly (the trading-day cadence, the `keep_days` cutoff).
+#: The longest a CALENDAR-cadence source's parsed result is reused while its
+#: keys are unchanged: its row ceiling moves with `now` (trading days,
+#: weekends, deadlines) in ways the expiry below does not model. A flat
+#: cadence is modelled exactly by the fresh-to-stale flip, so it is bounded
+#: only by that and the next UTC midnight (the `keep_days` cutoff).
 REUSE_MAX_SECONDS = 30 * 60
+
+
+def _calendar_cadence(config: dict[str, object]) -> bool:
+    raw = config.get("cadence")
+    return (isinstance(raw, str)
+            and raw.strip().lower() in calendar_cadence.KNOWN_SYMBOLS)
 
 
 def _reuse_key(config: dict[str, object]) -> str | None:
@@ -411,17 +420,19 @@ def _with_cadence(ent: Entity, cadence_seconds: float) -> Entity:
 
 def _reuse_expiry(entities: tuple[Entity, ...], now: datetime,
                   cadence_seconds: float | None,
-                  staleness_factor: float) -> datetime:
+                  staleness_factor: float, *, capped: bool = True) -> datetime:
     """When a result parsed at `now` stops being what a re-parse would give.
 
     Row state can depend on `now` (`records_shape.resolve_state`: fresh until
     its age passes cadence x staleness factor), so the result expires at the
     first such flip, at the next UTC midnight (day-keyed cadences and
-    cutoffs), and never later than `REUSE_MAX_SECONDS`.
+    cutoffs), and, for a calendar cadence (`capped`), never later than
+    `REUSE_MAX_SECONDS`.
     """
     tomorrow = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0,
                                                  microsecond=0)
-    expiry = min(now + timedelta(seconds=REUSE_MAX_SECONDS), tomorrow)
+    expiry = (min(now + timedelta(seconds=REUSE_MAX_SECONDS), tomorrow)
+              if capped else tomorrow)
     if cadence_seconds is None:
         return expiry
     for ent in entities:
@@ -489,6 +500,36 @@ class _ResultReuse:
     def summary(self) -> dict[str, object]:
         with self._lock:
             return {"entries": len(self._entries), **self.stats}
+
+    def export(self) -> dict[str, tuple[str, tuple[StoredObject, ...], AdapterResult,
+                                        datetime]]:
+        """The entries, for the warm-start pickle. Pickled in the SAME dump as
+        the index, so a restored entry and the restored index share their
+        entities, and the first build after a restart reuses them instead of
+        holding a second full copy beside the served one."""
+        with self._lock:
+            return dict(self._entries)
+
+    def restore(self, entries: object) -> int:
+        """Seed from a warm-start pickle; malformed input restores nothing."""
+        if not isinstance(entries, dict):
+            return 0
+        good: dict[str, tuple[str, tuple[StoredObject, ...], AdapterResult,
+                              datetime]] = {}
+        for source, entry in cast("dict[object, object]", entries).items():
+            if (isinstance(source, str) and isinstance(entry, tuple)
+                    and len(cast("tuple[object, ...]", entry)) == 4):
+                key, listing, result, expiry = cast(
+                    "tuple[object, object, object, object]", entry)
+                if (isinstance(key, str) and isinstance(listing, tuple)
+                        and isinstance(result, AdapterResult)
+                        and isinstance(expiry, datetime)):
+                    good[source] = (key, cast("tuple[StoredObject, ...]", listing),
+                                    result, expiry)
+        with self._lock:
+            for source, entry in good.items():
+                self._entries.setdefault(source, entry)
+        return len(good)
 
     def clear(self) -> None:
         with self._lock:

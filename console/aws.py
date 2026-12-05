@@ -36,6 +36,8 @@ from __future__ import annotations
 import threading
 from typing import Any
 
+from . import rebuild_costs
+
 _CLIENTS: dict[tuple[str, str | None], Any] = {}
 _LOCK = threading.Lock()
 
@@ -70,6 +72,7 @@ def client(service: str, region: str | None = None) -> Any:
                 boto3.client(service, region_name=region) if region
                 else boto3.client(service)
             )
+            existing = rebuild_costs.instrument_s3_client(service, existing)
             _CLIENTS[key] = existing
     return existing
 

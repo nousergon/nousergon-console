@@ -37,7 +37,7 @@ import os
 import pickle
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 _LOG = logging.getLogger(__name__)
 
@@ -69,6 +69,40 @@ def code_digest() -> str:
     return h.hexdigest()
 
 
+#: The modules whose code decides what a source's parsed rows are. A restored
+#: result-reuse entry is only trusted when these are byte-identical, so a
+#: deploy that changes parsing re-reads every source instead of serving rows
+#: parsed by the old code.
+_PARSE_CODE = ("adapters", "model", "records_shape.py", "calendar_cadence.py",
+               "trading_calendar.py", "nyse_closures.py")
+
+
+def parse_digest() -> str:
+    """A digest of the code that turns a source's objects into rows."""
+    h = hashlib.sha256()
+    for name in _PARSE_CODE:
+        target = _PACKAGE / name
+        files = sorted(target.rglob("*.py")) if target.is_dir() else [target]
+        for p in files:
+            if p.exists():
+                h.update(str(p.relative_to(_PACKAGE)).encode())
+                h.update(p.read_bytes())
+    return h.hexdigest()
+
+
+def _reuse_entries() -> object:
+    from ..adapters import s3_records
+
+    return s3_records._REUSE.export()  # pyright: ignore[reportPrivateUsage]
+
+
+def _restore_reuse(entries: object) -> None:
+    from ..adapters import s3_records
+
+    restored = s3_records._REUSE.restore(entries)  # pyright: ignore[reportPrivateUsage]
+    _LOG.info("warm start: seeded %d source results for reuse", restored)
+
+
 def save(index: Any, path: str | None, digest: str) -> bool:
     """Write ``index`` for the next start. Never raises."""
     if not path:
@@ -78,7 +112,10 @@ def save(index: Any, path: str | None, digest: str) -> bool:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         fd, tmp = tempfile.mkstemp(prefix=".last_index.", dir=os.path.dirname(path) or ".")
         with os.fdopen(fd, "wb") as fh:
-            pickle.dump({"version": FORMAT_VERSION, "digest": digest, "index": index},
+            # One dump, so the reuse entries and the index share their
+            # entities in the file and again after loading.
+            pickle.dump({"version": FORMAT_VERSION, "digest": digest, "index": index,
+                         "parse_digest": parse_digest(), "reuse": _reuse_entries()},
                         fh, protocol=pickle.HIGHEST_PROTOCOL)
         os.chmod(tmp, 0o600)
         os.replace(tmp, path)
@@ -126,4 +163,10 @@ def load(path: str | None, digest: str) -> Any | None:
         return None
     if payload.get("digest") != digest and not _renders(index):
         return None
+    extras = cast("dict[str, object]", payload)
+    if extras.get("parse_digest") == parse_digest():
+        try:
+            _restore_reuse(extras.get("reuse"))
+        except Exception as exc:  # noqa: BLE001 - reuse is an optimisation only
+            _LOG.warning("warm start: reuse entries not restored: %s", exc)
     return index

@@ -112,17 +112,21 @@ def _key_pattern_has_date(pattern: str) -> bool:
     return False
 
 
-def _retention_gaps(config: dict[str, Any]) -> list[str]:
-    adapters = config.get("adapters")
+def _retention_gaps(config: dict[str, Any]) -> list[str]:  # pyright: ignore[reportExplicitAny] - raw YAML
+    adapters = cast("object", config.get("adapters"))
     if not isinstance(adapters, list):
         return []
     missing: list[str] = []
-    for index, entry in enumerate(adapters):
-        if not isinstance(entry, dict) or entry.get("kind") != "s3-records":
+    for index, raw in enumerate(cast("list[object]", adapters)):
+        if not isinstance(raw, dict):
             continue
-        cfg = entry.get("config")
-        if not isinstance(cfg, dict):
+        entry = cast("dict[str, object]", raw)
+        if entry.get("kind") != "s3-records":
             continue
+        raw_cfg = entry.get("config")
+        if not isinstance(raw_cfg, dict):
+            continue
+        cfg = cast("dict[str, object]", raw_cfg)
         pattern = cfg.get("key_pattern")
         if not isinstance(pattern, str) or not _key_pattern_has_date(pattern):
             continue

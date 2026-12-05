@@ -1269,3 +1269,27 @@ def test_an_old_list_is_re_read_without_holding_the_page():
         import time as _t
         _t.sleep(0.05)
     assert sorted(a.number for a in actions.listing(idx).actions) == [1, 2]
+
+
+def test_run_lines_are_commands_on_the_page():
+    """A body whose commands are ``# Run:`` lines (the filers' form) offers
+    them to run, in order, each labelled by the prose before the first."""
+    body = ("**Ask:** Turn it on.\n\nTurn it on, on your laptop:\n\n"
+            "# Run: env -u GH_TOKEN gh api repos/o/r/actions/variables -X POST -f name=X -f value=on\n"
+            "# Run: `gh api repos/o/s/actions/variables -X POST -f name=X -f value=on`\n")
+    steps = actions.command_steps(body)
+    assert [c for _, c in steps] == [
+        "env -u GH_TOKEN gh api repos/o/r/actions/variables -X POST -f name=X -f value=on",
+        "gh api repos/o/s/actions/variables -X POST -f name=X -f value=on"]
+    assert steps[0][0] == "Turn it on, on your laptop:"
+    assert steps[1][0] == ""
+
+
+def test_a_run_line_already_shown_is_not_repeated():
+    body = "Run:\n\n```\naws s3 ls\n```\n\n# Run: aws s3 ls\n\n## Run: the nightly backfill\n"
+    assert [c for _, c in actions.command_steps(body)] == ["aws s3 ls"]
+
+
+def test_a_run_line_inside_a_command_fence_is_part_of_it():
+    body = "```\n# Run: aws s3 ls\naws s3 ls\n```\n"
+    assert [c for _, c in actions.command_steps(body)] == ["# Run: aws s3 ls\naws s3 ls"]

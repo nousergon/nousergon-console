@@ -78,9 +78,12 @@ def response_tag(resp: Mapping[str, object]) -> str | None:
     return f"lm:{stamp}|{size}"
 
 
-#: Default byte budget for cached bodies. Well under the service's 300 MB
-#: MemoryHigh, leaving room for the index, renders and the interpreter.
-DEFAULT_MAX_BYTES = 24 * 1024 * 1024
+#: Default byte budget for cached bodies. Was 24 MB; since s3_records reuses
+#: an unchanged source's parsed result (console #375, #378), about 75% of
+#: source reads never touch a body, so the cache mostly held bytes nobody
+#: re-read while the service sat at its 300 MB MemoryHigh (readout
+#: 2026-12-05 02:18Z: 25 MB cached, memory.events high 20,235 in 100 min).
+DEFAULT_MAX_BYTES = 8 * 1024 * 1024
 
 
 def _max_bytes_from_env() -> int:

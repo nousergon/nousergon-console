@@ -145,6 +145,7 @@ d = json.load(open(sys.argv[1]))
 print(f"rss_kb={d.get('vm_rss_kb')} listed_keys={d.get('listed_keys')} cached_bytes={d.get('cached_bytes')} at={d.get('written_at')}")
 h = d.get("heap") or {}
 print(f"heap py_blocks={h.get('py_blocks')} malloc={h.get('malloc')}")
+print(f"result_reuse {d.get('result_reuse')}")
 print("gc_types " + " ".join(f"{n}:{c}/{s // 1024}K" for n, c, s in (h.get("gc_types") or [])[:12]))
 PY
 fi

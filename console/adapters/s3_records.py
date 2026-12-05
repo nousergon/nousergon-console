@@ -112,7 +112,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable
+from typing import Any, Callable, cast
 
 from ..model.entity import (
     DOCUMENT_DETAIL, DOCUMENT_MARKDOWN, JOB_LABEL_DETAIL, LABEL_DETAIL, WINDOW_DETAIL, Edge, Entity, Provenance,
@@ -158,7 +158,13 @@ def fetch(
     now: datetime | None = None,
     text_reader: TextReader | None = None,
     trading_day_checker: TradingDayChecker | None = None,
+    reuse: bool | None = None,
 ) -> AdapterResult:
+    # Reuse an unchanged source's last result (alpha-engine-config-I15468):
+    # on by default only for the production S3 path, where a lister was not
+    # injected; tests opt in with reuse=True.
+    if reuse is None:
+        reuse = lister is None
     bucket = config.get("bucket")
     prefix = config.get("prefix", "")
     pattern = config.get("key_pattern")
@@ -252,6 +258,17 @@ def fetch(
             status=AdapterStatus.FAILED, unavailable=("source",),
         )
 
+    reuse_key = _reuse_key(config) if reuse else None
+    # Only the keys this source would read count: many sources list a shared
+    # prefix (ops/checks/ holds ~14,000 keys), and a write anywhere under it
+    # must not invalidate a source whose own keys did not change.
+    matched = [o for o in objects if regex.search(o[0])] if reuse_key else []
+    source_name = str(config.get("_name", name))
+    if reuse_key is not None:
+        hit = _REUSE.lookup(source_name, reuse_key, matched, now)
+        if hit is not None:
+            return replace(hit, fetched_at=now_iso())
+
     entities: list[Entity] = []
     edges: list[Edge] = []
     partial = False
@@ -343,7 +360,13 @@ def fetch(
                 if e.id != key
             )
 
-    return AdapterResult(
+    if isinstance(declared_cadence_seconds, (int, float)):
+        # The index stamps the source cadence onto every provenance that has
+        # none (`graph._stamp_source_cadence`), which made a NEW Entity per row
+        # on every rebuild. Stamped here, once, the index's stamp is a no-op
+        # and a reused result's entities are shared by the old and new index.
+        entities = [_with_cadence(e, declared_cadence_seconds) for e in entities]
+    result = AdapterResult(
         claim_class=CLAIM_CLASS,
         fetched_at=now_iso(),
         declared_cadence_seconds=declared_cadence_seconds,
@@ -355,6 +378,167 @@ def fetch(
         + ((f"malformed_lines:{malformed}",) if malformed else ())
         + (("max_objects",) if capped else ()),
     )
+    if reuse_key is not None and not partial:
+        # A pass that could not read every body is re-read next time.
+        _REUSE.store(source_name, reuse_key, matched, result, now, _reuse_expiry(
+            result.entities, now,
+            float(cadence_seconds) if isinstance(cadence_seconds, (int, float)) else None,
+            float(staleness_factor) if isinstance(staleness_factor, (int, float)) else 1.0,
+            capped=_calendar_cadence(config)))
+    return result
+
+
+#: The longest a CALENDAR-cadence source's parsed result is reused while its
+#: keys are unchanged: its row ceiling moves with `now` (trading days,
+#: weekends, deadlines) in ways the expiry below does not model. A flat
+#: cadence is modelled exactly by the fresh-to-stale flip, so it is bounded
+#: only by that and the next UTC midnight (the `keep_days` cutoff).
+REUSE_MAX_SECONDS = 30 * 60
+
+
+def _calendar_cadence(config: dict[str, object]) -> bool:
+    raw = config.get("cadence")
+    return (isinstance(raw, str)
+            and raw.strip().lower() in calendar_cadence.KNOWN_SYMBOLS)
+
+
+def _reuse_key(config: dict[str, object]) -> str | None:
+    # Not an emission: a cache key. `repr` of the sorted top level is stable
+    # for one loaded config, and any change to it is a different key.
+    try:
+        return repr(sorted(config.items(), key=lambda kv: str(kv[0])))
+    except Exception:  # noqa: BLE001 - an unkeyable config is never reused
+        return None
+
+
+def _with_cadence(ent: Entity, cadence_seconds: float) -> Entity:
+    if ent.provenance.cadence_seconds is not None:
+        return ent
+    return replace(ent, provenance=replace(
+        ent.provenance, cadence_seconds=float(cadence_seconds)))
+
+
+def _reuse_expiry(entities: tuple[Entity, ...], now: datetime,
+                  cadence_seconds: float | None,
+                  staleness_factor: float, *, capped: bool = True) -> datetime:
+    """When a result parsed at `now` stops being what a re-parse would give.
+
+    Row state can depend on `now` (`records_shape.resolve_state`: fresh until
+    its age passes cadence x staleness factor), so the result expires at the
+    first such flip, at the next UTC midnight (day-keyed cadences and
+    cutoffs), and, for a calendar cadence (`capped`), never later than
+    `REUSE_MAX_SECONDS`.
+    """
+    tomorrow = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0,
+                                                 microsecond=0)
+    expiry = (min(now + timedelta(seconds=REUSE_MAX_SECONDS), tomorrow)
+              if capped else tomorrow)
+    if cadence_seconds is None:
+        return expiry
+    for ent in entities:
+        if ent.state != "fresh" or not ent.provenance.as_of:
+            continue
+        try:
+            stamp = datetime.fromisoformat(
+                str(ent.provenance.as_of).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        flip = stamp + timedelta(seconds=cadence_seconds * staleness_factor)
+        if flip < expiry:
+            expiry = flip
+    return expiry
+
+
+class _ResultReuse:
+    """Last parsed result per source, valid while its own keys are unchanged.
+
+    Two full indexes used to be resident for most of every 3-minute rebuild,
+    because every source was re-parsed into new objects although almost none
+    had changed (alpha-engine-config-I15468). Returning the SAME result object
+    lets the index being built share its entities with the one being served.
+    One entry per source name, so a miss replaces rather than accumulates.
+    """
+
+    def __init__(self) -> None:
+        import threading
+
+        self._lock = threading.Lock()
+        self._entries: dict[str, tuple[str, tuple[StoredObject, ...], AdapterResult,
+                                       datetime]] = {}
+        #: hit / miss counts by reason since start, for the deploy readout.
+        self.stats: dict[str, int] = {}
+
+    def _count(self, outcome: str) -> None:
+        self.stats[outcome] = self.stats.get(outcome, 0) + 1
+
+    def lookup(self, source: str, key: str, objects: list[StoredObject],
+               now: datetime) -> AdapterResult | None:
+        with self._lock:
+            entry = self._entries.get(source)
+            if entry is None:
+                self._count("miss_new")
+                return None
+            config_key, listing, result, expiry = entry
+            reason = ("miss_config" if config_key != key
+                      else "miss_expired" if now >= expiry
+                      else "miss_listing" if listing != tuple(objects) else "")
+            if reason:
+                del self._entries[source]
+                self._count(reason)
+                return None
+            self._count("hit")
+            return result
+
+    def store(self, source: str, key: str, objects: list[StoredObject],
+              result: AdapterResult, now: datetime, expiry: datetime) -> None:
+        del now  # kept for call-site symmetry; expiry carries the time
+        with self._lock:
+            self._entries[source] = (key, tuple(objects), result, expiry)
+
+    def summary(self) -> dict[str, object]:
+        with self._lock:
+            return {"entries": len(self._entries), **self.stats}
+
+    def export(self) -> dict[str, tuple[str, tuple[StoredObject, ...], AdapterResult,
+                                        datetime]]:
+        """The entries, for the warm-start pickle. Pickled in the SAME dump as
+        the index, so a restored entry and the restored index share their
+        entities, and the first build after a restart reuses them instead of
+        holding a second full copy beside the served one."""
+        with self._lock:
+            return dict(self._entries)
+
+    def restore(self, entries: object) -> int:
+        """Seed from a warm-start pickle; malformed input restores nothing."""
+        if not isinstance(entries, dict):
+            return 0
+        good: dict[str, tuple[str, tuple[StoredObject, ...], AdapterResult,
+                              datetime]] = {}
+        for source, entry in cast("dict[object, object]", entries).items():
+            if (isinstance(source, str) and isinstance(entry, tuple)
+                    and len(cast("tuple[object, ...]", entry)) == 4):
+                key, listing, result, expiry = cast(
+                    "tuple[object, object, object, object]", entry)
+                if (isinstance(key, str) and isinstance(listing, tuple)
+                        and isinstance(result, AdapterResult)
+                        and isinstance(expiry, datetime)):
+                    good[source] = (key, cast("tuple[StoredObject, ...]", listing),
+                                    result, expiry)
+        with self._lock:
+            for source, entry in good.items():
+                self._entries.setdefault(source, entry)
+        return len(good)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+            self.stats.clear()
+
+
+_REUSE = _ResultReuse()
+BODY_CACHE.extra_summary["result_reuse"] = _REUSE.summary
 
 
 def _row_cadence(

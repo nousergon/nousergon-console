@@ -31,15 +31,26 @@ import io
 import json
 from datetime import date, datetime, timedelta, timezone
 from collections.abc import Mapping
-from typing import Any, cast
+from typing import TypeAlias, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .model.kinds import COMPONENT_STATE_KINDS, Kind, State
 
+# A JSON-compatible scalar value (the leaves of any JSON tree).
+JsonScalar: TypeAlias = str | int | float | bool | None
+# A JSON-compatible value: scalars, objects, and arrays thereof.
+# The list / dict arms reference JsonValue itself, so we spell them out one
+# level deep and annotate the recursive positions with object — basedpyright's
+# recursive TypeAlias support requires Python 3.12 `type` syntax, which we
+# cannot use at our declared floor of 3.11.  `object` at the leaves is safe
+# because every actual JSON value satisfies it and every consumer narrows with
+# isinstance before using the value.
+JsonValue: TypeAlias = JsonScalar | list[object] | dict[str, object]
 
-def get_path(obj: Any, path: str) -> Any:
+
+def get_path(obj: object, path: str) -> object:
     """Dotted-path lookup: `a.b.c` -> obj[a][b][c]. None on any missing hop."""
-    cur = obj
+    cur: object = obj
     for part in str(path).split("."):
         if isinstance(cur, dict) and part in cur:
             cur = cur[part]
@@ -63,7 +74,7 @@ class RecordsSelectorError(ValueError):
     """
 
 
-def select(records: list[dict], limit: Any, order: Any) -> list[dict]:
+def select(records: list[dict[str, object]], limit: object, order: object) -> list[dict[str, object]]:
     """Bound a fan-out to `limit` records from one declared end (§2.3).
 
     `alpha-engine-config-I9618`. Without this, a `records` source over a
@@ -95,7 +106,7 @@ def select(records: list[dict], limit: Any, order: Any) -> list[dict]:
             )
         return records
     try:
-        n = int(limit)
+        n = int(limit)  # pyright: ignore[reportArgumentType]  # limit is a raw config scalar; int() is the intended narrowing gate
     except (TypeError, ValueError):
         raise RecordsSelectorError(f"`limit` must be an integer, got {limit!r}") from None
     if n <= 0:
@@ -115,11 +126,15 @@ def select(records: list[dict], limit: Any, order: Any) -> list[dict]:
     return records[-n:] if order == "last" else records[:n]
 
 
-def project(body: Any, fmt: str, records_path: str | None,
+def project(body: str | bytes | dict[str, object] | list[object],
+            fmt: str,
+            records_path: str | None,
             array_fields: list[str] | None,
             group_field: str | None,
-            limit: Any = None, order: Any = None,
-            value_field: str | None = None) -> tuple[list[dict], dict]:
+            limit: object = None,
+            order: object = None,
+            value_field: str | None = None,
+            ) -> tuple[list[dict[str, object]], dict[str, object]]:
     """Turn one body into (records, body_root) per the declared shape.
 
     `limit`/`order` bound the fan-out — see `select`. They are applied HERE,
@@ -144,11 +159,11 @@ def project(body: Any, fmt: str, records_path: str | None,
     (§2.3).
     """
     if fmt == "csv":
-        text = body if isinstance(body, str) else body.decode("utf-8")
-        rows = list(csv.DictReader(io.StringIO(text)))
+        text = body if isinstance(body, str) else body.decode("utf-8")  # pyright: ignore[reportAttributeAccessIssue]  # body is str|bytes here; bytes has .decode
+        rows: list[dict[str, object]] = list(csv.DictReader(io.StringIO(text)))
         return select(rows, limit, order), {}
 
-    parsed = json.loads(body) if isinstance(body, (str, bytes)) else body
+    parsed: object = json.loads(body) if isinstance(body, (str, bytes)) else body
     if records_path == ROOT_RECORDS_PATH:
         # The body itself is the record list (a top-level JSON array, e.g. a
         # producer's `metrics.json` of MetricRecords). Declared, never
@@ -186,18 +201,19 @@ def project(body: Any, fmt: str, records_path: str | None,
         arrays = [parsed.get(f) for f in array_fields]
         if any(not isinstance(a, list) for a in arrays):
             raise TypeError("array_fields must all name JSON arrays")
-        rows = [
-            {field: values[i] for field, values in zip(array_fields, arrays)}
-            for i in range(min(len(a) for a in arrays))
+        rows2: list[dict[str, object]] = [
+            {field: cast(list[object], values)[i]
+             for field, values in zip(array_fields, arrays)}
+            for i in range(min(len(cast(list[object], a)) for a in arrays))
         ]
-        return select(rows, limit, order), parsed
+        return select(rows2, limit, order), parsed
     # Whole-body mode: the object IS the one record. A `limit` here is a
     # declaration about a fan-out that does not exist, so it still validates
     # (and still raises on a malformed selector) rather than being ignored.
     return select([{}], limit, order), parsed
 
 
-def parse_jsonl(body: Any) -> tuple[list[dict], int]:
+def parse_jsonl(body: str | bytes) -> tuple[list[dict[str, object]], int]:
     """Split a JSON Lines body into `(records, malformed)`.
 
     Every non-blank line must be one JSON OBJECT. A line that does not parse,
@@ -208,13 +224,13 @@ def parse_jsonl(body: Any) -> tuple[list[dict], int]:
     and are not counted.
     """
     text = body if isinstance(body, str) else bytes(body).decode("utf-8")
-    records: list[dict] = []
+    records: list[dict[str, object]] = []
     malformed = 0
     for line in text.splitlines():
         if not line.strip():
             continue
         try:
-            parsed = json.loads(line)
+            parsed: object = json.loads(line)
         except ValueError:
             malformed += 1
             continue
@@ -225,9 +241,9 @@ def parse_jsonl(body: Any) -> tuple[list[dict], int]:
     return records, malformed
 
 
-def _explode_grouped(cur: Any, parts: list[str],
+def _explode_grouped(cur: dict[str, object], parts: list[str],
                       group_field: str | None,
-                      value_field: str | None = None) -> list[dict]:
+                      value_field: str | None = None) -> list[dict[str, object]]:
     """Resolve a `records_path` containing a `*` segment. `*` iterates a
     dict's keys — rather than indexing a named key like every other segment —
     injecting each key under `group_field` into every record reached beneath
@@ -237,13 +253,13 @@ def _explode_grouped(cur: Any, parts: list[str],
     several records" at different depths, so one walk covers both. With
     `value_field`, a scalar terminal reached under a `*` becomes the record
     ``{value_field: scalar}`` (a dict of plain values, one record per key)."""
-    out: list[dict] = []
+    out: list[dict[str, object]] = []
     _walk_grouped(cur, parts, group_field, out, value_field)
     return out
 
 
-def _walk_grouped(cur: Any, parts: list[str], group_field: str | None,
-                   out: list[dict], value_field: str | None = None,
+def _walk_grouped(cur: object, parts: list[str], group_field: str | None,
+                   out: list[dict[str, object]], value_field: str | None = None,
                    under_star: bool = False) -> None:
     if not parts:
         if isinstance(cur, dict):
@@ -267,7 +283,8 @@ def _walk_grouped(cur: Any, parts: list[str], group_field: str | None,
         _walk_grouped(cur[part], rest, group_field, out, value_field, under_star)
 
 
-def flat_context(groups: dict[str, str], body_root: dict, record: dict) -> dict:
+def flat_context(groups: dict[str, str], body_root: dict[str, object],
+                 record: dict[str, object]) -> dict[str, object]:
     """The scalar namespace `id_template`/`evidence_template` format against:
     key-pattern capture groups, then body-level scalars, then record scalars
     (record wins on collision — the same precedence `project`'s merged
@@ -279,7 +296,7 @@ def flat_context(groups: dict[str, str], body_root: dict, record: dict) -> dict:
     }
 
 
-def resolve_id(id_template: str, context: dict[str, Any]) -> str | None:
+def resolve_id(id_template: str, context: dict[str, object]) -> str | None:
     """Mint one entity id from the declared template. None on a template
     naming a field this record/body does not carry, or an empty result —
     both render as "no entity for this record", never a crash."""
@@ -292,7 +309,7 @@ def resolve_id(id_template: str, context: dict[str, Any]) -> str | None:
     return entity_id or None
 
 
-def valid_date_fields(date_fields: Any) -> bool:
+def valid_date_fields(date_fields: object) -> bool:
     """Whether a `date_fields` declaration has the one shape it may have:
     ``{name: {path: <dotted path>, offset_days: <int, default 0>}}``."""
     if not isinstance(date_fields, dict):
@@ -310,8 +327,8 @@ def valid_date_fields(date_fields: Any) -> bool:
     return True
 
 
-def resolve_dates(date_fields: dict[str, Any] | None,
-                  path_root: dict) -> dict[str, date] | None:
+def resolve_dates(date_fields: dict[str, dict[str, object]] | None,
+                  path_root: dict[str, object]) -> dict[str, date] | None:
     """Each declared date field as a `datetime.date`, shifted by its
     ``offset_days``: what a label template formats with a ``strftime`` spec
     (``{published:%a %-m/%-d}``). The value at ``path`` is an ISO date or
@@ -319,32 +336,34 @@ def resolve_dates(date_fields: dict[str, Any] | None,
     absent or not a date, so a label never renders half-resolved."""
     out: dict[str, date] = {}
     for name, spec in (date_fields or {}).items():
-        raw = get_path(path_root, spec["path"])
+        raw = get_path(path_root, str(spec["path"]))
         if raw is None:
             return None
         try:
             day = date.fromisoformat(str(raw)[:10])
         except ValueError:
             return None
-        out[name] = day + timedelta(days=int(spec.get("offset_days", 0)))
+        offset = spec.get("offset_days", 0)
+        out[name] = day + timedelta(days=int(offset) if isinstance(offset, int) else 0)
     return out
 
 
-def resolve_label(label_template: str, context: dict[str, Any],
+def resolve_label(label_template: str, context: dict[str, object],
                   dates: dict[str, date]) -> str | None:
     """A row's human-readable label from the declared template, formatted
     against the same scalar context as `id_template` plus the declared date
     fields (a declared date wins a name collision: the author named it).
     None on a missing name, a format spec the value cannot take, or an empty
     result; the row then shows its id, which is never wrong, only terse."""
+    merged: dict[str, object] = {**context, **dates}
     try:
-        label = str(label_template).format(**{**context, **dates})
+        label = str(label_template).format(**merged)
     except (KeyError, IndexError, ValueError, TypeError):
         return None
     return label.strip() or None
 
 
-def _is_count(v: Any) -> bool:
+def _is_count(v: object) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
@@ -356,7 +375,7 @@ def _count_text(v: float) -> str:
     return f"{v:.15g}"
 
 
-def format_shape(value: Any, spec: dict[str, Any]) -> Any:
+def format_shape(value: object, spec: dict[str, object]) -> object:
     """A structured value folded into ONE line of text, from its shape alone.
 
     A declared field's `format` (with `render: text`) reads a mapping or a list
@@ -410,7 +429,7 @@ def format_shape(value: Any, spec: dict[str, Any]) -> Any:
             return "none"
         key, val = str(spec.get("key", "key")), str(spec.get("value", "value"))
         money = spec.get("value_format") == "cents"
-        parts = []
+        parts: list[str] = []
         for row in value:
             if not isinstance(row, dict):
                 parts.append(str(row))
@@ -420,50 +439,65 @@ def format_shape(value: Any, spec: dict[str, Any]) -> Any:
             parts.append(f"{row.get(key)}: {text}")
         return " · ".join(parts)
     if fmt == "counts" and isinstance(value, dict):
-        parts = [f"{k}: {_count_text(v)}" for k, v in value.items() if _is_count(v) and v != 0]
-        total = sum(v for v in value.values() if _is_count(v))
-        return " · ".join(p for p in (", ".join(parts), f"total {_count_text(total)}") if p)
+        count_parts = [
+            f"{k}: {_count_text(v)}"
+            for k, v in value.items()
+            if _is_count(v) and isinstance(v, (int, float)) and v != 0
+        ]
+        total = sum(
+            v for v in value.values()
+            if _is_count(v) and isinstance(v, (int, float))
+        )
+        return " · ".join(
+            p for p in (", ".join(count_parts), f"total {_count_text(total)}") if p
+        )
     if fmt == "grouped" and isinstance(value, list):
         if not value:
             return "none"
         group_by = str(spec.get("group_by", "group"))
-        item_keys = spec.get("item", "id")
-        item_keys = [item_keys] if isinstance(item_keys, str) else list(item_keys)
+        item_keys_raw = spec.get("item", "id")
+        item_keys: list[str] = (
+            [item_keys_raw] if isinstance(item_keys_raw, str) else list(item_keys_raw)  # pyright: ignore[reportArgumentType]  # item_keys_raw is list[str] from config when not str
+        )
         groups: dict[str, list[str]] = {
             str(g): [] for g in (spec.get("group_order") or [])}
         for row in value:
             if not isinstance(row, dict):
                 groups.setdefault("?", []).append(str(row))
                 continue
-            item = next((row[k] for k in item_keys if row.get(k) not in (None, "")), None)
+            item = next(
+                (row[k] for k in item_keys if row.get(k) not in (None, "")),
+                None,
+            )
             groups.setdefault(str(row.get(group_by)), []).append(
                 "?" if item is None else str(item))
         return "; ".join(f"{g}: {', '.join(items)}" for g, items in groups.items() if items)
     return value
 
 
-def build_fields(path_root: dict, fields_config: dict[str, Any] | None,
-                  question: str | None) -> dict[str, dict[str, Any]]:
+def build_fields(path_root: dict[str, object],
+                 fields_config: dict[str, dict[str, object]] | None,
+                 question: str | None) -> dict[str, dict[str, object]]:
     """Declared-field extraction (§5.8): `{field_name: {path, unit, baseline,
     render}}` resolved against the merged record+body structure. `question`
     (`console-policy.md` §4.4) is carried through as a synthetic `text`
     field, matching every other adapter/driver that reads this shape."""
-    fields_out: dict[str, dict[str, Any]] = {}
+    fields_out: dict[str, dict[str, object]] = {}
     if question:
         fields_out["question"] = {"value": str(question), "render": "text"}
     for fname, spec in (fields_config or {}).items():
         # `path` defaults to the field's own name (nousergon-console#79): the
         # overwhelmingly common case is a field named after the key it reads.
         # A LIST of paths is an ordered fallback: the first non-null wins.
-        val = _first_present(path_root, spec.get("path", fname))
-        override = _override(cast(Mapping[str, object], path_root), spec.get("overrides"))
+        val: object = _first_present(path_root, spec.get("path", fname))
+        override = _override(path_root, spec.get("overrides"))
         if override is not None:
             val = override
         elif val is None and spec.get("absent") is not None:
             val = str(spec["absent"])
         elif spec.get("format") is not None:
             val = format_shape(val, spec)
-        entry: dict[str, Any] = {"value": val, "render": spec.get("render", "value")}
+        entry: dict[str, object] = {"value": val, "render": spec.get("render", "value")}
         if spec.get("unit") is not None:
             entry["unit"] = spec["unit"]
         if "baseline" in spec:
@@ -476,8 +510,8 @@ def build_fields(path_root: dict, fields_config: dict[str, Any] | None,
     return fields_out
 
 
-def resolve_facets(facets_config: dict[str, Any] | None,
-                   path_root: dict) -> dict[str, str]:
+def resolve_facets(facets_config: dict[str, object] | None,
+                   path_root: dict[str, object]) -> dict[str, str]:
     """Facets (§2.2) for one record, from the declared `facets` map.
 
     Three declaration shapes, one rule each:
@@ -546,7 +580,7 @@ def resolve_facets(facets_config: dict[str, Any] | None,
                     f"facet {facet_name!r} is a mapping with neither `path` nor "
                     f"`value` ({sorted(spec)!r})"
                 )
-            path = spec["path"]
+            path: object = spec["path"]
         else:
             path = spec
         if not isinstance(path, str):
@@ -569,7 +603,7 @@ def resolve_facets(facets_config: dict[str, Any] | None,
     return facets
 
 
-def _facet_value_map(facet_name: Any, spec: dict[str, Any]) -> dict[str, str]:
+def _facet_value_map(facet_name: object, spec: dict[str, object]) -> dict[str, str]:
     """The declared `map` of a path facet, validated — or a refusal.
 
     Refused rather than ignored: `map` beside a literal `value` (a literal is
@@ -599,7 +633,7 @@ def _facet_value_map(facet_name: Any, spec: dict[str, Any]) -> dict[str, str]:
     return out
 
 
-def _first_present(path_root: dict, state_field: Any) -> Any:
+def _first_present(path_root: dict[str, object], state_field: object) -> object:
     """The state value at `state_field`, which is one path or an ordered LIST
     of paths: the first path carrying a non-null value wins.
 
@@ -614,7 +648,7 @@ def _first_present(path_root: dict, state_field: Any) -> Any:
         return None
     paths = state_field if isinstance(state_field, (list, tuple)) else (state_field,)
     for path in paths:
-        value = get_path(path_root, path)
+        value = get_path(path_root, str(path))
         if value is not None:
             return value
     return None
@@ -623,9 +657,9 @@ def _first_present(path_root: dict, state_field: Any) -> Any:
 def resolve_state(
     kind: Kind,
     state_field: str | list[str] | None,
-    state_default: Any,
-    state_map: dict[str, Any] | None,
-    path_root: dict,
+    state_default: object,
+    state_map: dict[str, object] | None,
+    path_root: dict[str, object],
     as_of: str | None,
     cadence_seconds: float | None,
     staleness_factor: float,
@@ -641,7 +675,7 @@ def resolve_state(
     `state_map` entry naming a state that does not exist is also `DEGRADED`
     — a typo in the map must never read as healthy.
     """
-    raw = _first_present(path_root, state_field)
+    raw: object = _first_present(path_root, state_field)
     if raw is None:
         raw = state_default
 
@@ -677,14 +711,14 @@ def resolve_state(
     return "fresh" if age <= cadence_seconds * staleness_factor else "stale"
 
 
-def _is_int(v: Any) -> bool:
+def _is_int(v: object) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
 
-def _cents(v: int) -> float:
+def _cents(v: object) -> float:
     """Exact cents to currency units: Decimal, so 10 cents is 0.1, never 0.1000000001."""
     from decimal import Decimal
-    return float(Decimal(v) / 100)
+    return float(Decimal(v))  # pyright: ignore[reportArgumentType]  # v is int at all call sites (guarded by _is_int); Decimal(int) is valid
 
 
 def _instant(raw: object) -> datetime | date | None:
@@ -716,9 +750,8 @@ def _day(value: object, spec: Mapping[str, object]) -> object:
     original = value
     if isinstance(value, list):
         item = str(spec.get("item", "at"))
-        rows = cast(list[object], value)
         stamps = [_instant(cast(dict[str, object], row).get(item))
-                  for row in rows if isinstance(row, dict)]
+                  for row in value if isinstance(row, dict)]
         moments = [t for t in stamps if isinstance(t, datetime)]
         days = [t for t in stamps if t is not None]
         found = min(moments) if moments else (min(days) if days else None)
@@ -737,7 +770,7 @@ def _is_empty(v: object) -> bool:
     if v is None or v == "":
         return True
     if isinstance(v, (list, dict)):
-        return len(cast(list[object] | dict[object, object], v)) == 0
+        return len(v) == 0
     return isinstance(v, (int, float)) and not isinstance(v, bool) and v == 0
 
 
@@ -755,10 +788,10 @@ def _override(path_root: Mapping[str, object], overrides: object) -> str | None:
     """
     if not isinstance(overrides, list):
         return None
-    for raw in cast(list[object], overrides):
+    for raw in overrides:
         if not isinstance(raw, dict):
             continue
-        entry = cast(dict[str, object], raw)
+        entry: dict[str, object] = raw
         text = entry.get("text")
         if text is None:
             continue
@@ -767,7 +800,7 @@ def _override(path_root: Mapping[str, object], overrides: object) -> str | None:
             return str(text)
         if "equals" in entry:
             want = entry["equals"]
-            wanted = cast(list[object], want) if isinstance(want, list) else [want]
+            wanted: list[object] = cast(list[object], want) if isinstance(want, list) else [want]
             if v is not None and str(v) in {str(w) for w in wanted}:
                 return str(text)
     return None

@@ -140,7 +140,7 @@ would otherwise be a bare NEVER-FIRED.
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Any, Callable
+from typing import Callable, TypedDict
 
 from ..model.entity import Entity, Provenance
 from ..index.build import now_iso
@@ -214,14 +214,73 @@ ExecutionReader = Callable[[str, str], list[ExecutionRecord]]
 TradingDayChecker = Callable[[str], bool]
 
 
+# ── TypedDicts for structured config and intermediate records ───────────
+
+
+class _CutoverEntry(TypedDict, total=False):
+    date: str
+    label: str | None
+    ref: str | None
+
+
+class _StateMachineEntry(TypedDict, total=False):
+    arn: str
+    pipeline_key: str
+    degraded_state_names: list[str]
+    degraded_error_names: list[str]
+    measure_buffer: bool
+    stage_states: list[str]
+    cutovers: list[_CutoverEntry]
+    gate_skip_state_names: list[str]
+    rerun_alert_threshold: int
+    window_trading_days: int
+    cadence: str
+    cadence_weekdays: list[int]
+
+
+class _AdapterConfig(TypedDict, total=False):
+    region: str
+    state_machines: list[_StateMachineEntry]
+    role_field: str
+    cadence_roles: list[str]
+    recovery_roles: list[str]
+    window_trading_days: int
+    open_time: str
+    open_timezone: str
+    _name: str
+
+
+class _BufferPoint(TypedDict):
+    date: str
+    stop: str | None
+    reason: str | None
+
+
+class _AttemptPoint(TypedDict):
+    date: str
+    attempts: int
+    attempts_to_success: int | None
+    stage_depth: int | None
+    stage_reached: str | None
+    cutover: str | None
+    state: str
+
+
+class _FieldDescriptor(TypedDict):
+    value: object
+    unit: str
+    baseline: object
+    render: str
+
+
 def fetch(
-    config: dict[str, Any],
+    config: _AdapterConfig,
     reader: ExecutionReader | None = None,
     trading_day_checker: TradingDayChecker | None = None,
     now: datetime | None = None,
 ) -> AdapterResult:
     region = config.get("region")
-    machines = list(config.get("state_machines") or [])
+    machines: list[_StateMachineEntry] = list(config.get("state_machines") or [])
     if not region:
         return _failed(config, "region")
     if not machines:
@@ -237,7 +296,6 @@ def fetch(
         if trading_day_checker is None and any(
             _cadence_rule(m)[0] == CADENCE_TRADING_DAY
             for m in machines
-            if isinstance(m, dict) or m
         ):
             # Declared unable rather than silently treating every day as a
             # trading day, which would make NEVER-FIRED and HOLIDAY
@@ -249,13 +307,13 @@ def fetch(
             # other direction.
             return _failed(config, "trading_calendar")
 
-    role_field = config.get("role_field", "pipeline_role")
-    cadence_roles = frozenset(config.get("cadence_roles") or ())
-    recovery_roles = frozenset(config.get("recovery_roles") or ())
+    role_field = config.get("role_field") or "pipeline_role"
+    cadence_roles: frozenset[str] = frozenset(config.get("cadence_roles") or ())
+    recovery_roles: frozenset[str] = frozenset(config.get("recovery_roles") or ())
     if not cadence_roles:
         return _failed(config, "cadence_roles")
 
-    default_window = int(config.get("window_trading_days", 20))
+    default_window = int(config.get("window_trading_days") or 20)
     open_time_s = config.get("open_time")
     open_tz = config.get("open_timezone")
     exchange_tz = open_tz or _DEFAULT_EXCHANGE_TZ
@@ -268,33 +326,40 @@ def fetch(
     failed = False
 
     for entry in machines:
-        arn = entry.get("arn") if isinstance(entry, dict) else entry
-        if not arn:
+        raw_arn = entry.get("arn")
+        if not raw_arn:
             continue
-        entry = entry if isinstance(entry, dict) else {"arn": arn}
+        arn: str = raw_arn
         pipeline_key = entry.get("pipeline_key") or _default_pipeline_key(arn)
-        degraded_state_names = frozenset(entry.get("degraded_state_names") or ())
-        degraded_errors = frozenset(entry.get("degraded_error_names") or _DEFAULT_DEGRADED_ERRORS)
+        degraded_state_names: frozenset[str] = frozenset(
+            entry.get("degraded_state_names") or ()
+        )
+        degraded_errors: frozenset[str] = frozenset(
+            entry.get("degraded_error_names") or _DEFAULT_DEGRADED_ERRORS
+        )
         measure_buffer = bool(entry.get("measure_buffer"))
-        stage_states = tuple(entry.get("stage_states") or ())
-        cutovers = {
+        stage_states: tuple[str, ...] = tuple(entry.get("stage_states") or ())
+        raw_cutovers: list[_CutoverEntry] = entry.get("cutovers") or []
+        cutovers: dict[str, _CutoverEntry] = {
             str(c.get("date")): c
-            for c in (entry.get("cutovers") or ())
-            if isinstance(c, dict) and c.get("date")
+            for c in raw_cutovers
+            if c.get("date")
         }
-        gate_skip_state_names = frozenset(entry.get("gate_skip_state_names") or ())
-        rerun_threshold = int(entry.get("rerun_alert_threshold", 1))
+        gate_skip_state_names: frozenset[str] = frozenset(
+            entry.get("gate_skip_state_names") or ()
+        )
+        rerun_threshold = int(entry.get("rerun_alert_threshold") or 1)
         # Per-entry override, defaulting to the adapter-level value
         # (alpha-engine-config-I7068 deliverable 3, window half) — a weekly
         # cadence sharing this adapter no longer needs a second config
         # instance just to carry its own window length.
-        window = int(entry.get("window_trading_days", default_window))
+        window = int(entry.get("window_trading_days") or default_window)
 
         want_history = bool(degraded_state_names or stage_states or gate_skip_state_names)
 
         try:
             records = reader(region, arn)
-        except Exception:
+        except Exception:  # noqa: BLE001
             failed = True
             continue
         machines_read += 1
@@ -382,18 +447,18 @@ def fetch(
     return AdapterResult(
         claim_class=CLAIM_CLASS,
         fetched_at=now_iso(),
-        name=config.get("_name", name),
+        name=config.get("_name") or name,
         status=AdapterStatus.OK,
         entities=tuple(entities),
         unavailable=tuple(unavailable),
     )
 
 
-def _failed(config: dict[str, Any], missing: str) -> AdapterResult:
+def _failed(config: _AdapterConfig, missing: str) -> AdapterResult:
     return AdapterResult(
         claim_class=CLAIM_CLASS,
         fetched_at=now_iso(),
-        name=config.get("_name", name),
+        name=config.get("_name") or name,
         status=AdapterStatus.FAILED,
         unavailable=(missing,),
     )
@@ -502,17 +567,32 @@ def _group_by_date(
     return out
 
 
-def _cadence_rule(entry: Any) -> tuple[str, frozenset[int]]:
+def _cadence_rule(entry: _StateMachineEntry) -> tuple[str, frozenset[int]]:
     """`(cadence, weekdays)` for one state-machine entry.
 
     `weekdays` is only meaningful for `CADENCE_WEEKDAY` and uses Python's
     `date.weekday()` numbering (Monday 0 .. Sunday 6).
     """
-    if not isinstance(entry, dict):
-        return CADENCE_TRADING_DAY, frozenset()
     cadence = str(entry.get("cadence") or CADENCE_TRADING_DAY)
-    weekdays = frozenset(int(d) for d in (entry.get("cadence_weekdays") or ()))
+    weekdays: frozenset[int] = frozenset(
+        int(d) for d in (entry.get("cadence_weekdays") or ())
+    )
     return cadence, weekdays
+
+
+def _is_expected_calendar_day(d: date, _checker: TradingDayChecker | None) -> bool:
+    """calendar-day cadence: every day is expected."""
+    return True
+
+
+def _is_expected_weekday(d: date, weekdays: frozenset[int]) -> bool:
+    """weekday cadence: only the declared weekdays."""
+    return d.weekday() in weekdays
+
+
+def _is_expected_trading_day(d: date, checker: TradingDayChecker | None) -> bool:
+    """trading-day cadence: consult the injected calendar."""
+    return bool(checker and checker(d.isoformat()))
 
 
 def _window_cycle_days(
@@ -540,12 +620,6 @@ def _window_cycle_days(
     lookback bound finding nothing on every iteration.
     """
     cadence, weekdays = rule
-    if cadence == CADENCE_CALENDAR_DAY:
-        expected = lambda d, _c: True  # noqa: E731 - one-line predicate, read in place
-    elif cadence == CADENCE_WEEKDAY:
-        expected = lambda d, _c: d.weekday() in weekdays  # noqa: E731
-    else:
-        expected = lambda d, c: bool(c and c(d.isoformat()))  # noqa: E731
 
     days: list[str] = []
     cursor = today
@@ -556,7 +630,13 @@ def _window_cycle_days(
     while len(days) < window and scanned < limit:
         if floor is not None and cursor.isoformat() < floor:
             break
-        if expected(cursor, checker):
+        if cadence == CADENCE_CALENDAR_DAY:
+            expected = _is_expected_calendar_day(cursor, checker)
+        elif cadence == CADENCE_WEEKDAY:
+            expected = _is_expected_weekday(cursor, weekdays)
+        else:
+            expected = _is_expected_trading_day(cursor, checker)
+        if expected:
             days.append(cursor.isoformat())
         cursor -= timedelta(days=1)
         scanned += 1
@@ -664,11 +744,35 @@ def _stage_reached(
     if not entered:
         return None, None
     seen = set(entered)
-    deepest = None
+    deepest: tuple[str, int] | None = None
     for i, stage in enumerate(stage_states, start=1):
         if stage in seen:
             deepest = (stage, i)
-    return deepest if deepest else (None, 0)
+    if deepest is None:
+        return None, 0
+    return deepest[0], deepest[1]
+
+
+class _CycleDetail(TypedDict, total=False):
+    date: str
+    pipeline: str
+    execution_count: int
+    cadence_execution_count: int
+    attempts: int
+    attempts_to_success: int | None
+    gate_noop_count: int
+    cutover: _CutoverLabel
+    first_attempt_ok: bool
+    first_attempt_status: str | None
+    first_attempt_error: str
+    stage_reached: str | None
+    stage_depth: int | None
+    stage_count: int
+
+
+class _CutoverLabel(TypedDict, total=False):
+    label: str | None
+    ref: str | None
 
 
 def _classify_window(
@@ -683,15 +787,20 @@ def _classify_window(
     degraded_state_names: frozenset[str],
     degraded_errors: frozenset[str],
     stage_states: tuple[str, ...],
-    cutovers: dict[str, dict[str, Any]],
+    cutovers: dict[str, _CutoverEntry],
     gate_skip_state_names: frozenset[str],
     today_local: str,
     source: str,
-) -> tuple[list[Entity], list[tuple[str, bool]], list[dict[str, Any]], list[dict[str, Any]]]:
+) -> tuple[
+    list[Entity],
+    list[tuple[str, bool]],
+    list[_BufferPoint],
+    list[_AttemptPoint],
+]:
     cycles: list[Entity] = []
     fired_days: list[tuple[str, bool]] = []  # (date, first_attempt_ok)
-    buffer_points: list[dict[str, Any]] = []
-    attempt_points: list[dict[str, Any]] = []
+    buffer_points: list[_BufferPoint] = []
+    attempt_points: list[_AttemptPoint] = []
 
     for d in trading_days:
         day_records = by_date.get(d, [])
@@ -713,7 +822,7 @@ def _classify_window(
             if _role_of(r, role_field) in (cadence_roles | recovery_roles)
             and not _is_noop(r, gate_skip_state_names)
         ]
-        detail: dict[str, Any] = {
+        detail: _CycleDetail = {
             "date": d,
             "pipeline": pipeline_key,
             "execution_count": len(day_records),
@@ -731,7 +840,7 @@ def _classify_window(
                 "label": cut.get("label"),
                 "ref": cut.get("ref"),
             }
-        evidence = None
+        evidence: str | None = None
 
         # 1-based index of the first attempt that reached a non-degraded
         # success — the headline number. A cycle that succeeds on rerun 6 and
@@ -761,8 +870,9 @@ def _classify_window(
             )
             detail["first_attempt_ok"] = first_ok
             detail["first_attempt_status"] = first.get("status")
-            if first.get("error"):
-                detail["first_attempt_error"] = first.get("error")
+            first_error = first.get("error")
+            if first_error:
+                detail["first_attempt_error"] = str(first_error)
             stage, depth = _stage_reached(first, stage_states)
             if stage_states:
                 detail["stage_reached"] = stage
@@ -785,7 +895,7 @@ def _classify_window(
             # degraded run that reports success is precisely the run this
             # metric must not count as one that worked.
             fired_days.append((d, first_ok and not first_degraded))
-            stop_used = None
+            stop_used: str | None = None
             if first_ok:
                 stop_used = _as_of(first.get("stopDate"))
             elif later_success:
@@ -803,7 +913,7 @@ def _classify_window(
             attempt_points.append({
                 "date": d,
                 "attempts": len(attempts_records),
-                "attempts_to_success": detail["attempts_to_success"],
+                "attempts_to_success": detail.get("attempts_to_success"),
                 "stage_depth": detail.get("stage_depth"),
                 "stage_reached": detail.get("stage_reached"),
                 "cutover": (detail.get("cutover") or {}).get("label"),
@@ -870,7 +980,7 @@ def _first_attempt_signal(
 ) -> Entity:
     denominator = len(fired_days)
     numerator = sum(1 for _, ok in fired_days if ok)
-    rate = (numerator / denominator) if denominator else None
+    rate: float | None = (numerator / denominator) if denominator else None
     return Entity(
         kind=Kind.SIGNAL,
         id=f"pipeline-reliability:{pipeline_key}:first-attempt-success-rate",
@@ -893,7 +1003,7 @@ def _first_attempt_signal(
 
 
 def _attempts_to_success_signal(
-    pipeline_key: str, arn: str, attempt_points: list[dict[str, Any]], region: str,
+    pipeline_key: str, arn: str, attempt_points: list[_AttemptPoint], region: str,
 ) -> Entity:
     """Attempts-to-success — the headline number, not success rate.
 
@@ -905,7 +1015,7 @@ def _attempts_to_success_signal(
     LATER than the last one reads as progress rather than as another red.
     """
     solved = [p["attempts_to_success"] for p in attempt_points if p["attempts_to_success"]]
-    mean = (sum(solved) / len(solved)) if solved else None
+    mean: float | None = (sum(solved) / len(solved)) if solved else None
     return Entity(
         kind=Kind.SIGNAL,
         id=f"pipeline-reliability:{pipeline_key}:attempts-to-success",
@@ -931,7 +1041,7 @@ def _attempts_to_success_signal(
 def _rerun_trigger_signal(
     pipeline_key: str,
     arn: str,
-    attempt_points: list[dict[str, Any]],
+    attempt_points: list[_AttemptPoint],
     threshold: int,
     region: str,
 ) -> Entity:
@@ -1025,8 +1135,11 @@ def _scheduled_first_attempt_streak(
         if cell.state == SUCCEEDED:
             consecutive += 1
             continue
-        last_break_date = cell.detail.get("date")
-        evidence = cell.provenance.evidence
+        detail = cell.detail
+        last_break_date: str | None = (
+            detail.get("date") if isinstance(detail, dict) else None  # pyright: ignore[reportUnknownMemberType] — Entity.detail is Mapping[str, object]; .get is present
+        )
+        evidence: str | None = cell.provenance.evidence
         return consecutive, last_break_date, False, evidence
     return consecutive, None, True, None
 
@@ -1049,7 +1162,7 @@ def _scheduled_first_attempt_streak_signal(
     already follow.
     """
     consecutive, last_break_date, censored, evidence = _scheduled_first_attempt_streak(cycles)
-    weeks = (consecutive / cycles_per_week) if cycles_per_week else None
+    weeks: float | None = (consecutive / cycles_per_week) if cycles_per_week else None
     return Entity(
         kind=Kind.SIGNAL,
         id=f"pipeline-reliability:{pipeline_key}:scheduled-first-attempt-streak",
@@ -1081,7 +1194,7 @@ def _scheduled_first_attempt_streak_signal(
 def _buffer_signal(
     pipeline_key: str,
     arn: str,
-    buffer_points: list[dict[str, Any]],
+    buffer_points: list[_BufferPoint],
     open_time_s: str,
     open_tz: str,
     region: str,
@@ -1109,7 +1222,13 @@ def _buffer_signal(
     )
 
 
-def _buffer_point(point: dict[str, Any], open_time_s: str, open_tz: str) -> dict[str, Any]:
+class _BufferResult(TypedDict):
+    date: str
+    buffer_minutes: float | None
+    reason: str | None
+
+
+def _buffer_point(point: _BufferPoint, open_time_s: str, open_tz: str) -> _BufferResult:
     d = point["date"]
     stop = point["stop"]
     if not stop:
@@ -1205,17 +1324,20 @@ def history_reader_for(
     if not degraded_state_names:
         return None
     try:
-        import boto3  # type: ignore
-        from botocore.exceptions import BotoCoreError, ClientError  # type: ignore
+        import boto3  # pyright: ignore[reportMissingModuleSource] — optional aws extra; absent in test env
+        from botocore.exceptions import BotoCoreError, ClientError  # pyright: ignore[reportMissingModuleSource] — optional aws extra
     except ImportError:
         return None
 
-    def _fetch_entered_states(client: Any, arn: str) -> list[str] | None:
+    def _fetch_entered_states(
+        client: boto3.client,  # pyright: ignore[reportAttributeAccessIssue] — boto3.client is a valid type alias in the aws extra
+        arn: str,
+    ) -> list[str] | None:
         entered: list[str] = []
         token: str | None = None
         try:
             while True:
-                kwargs: dict[str, Any] = {"executionArn": arn, "maxResults": 1000}
+                kwargs: dict[str, str | int] = {"executionArn": arn, "maxResults": 1000}
                 if token:
                     kwargs["nextToken"] = token
                 page = client.get_execution_history(**kwargs)

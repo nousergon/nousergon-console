@@ -51,6 +51,31 @@ def report(index: Index) -> list[str]:
                 by_adapter_entities[name].append(ent)
                 claims_by_source[ent.provenance.source].append(claim)
 
+    # Provenance sharing: distinct objects (by identity) versus references.
+    # Entities and claims each point at a provenance; many references to few
+    # objects means sharing, so interning would save little.
+    prov_by_source: dict[str, dict[int, object]] = collections.defaultdict(dict)
+    prov_refs_by_source: dict[str, int] = collections.defaultdict(int)
+    all_prov: dict[int, object] = {}
+    total_refs = 0
+    for ent_list in by_source.values():
+        for ent in ent_list:
+            prov = ent.provenance
+            prov_by_source[prov.source][id(prov)] = prov
+            prov_refs_by_source[prov.source] += 1
+            all_prov[id(prov)] = prov
+            total_refs += 1
+    for claim_list in claims_by_source.values():
+        for claim in claim_list:
+            prov = getattr(claim, "entity").provenance  # noqa: B009
+            prov_by_source[prov.source][id(prov)] = prov
+            prov_refs_by_source[prov.source] += 1
+            all_prov[id(prov)] = prov
+            total_refs += 1
+    lines.append(f"provenance: distinct_objects={len(all_prov)} "
+                 f"references={total_refs} "
+                 f"distinct_serialized={_size(list(all_prov.values()))} B")
+
     source_rows: list[tuple[str, int, int, int, int]] = []
     for src in set(by_source) | set(claims_by_source):
         src_entities = by_source[src]
@@ -59,8 +84,11 @@ def report(index: Index) -> list[str]:
                             len(src_claims), _size(src_claims)))
     source_rows.sort(key=lambda r: r[2] + r[4], reverse=True)
     for src, ent_count, ent_size, claim_count, claim_size in source_rows[:15]:
+        distinct = len(prov_by_source[src])
+        refs = prov_refs_by_source[src]
         lines.append(f"  {ent_size:>10} B {ent_count:>6} entities "
-                     f"{claim_size:>10} B {claim_count:>6} claims  {src}")
+                     f"{claim_size:>10} B {claim_count:>6} claims "
+                     f"{distinct:>6} provenance objects/{refs} refs  {src}")
 
     adapter_rows: list[tuple[str, int, int, int, int]] = []
     for adapter in by_adapter:

@@ -292,15 +292,22 @@ def resolve_id(id_template: str, context: dict[str, Any]) -> str | None:
     return entity_id or None
 
 
+def _is_path_or_paths(path: object) -> bool:
+    """A non-empty dotted path, or a non-empty list of them (an ordered fallback)."""
+    paths: list[object] = cast(list[object], path) if isinstance(path, list) else [path]
+    return bool(paths) and all(isinstance(p, str) and p for p in paths)
+
+
 def valid_date_fields(date_fields: Any) -> bool:
     """Whether a `date_fields` declaration has the one shape it may have:
-    ``{name: {path: <dotted path>, offset_days: <int, default 0>}}``."""
+    ``{name: {path: <dotted path, or an ordered list of them>, offset_days:
+    <int, default 0>}}``. A list is a fallback: the first non-null wins."""
     if not isinstance(date_fields, dict):
         return False
     for name, spec in date_fields.items():
         if not isinstance(name, str) or not name or not isinstance(spec, dict):
             return False
-        if not isinstance(spec.get("path"), str) or not spec["path"]:
+        if not _is_path_or_paths(cast(dict[str, object], spec).get("path")):
             return False
         offset = spec.get("offset_days", 0)
         if isinstance(offset, bool) or not isinstance(offset, int):
@@ -319,7 +326,9 @@ def resolve_dates(date_fields: dict[str, Any] | None,
     absent or not a date, so a label never renders half-resolved."""
     out: dict[str, date] = {}
     for name, spec in (date_fields or {}).items():
-        raw = get_path(path_root, spec["path"])
+        # A list of paths is an ordered fallback (alpha-engine-config-I15802:
+        # a book's `session_date`, else the decision day its older books carry).
+        raw = _first_present(path_root, spec["path"])
         if raw is None:
             return None
         try:
@@ -549,6 +558,17 @@ def resolve_facets(facets_config: dict[str, Any] | None,
             path = spec["path"]
         else:
             path = spec
+        if isinstance(path, list) and _is_path_or_paths(cast(object, path)):
+            # An ordered fallback: the first path carrying a value wins
+            # (alpha-engine-config-I15802). Absent on every path: omitted.
+            value = _first_present(path_root, path)
+            if value is None:
+                continue
+            if value_map is None:
+                facets[str(facet_name)] = str(value)
+            elif str(value) in value_map:
+                facets[str(facet_name)] = value_map[str(value)]
+            continue
         if not isinstance(path, str):
             if path is None:
                 raise ValueError(

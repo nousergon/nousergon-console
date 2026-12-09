@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING, Callable
 if TYPE_CHECKING:
     from .graph import Index
 
-from ..model.envelope import AdapterResult, AdapterStatus
+from ..model.envelope import AdapterResult, AdapterStatus  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -253,6 +253,113 @@ def now_iso(clock: Callable[[], datetime] | None = None) -> str:
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+#: Bounds on a source's refresh interval, explicit or inferred.
+MIN_REFRESH_SECONDS = 180.0
+MAX_REFRESH_SECONDS = 21600.0
+#: Change observations older than this no longer inform the inferred interval.
+HISTORY_WINDOW_SECONDS = 7 * 24 * 3600.0
+
+
+def newest_key(result: AdapterResult) -> str | None:
+    """The newest freshness stamp a result carries (its newest key's as-of)."""
+    best: tuple[datetime, str] | None = None
+    for ent in result.entities:
+        raw = ent.provenance.as_of
+        stamp = _parse(str(raw)) if raw else None
+        if stamp is None:
+            continue
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        if best is None or stamp > best[0]:
+            best = (stamp, str(raw))
+    return None if best is None else best[1]
+
+
+@dataclass
+class _Scheduled:
+    config_key: str
+    result: AdapterResult
+    last_attempt: datetime
+    explicit: float | None
+    newest: str | None = None
+    changes: list[datetime] = field(default_factory=list)
+    retry: bool = False
+    seen: bool = False
+
+
+class RefreshSchedule:
+    """Which sources are due this cycle, and the last result of those that are not.
+
+    Holds each source's last result so a source that is not due is neither
+    LISTed nor read: the retained result (and its own `fetched_at`) is folded
+    again unchanged, so skipping a read can never reset an observation's
+    timestamp. Entities keep their own as-of stamps, which freshness is judged
+    against the current clock, not against when the console last looked.
+    The interval is the source's explicit `refresh:` or, without one, inferred
+    from how often its newest key changed in the last seven days.
+    """
+
+    def __init__(self, clock: Callable[[], datetime] | None = None) -> None:
+        self._clock = clock or _utc_now
+        self._lock = threading.Lock()
+        self._entries: dict[str, _Scheduled] = {}
+
+    def interval(self, source: str) -> float:
+        with self._lock:
+            entry = self._entries.get(source)
+            return MIN_REFRESH_SECONDS if entry is None else self._interval(entry)
+
+    def _interval(self, entry: _Scheduled) -> float:
+        if entry.explicit is not None:
+            return entry.explicit
+        horizon = self._clock().timestamp() - HISTORY_WINDOW_SECONDS
+        entry.changes = [c for c in entry.changes if c.timestamp() >= horizon]
+        if len(entry.changes) < 2:
+            return MIN_REFRESH_SECONDS
+        span = (entry.changes[-1] - entry.changes[0]).total_seconds()
+        mean = span / (len(entry.changes) - 1)
+        return min(max(mean, MIN_REFRESH_SECONDS), MAX_REFRESH_SECONDS)
+
+    def retained(self, source: str, config_key: str) -> AdapterResult | None:
+        """The last result when the source is not due; None when it must be read."""
+        with self._lock:
+            entry = self._entries.get(source)
+            if entry is None:
+                return None
+            if entry.config_key != config_key:
+                del self._entries[source]
+                return None
+            if entry.retry:
+                return None
+            age = (self._clock() - entry.last_attempt).total_seconds()
+            if age >= self._interval(entry):
+                return None
+            return entry.result
+
+    def record(self, source: str, config_key: str, result: AdapterResult,
+               explicit: float | None) -> None:
+        now = self._clock()
+        with self._lock:
+            entry = self._entries.get(source)
+            if entry is None or entry.config_key != config_key:
+                entry = _Scheduled(config_key, result, now, explicit)
+                self._entries[source] = entry
+            entry.result = result
+            entry.last_attempt = now
+            entry.explicit = explicit
+            if result.status is not AdapterStatus.OK:
+                # Visible, and retried on the next cycle.
+                entry.retry = True
+                return
+            entry.retry = False
+            newest = newest_key(result)
+            if entry.seen and newest is not None and newest != entry.newest:
+                entry.changes.append(now)
+            if newest is not None or not entry.seen:
+                entry.newest = newest
+            entry.seen = True
 
 
 class Supervisor:

@@ -50,7 +50,7 @@ from .index import products as products_config
 from .index import reports as report_feeds
 from .index import triage as triage_overlay
 from .index import baseline as exceptions_baseline
-from .index.build import BuildStage, Supervisor, now_iso
+from .index.build import BuildStage, RefreshSchedule, Supervisor, now_iso
 from .index.graph import Index
 from .index.onboarding import compute_onboarding_cost
 from .model.descriptor import Descriptor
@@ -186,6 +186,8 @@ def validate_config(config: dict[str, Any]) -> None:
 
     for label, cfg in _declared_registry_configs(config):
         _check_declared_registry_default_state(label, cfg)
+    for label, raw in _refresh_declarations(config):
+        parse_refresh(label, raw)
     # Second rule (alpha-engine-config-I10035): a malformed
     # `registry_manifest:` would shrink §7's denominator unseen.
     registry_manifest_names(config)
@@ -195,6 +197,42 @@ def validate_config(config: dict[str, Any]) -> None:
         exceptions_baseline.parse(config.get("exceptions_baseline"))
     except ValueError as exc:
         raise ConfigError(str(exc)) from exc
+
+
+def parse_refresh(label: str, raw: object) -> float | None:
+    """A source's `refresh:` in seconds; None when undeclared.
+
+    Anything but a positive finite number fails naming the source.
+    """
+    if raw is None:
+        return None
+    if (isinstance(raw, bool) or not isinstance(raw, (int, float))
+            or not 0 < raw < float("inf")):
+        raise ConfigError(
+            f"{label}: `refresh: {raw!r}` must be a positive number of seconds")
+    return float(raw)
+
+
+def _refresh_declarations(config: dict[str, Any]) -> list[tuple[str, object]]:
+    """`(source name, raw refresh)` for every source that declares one."""
+    out: list[tuple[str, object]] = []
+    registries = ([config["registry"]] if config.get("registry") else [])
+    registries.extend(config.get("registries") or [])
+    for ordinal, reg in enumerate(registries, start=1):
+        if "refresh" in reg:
+            out.append((str(reg.get("name", f"registry-{ordinal}")), reg["refresh"]))
+    for entry in config.get("adapters") or []:
+        frag = entry.get("config") or {}
+        if "refresh" in frag:
+            out.append((str(entry.get("name", entry.get("kind"))), frag["refresh"]))
+    return out
+
+
+def _source_key(entry: dict[str, Any], fetch: object) -> str:
+    """Identity of a source's configuration; a change invalidates its cache."""
+    import json
+
+    return json.dumps([id(fetch), entry], sort_keys=True, default=repr)
 
 
 def _check_declared_registry_default_state(label: str, cfg: dict[str, Any]) -> None:
@@ -344,7 +382,8 @@ def _staged(build: Callable[P, Index]) -> Callable[P, Index]:
 
 
 @_staged
-def build_index(config: dict[str, Any]) -> Index:
+def build_index(config: dict[str, Any],
+                schedule: RefreshSchedule | None = None) -> Index:
     """Run every enabled adapter once and fold its projection into the index.
 
     A FAILED adapter contributes its entities as UNREPORTED (handled in the
@@ -443,10 +482,23 @@ def build_index(config: dict[str, Any]) -> Index:
                 index.add_result(_config_error_result(name, exc))
                 continue
         module = ADAPTERS[reg["adapter"]]
-        result, elapsed = _timed_fetch(module.fetch, {
-            **reg, "_name": name,
-            "known_drivers": KNOWN_DRIVERS,
-        })
+        try:
+            explicit = parse_refresh(str(name), reg.get("refresh"))
+        except ConfigError as exc:
+            index.add_result(_config_error_result(str(name), exc))
+            continue
+        source_key = _source_key(reg, module.fetch)
+        kept = schedule.retained(str(name), source_key) if schedule else None
+        if kept is not None:
+            result, elapsed = kept, None
+        else:
+            result, elapsed = _timed_fetch(module.fetch, {
+                **{k: v for k, v in reg.items() if k != "refresh"},
+                "_name": name,
+                "known_drivers": KNOWN_DRIVERS,
+            })
+            if schedule is not None:
+                schedule.record(str(name), source_key, result, explicit)
         index.add_result(result, elapsed_seconds=elapsed)
         index.render_registry(name)
         # §9.1's per-registry denominator: how many rows this registry
@@ -481,8 +533,22 @@ def build_index(config: dict[str, Any]) -> Index:
             except ConfigError as exc:
                 inbox.add_result(_config_error_result(str(name), exc))
                 continue
-        cfg = {**entry.get("config", {}), "_name": name}
-        inbox.queue_fetch(module.fetch, cast("dict[str, object]", cfg))
+        try:
+            explicit = parse_refresh(str(name), (entry.get("config") or {}).get("refresh"))
+        except ConfigError as exc:
+            inbox.add_result(_config_error_result(str(name), exc))
+            continue
+        cfg = {**{k: v for k, v in (entry.get("config") or {}).items()
+                  if k != "refresh"}, "_name": name}
+        source_key = _source_key(entry, module.fetch)
+        kept = schedule.retained(str(name), source_key) if schedule else None
+        if kept is not None:
+            inbox.add_result(kept)
+            continue
+        inbox.queue_fetch(
+            module.fetch, cast("dict[str, object]", cfg),
+            (lambda r, n=str(name), k=source_key, e=explicit:
+             schedule.record(n, k, r, e)) if schedule is not None else None)
     inbox.fold_into(index)
 
     # The planner's required issues, read by name whatever their age — the
@@ -685,15 +751,18 @@ class _Inbox:
         self._slots: list[AdapterResult | int] = []
         self._jobs: list[tuple[Callable[[dict[str, object]], AdapterResult],
                                dict[str, object]]] = []
+        self._recorders: list[Callable[[AdapterResult], None] | None] = []
 
     def add_result(self, result: AdapterResult) -> None:
-        """An outcome already known (unknown adapter, bad config)."""
+        """An outcome already known (unknown adapter, bad config, retained)."""
         self._slots.append(result)
 
     def queue_fetch(self, fetch: Callable[[dict[str, object]], AdapterResult],
-                    cfg: dict[str, object]) -> None:
+                    cfg: dict[str, object],
+                    record: Callable[[AdapterResult], None] | None = None) -> None:
         self._slots.append(len(self._jobs))
         self._jobs.append((fetch, cfg))
+        self._recorders.append(record)
 
     def fold_into(self, index: Index) -> None:
         # Streamed: each result is folded as soon as it (and every result
@@ -705,6 +774,9 @@ class _Inbox:
         for slot in self._slots:
             if isinstance(slot, int):
                 result, elapsed = next(fetched)
+                record = self._recorders[slot]
+                if record is not None:
+                    record(result)
                 index.add_result(result, elapsed_seconds=elapsed)
                 del result
             else:
@@ -844,8 +916,9 @@ def supervised_index(config: dict[str, Any]) -> Supervisor:
     # a full pass takes 93.5s on the live box. See Supervisor.__init__.
     from .index import warm_start
 
+    schedule = RefreshSchedule()
     return Supervisor(
-        lambda: build_index(config), refresh_seconds=refresh,
+        lambda: build_index(config, schedule), refresh_seconds=refresh,
         defer_first_build=True,
         warm_start_path=warm_start.default_path(),
     )

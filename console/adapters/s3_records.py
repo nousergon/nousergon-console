@@ -388,23 +388,14 @@ def fetch(
         _REUSE.store(source_name, reuse_key, matched, result, now, _reuse_expiry(
             result.entities, now,
             float(cadence_seconds) if isinstance(cadence_seconds, (int, float)) else None,
-            float(staleness_factor) if isinstance(staleness_factor, (int, float)) else 1.0,
-            capped=_calendar_cadence(config)))
+            float(staleness_factor) if isinstance(staleness_factor, (int, float)) else 1.0))
     return result
 
 
-#: The longest a CALENDAR-cadence source's parsed result is reused while its
-#: keys are unchanged: its row ceiling moves with `now` (trading days,
-#: weekends, deadlines) in ways the expiry below does not model. A flat
-#: cadence is modelled exactly by the fresh-to-stale flip, so it is bounded
-#: only by that and the next UTC midnight (the `keep_days` cutoff).
+#: The longest any source's parsed result is reused while its keys are
+#: unchanged: row state moves with `now` (trading days, weekends, deadlines,
+#: the fresh-to-stale flip) in ways the expiry below only partly models.
 REUSE_MAX_SECONDS = 30 * 60
-
-
-def _calendar_cadence(config: dict[str, object]) -> bool:
-    raw = config.get("cadence")
-    return (isinstance(raw, str)
-            and raw.strip().lower() in calendar_cadence.KNOWN_SYMBOLS)
 
 
 def _reuse_key(config: dict[str, object]) -> str | None:
@@ -425,19 +416,18 @@ def _with_cadence(ent: Entity, cadence_seconds: float) -> Entity:
 
 def _reuse_expiry(entities: tuple[Entity, ...], now: datetime,
                   cadence_seconds: float | None,
-                  staleness_factor: float, *, capped: bool = True) -> datetime:
+                  staleness_factor: float) -> datetime:
     """When a result parsed at `now` stops being what a re-parse would give.
 
     Row state can depend on `now` (`records_shape.resolve_state`: fresh until
     its age passes cadence x staleness factor), so the result expires at the
-    first such flip, at the next UTC midnight (day-keyed cadences and
-    cutoffs), and, for a calendar cadence (`capped`), never later than
-    `REUSE_MAX_SECONDS`.
+    earliest of the first such flip, `REUSE_MAX_SECONDS` after parsing, and
+    the next UTC midnight (day-keyed cadences and the `keep_days` cutoff).
     """
+    now = now.astimezone(timezone.utc)
     tomorrow = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0,
                                                  microsecond=0)
-    expiry = (min(now + timedelta(seconds=REUSE_MAX_SECONDS), tomorrow)
-              if capped else tomorrow)
+    expiry = min(now + timedelta(seconds=REUSE_MAX_SECONDS), tomorrow)
     if cadence_seconds is None:
         return expiry
     for ent in entities:

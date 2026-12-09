@@ -96,13 +96,19 @@ def test_calendar_cadence_expires_after_max_window():
     assert store.gets == 4
 
 
-def test_flat_cadence_with_domain_state_reused_until_midnight():
+def test_flat_cadence_reuse_capped_at_max_window():
     store = _Store()
     _fetch(store, T0)
-    _fetch(store, T0 + timedelta(hours=2))
+    _fetch(store, T0 + timedelta(seconds=s3_records.REUSE_MAX_SECONDS - 1))
     assert store.gets == 2
-    _fetch(store, T0 + timedelta(hours=12, minutes=1))  # next UTC day
+    _fetch(store, T0 + timedelta(seconds=s3_records.REUSE_MAX_SECONDS + 1))
     assert store.gets == 4
+
+
+def test_expiry_never_crosses_utc_midnight():
+    late = datetime(2026, 12, 4, 23, 50, tzinfo=timezone.utc)
+    expiry = s3_records._reuse_expiry((), late, None, 1.0)
+    assert expiry == datetime(2026, 12, 5, tzinfo=timezone.utc)
 
 
 def test_warm_start_seeds_reuse_sharing_entities(tmp_path):

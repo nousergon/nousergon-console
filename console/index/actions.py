@@ -332,14 +332,11 @@ class Listing:
         return tuple((name, tuple(groups[name])) for name in names)
 
     def _his(self, a: Action) -> bool:
-        """The reader can act on it here. A red-line approval with nothing else
-        to do is his only while this console can approve (Brian 2026-12-02: a
-        row he could not act on, "approving is off", is not his to do)."""
-        if not a.has_step or a.sign_in_gap:
-            return False
-        only_approval = bool(a.approval) and not (a.commands or a.options or a.prs_to_merge
-                                                   or (a.pr_url and a.pr_state not in _SETTLED))
-        return not (only_approval and not self.declaration.can_approve)
+        """The reader can act on it here. A red-line approval is his even while
+        this console cannot approve: he approves it on a card in the Console
+        thread, which records the tap for that exact head (Brian 2026-12-09,
+        aec#15827: an alert counted these while the page hid them)."""
+        return a.has_step and not a.sign_in_gap
 
     @property
     def steps(self) -> tuple[Action, ...]:

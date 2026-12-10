@@ -2864,11 +2864,12 @@ def _action_approval(a: "Action", can_approve: bool) -> str:
                 f'<button type="submit" aria-label="Approve {esc(ask.branch)} at {esc(ask.sha[:12])}">'
                 f'Approve {esc(ask.sha[:12])}</button></form>')
     else:
-        # Brian 2026-12-02: a row must say what to do. Without the button, his
-        # tick is the tap that the owning thread records for this exact SHA
-        # (redline_approval_write.py, option A).
-        out += ('<p class="muted">Approving from this console is not switched on yet, so this '
-                'waits with the agents until there is a working way for you to approve it.</p>')
+        # Brian 2026-12-09 (aec#15827): the row stays on his list. Until the
+        # console holds the approval credential, a card tap in the Console
+        # thread is the approval; the thread records it for this exact SHA
+        # (redline_tap_record.py, then redline-approval-write.yml, option A).
+        out += ('<p>Approve it on the card for this branch in the Console thread: one tap '
+                'approves exactly this commit. A later push voids the approval.</p>')
     return out + "</div>"
 
 

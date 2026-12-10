@@ -936,6 +936,79 @@
     });
   }
 
+  // A red-line row's Approve button (Brian 2026-12-10, aec#15892): posts the
+  // row's exact head as JSON to the declared tap-receipt writer (same origin;
+  // Cloudflare Access signs it). Only a 2xx JSON answer naming the tap is an
+  // approval; anything else says why and leaves the button to try again.
+  function redlineTapBody(form) {
+    var body = {};
+    var inputs = form.querySelectorAll('input[type="hidden"]');
+    for (var i = 0; i < inputs.length; i++) body[inputs[i].name] = inputs[i].value;
+    body.red_lines = String(body.red_lines || "").split(",").map(function (n) { return parseInt(n, 10); });
+    body.ask = parseInt(body.ask, 10);
+    return body;
+  }
+
+  function redlineTapUi(form, btn) {
+    function clearError() {
+      var old = form.querySelector(".tick-error");
+      if (old) old.parentNode.removeChild(old);
+    }
+    return {
+      optimistic: function () {
+        clearError();
+        btn.disabled = true;
+        btn.setAttribute("aria-busy", "true");
+      },
+      confirm: function (reply) {
+        btn.removeAttribute("aria-busy");
+        var done = document.createElement("span");
+        done.className = "decision-saved";
+        done.setAttribute("role", "status");
+        done.textContent = "Approved, rides the next batch" + (reply && reply.tap ? " (" + reply.tap + ")" : "");
+        btn.parentNode.replaceChild(done, btn);
+      },
+      rollback: function (message) {
+        btn.removeAttribute("aria-busy");
+        btn.disabled = false;
+        clearError();
+        var err = document.createElement("span");
+        err.className = "tick-error";
+        err.setAttribute("role", "alert");
+        err.textContent = "Not approved: " + message;
+        form.appendChild(err);
+      }
+    };
+  }
+
+  function sendRedlineTap(form) {
+    var post = form.getAttribute("data-post") || "";
+    if (!/^\/[A-Za-z0-9]/.test(post) || post.indexOf("//") !== -1) {
+      return Promise.resolve({ok: false, error: "this console declares no valid place to approve to"});
+    }
+    return fetch(post, {
+      method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: {"Accept": "application/json", "Content-Type": "application/json"},
+      body: JSON.stringify(redlineTapBody(form))
+    }).then(function (resp) {
+      return resp.text().then(function (text) {
+        var reply = pageActReply(resp.status, resp.headers.get("Content-Type"), text);
+        if (reply.ok && !reply.tap) return {ok: false, error: "the approval was not confirmed (HTTP " +
+                                                             resp.status + ") — reload and try again"};
+        return reply;
+      });
+    });
+  }
+
+  document.addEventListener("click", function (ev) {
+    var btn = ev.target && ev.target.closest && ev.target.closest("form.redline-tap button[data-redline-approve]");
+    if (!btn || btn.disabled) return;
+    if (!window.fetch || !window.JSON) return;
+    ev.preventDefault();
+    var form = btn.closest("form.redline-tap");
+    tickFlow(redlineTapUi(form, btn), function () { return sendRedlineTap(form); }, ticks);
+  });
+
   document.addEventListener("click", function (ev) {
     var btn = ev.target && ev.target.closest && ev.target.closest("form.page-act button[data-choice]");
     if (!btn || btn.disabled) return;

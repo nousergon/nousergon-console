@@ -113,6 +113,13 @@ class Declaration:
     #: Mints the token red-line approval records are written with
     #: (`approve`). Empty: approving is off, and the page says so.
     approval_token_command: tuple[str, ...] = ()
+    #: Where the red-line row's Approve button posts its tap (Brian
+    #: 2026-12-10, alpha-engine-config-I15892): a same-origin path the box's
+    #: nginx proxies to the tap-receipt writer, which verifies the Cloudflare
+    #: Access assertion itself and stores a receipt the approval writer
+    #: sweeps in. The console only draws the button; it holds no credential
+    #: and writes nothing. None: no button (a card tap is the approval).
+    approval_post: str | None = None
     #: The label a reader adds to say "an agent must look at this again"
     #: (Brian 2026-11-14: ops#2324's CI was red, so not his to merge yet).
     #: None: the page offers no such box.
@@ -396,7 +403,8 @@ def parse(raw: Any) -> Declaration | None:
     if not isinstance(raw, Mapping):
         raise ActionsConfigError("actions: must be a mapping")
     known = {"org", "repo", "labels", "done_label", "agent_label", "token_command",
-             "write_token_command", "approval_token_command", "title", "done_text", "api_url"}
+             "write_token_command", "approval_token_command", "approval_post", "title", "done_text",
+             "api_url"}
     unknown = sorted(set(raw) - known)
     if unknown:
         raise ActionsConfigError(f"actions: unknown key(s) {', '.join(unknown)}")
@@ -432,6 +440,14 @@ def parse(raw: Any) -> Declaration | None:
         approval_token_command=_command(cast("Mapping[str, object]", raw).get("approval_token_command"),
                                         "approval_token_command"),
     )
+    if "approval_post" in raw:
+        from .pages import PagesConfigError, write_path  # noqa: PLC0415 — one rule for a same-origin writer path
+
+        try:
+            out = replace(out, approval_post=write_path(
+                cast("Mapping[str, object]", raw).get("approval_post"), "actions.approval_post"))
+        except PagesConfigError as exc:
+            raise ActionsConfigError(str(exc).replace("`act.post`", "`approval_post`")) from None
     if out.approval_token_command and out.approval_token_command in (
             out.token_command, out.write_token_command):
         # The record is trusted by the identity that wrote it; the approval
@@ -1764,7 +1780,8 @@ def as_json(found: Listing | None) -> dict[str, Any]:
         "declared": True, "title": decl.title, "repo": f"{decl.org}/{decl.repo}",
         "labels": list(decl.labels), "done_label": decl.done_label,
         "agent_label": decl.agent_label,
-        "writable": decl.writable, "can_approve": decl.can_approve, "read_at": found.read_at, "error": found.error,
+        "writable": decl.writable, "can_approve": decl.can_approve,
+        "approval_post": decl.approval_post, "read_at": found.read_at, "error": found.error,
         "open": len(found.todo),
         "decisions": len(found.decisions),
         "needs_fixing": len(found.needs_fixing),

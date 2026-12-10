@@ -292,3 +292,40 @@ def test_over_http_a_cross_site_approve_is_refused(live):
     status, _ = _post(port, "/actions/5", "done=1&flag=approve", {
         "Origin": "https://evil.test", "Cf-Access-Authenticated-User-Email": "brian@example.test"})
     assert status == 403 and host.calls == []
+
+
+# ── the console Approve tap (Brian 2026-12-10, aec#15892) ───────────────────
+
+TAPPING = {**DECL, "approval_post": "/redline/approve"}
+
+
+def test_a_declared_tap_path_draws_a_tap_button_carrying_the_rows_exact_head():
+    idx, _ = _approval_index(TAPPING)
+    html = _html(idx, resolve("/actions"))
+    assert '<form class="redline-tap" data-post="/redline/approve">' in html
+    for field, value in (("repo", "ops"), ("branch", "batch/tighten-merge"), ("sha", SHA),
+                         ("red_lines", "1,3"), ("ask", "5")):
+        assert f'name="{field}" value="{value}"' in html
+    assert "data-redline-approve" in html and "rides the next batch" in html
+    # the tap path is not the console's own write: no approve form, no card text
+    assert 'value="approve"' not in html and "Approve it on the card" not in html
+    assert render_json.payload(idx, resolve("/actions"))["approval_post"] == "/redline/approve"
+
+
+def test_without_a_tap_path_the_card_text_stays():
+    idx, _ = _approval_index(DECL)
+    html = _html(idx, resolve("/actions"))
+    assert "redline-tap" not in html and "Approve it on the card for this branch" in html
+
+
+@pytest.mark.parametrize("bad", ["redline/approve", "//evil.test/x", "https://evil.test/x", "/a/../b",
+                                 "/actions", "/", ""])
+def test_a_tap_path_must_be_a_same_origin_writer_path(bad):
+    with pytest.raises(actions.ActionsConfigError, match="approval_post"):
+        actions.parse({**DECL, "approval_post": bad})
+
+
+def test_the_console_credential_button_wins_over_the_tap_path():
+    idx, _ = _approval_index({**APPROVING, "approval_post": "/redline/approve"})
+    html = _html(idx, resolve("/actions"))
+    assert 'value="approve"' in html and "redline-tap" not in html

@@ -592,6 +592,11 @@ def _write_path(raw: object, where: str) -> str:
     return post
 
 
+#: The same-origin writer-path rule, for other declarations that post to a writer
+#: (``actions.approval_post``).
+write_path = _write_path
+
+
 def _body_field(raw: object, where: str, what: str) -> str:
     name = str(raw or "").strip()
     if not _BODY_FIELD.match(name):

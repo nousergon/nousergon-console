@@ -2707,7 +2707,7 @@ def _action_row(a: "Action", decl: "ActionsDeclaration", writable: bool, today: 
     # (Brian 2026-11-05: atlas#656, merged long ago, headed the list).
     title = (f'<a href="{esc(a.pr_url)}">{esc(a.title)}</a>' if a.pr_url and a.merge_ask
              else f"<strong>{esc(a.title)}</strong>")
-    ask = _action_ask(a, writable, decl.can_approve)
+    ask = _action_ask(a, writable, decl.can_approve, decl.approval_post or "")
     to_merge = _prs_to_merge(a)
     parts: list[str] = []
     if to_merge:
@@ -2839,7 +2839,7 @@ def _action_commands(a: "Action") -> str:
                                         a.commands, strict=False)) + "</ol></div>")
 
 
-def _action_approval(a: "Action", can_approve: bool) -> str:
+def _action_approval(a: "Action", can_approve: bool, tap_post: str = "") -> str:
     """A red-line branch waiting for approval of its exact head
     (alpha-engine-config-I14713): the diff, the red line(s), the full SHA, and
     the Approve button when this console holds the approval credential."""
@@ -2863,6 +2863,21 @@ def _action_approval(a: "Action", can_approve: bool) -> str:
                 f'<input type="hidden" name="lines" value="{esc(",".join(map(str, ask.red_lines)))}">'
                 f'<button type="submit" aria-label="Approve {esc(ask.branch)} at {esc(ask.sha[:12])}">'
                 f'Approve {esc(ask.sha[:12])}</button></form>')
+    elif tap_post:
+        # Brian 2026-12-10 (aec#15892, "Build the button"): one tap posts this
+        # row's exact head to the tap-receipt writer (same origin; Cloudflare
+        # Access signs the request, the writer verifies it). The approval
+        # writer sweeps the receipt into a record before the next batch.
+        out += (f'<form class="redline-tap" data-post="{esc(tap_post)}">'
+                f'<input type="hidden" name="repo" value="{esc(ask.repo.split("/", 1)[-1])}">'
+                f'<input type="hidden" name="branch" value="{esc(ask.branch)}">'
+                f'<input type="hidden" name="sha" value="{esc(ask.sha)}">'
+                f'<input type="hidden" name="red_lines" value="{esc(",".join(map(str, ask.red_lines)))}">'
+                f'<input type="hidden" name="ask" value="{a.number}">'
+                f'<button type="button" data-redline-approve aria-label="Approve {esc(ask.branch)} at '
+                f'{esc(ask.sha[:12])}">Approve {esc(ask.sha[:12])}</button></form>'
+                '<p class="muted">One tap approves exactly this commit; it rides the next batch. '
+                'A later push voids the approval.</p>')
     else:
         # Brian 2026-12-09 (aec#15827): the row stays on his list. Until the
         # console holds the approval credential, a card tap in the Console
@@ -2873,7 +2888,7 @@ def _action_approval(a: "Action", can_approve: bool) -> str:
     return out + "</div>"
 
 
-def _action_ask(a: "Action", writable: bool = False, can_approve: bool = False) -> str:
+def _action_ask(a: "Action", writable: bool = False, can_approve: bool = False, tap_post: str = "") -> str:
     """The ask, spelled out (Brian 2026-11-05): every PR to merge, linked,
     then every command to run, each in its own copy box. The row is one line
     until opened, so this is what an opened row shows."""
@@ -2889,7 +2904,7 @@ def _action_ask(a: "Action", writable: bool = False, can_approve: bool = False) 
             lines.append(f'<li class="muted">Related <a href="{esc(u)}">{esc(r)}</a>'
                          + (f" ({esc(st)})" if st else "") + "</li>")
     out = f'<ul class="action-prs">{"".join(lines)}</ul>' if lines else ""
-    out += _action_approval(a, can_approve)
+    out += _action_approval(a, can_approve, tap_post)
     if a.sign_in_gap:
         # aec#15227: a pasted line failed on an expired session. Until the
         # issue signs in first, its lines are not his to run.

@@ -111,9 +111,10 @@ over recorded fixtures with no live bucket (groom-sweep §8.1).
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, cast
+from typing import Callable, cast
 
 from ..model.entity import (
     DOCUMENT_DETAIL, DOCUMENT_MARKDOWN, JOB_LABEL_DETAIL, LABEL_DETAIL, WINDOW_DETAIL, Edge, Entity, Provenance,
@@ -145,7 +146,7 @@ StoredObject = tuple[str, str | None]
 StoreLister = Callable[[str, str], list[StoredObject]]
 #: A body reader takes (bucket, key) and returns the decoded body: a dict for
 #: JSON, or the raw text for CSV. Raises when the object is unreadable.
-BodyReader = Callable[[str, str], Any]
+BodyReader = Callable[[str, str], object]
 #: A text reader takes (bucket, key) and returns the body as UTF-8 text, never
 #: parsed. Used by `format: object` with `body: text` or `body: markdown`, and
 #: by `format: jsonl`, whose body this adapter splits into lines itself.
@@ -153,7 +154,7 @@ TextReader = Callable[[str, str], str]
 
 
 def fetch(
-    config: dict[str, Any],
+    config: dict[str, object],
     lister: StoreLister | None = None,
     reader: BodyReader | None = None,
     now: datetime | None = None,
@@ -166,55 +167,71 @@ def fetch(
     # injected; tests opt in with reuse=True.
     if reuse is None:
         reuse = lister is None
-    bucket = config.get("bucket")
-    prefix = config.get("prefix", "")
-    pattern = config.get("key_pattern")
+    bucket_raw = config.get("bucket")
+    prefix_raw = config.get("prefix", "")
+    pattern_raw = config.get("key_pattern")
     kind = _resolve_kind(config.get("kind"))
-    if not bucket or not pattern or kind is None:
-        missing = [n for n, v in (("bucket", bucket), ("key_pattern", pattern)) if not v]
+    if not bucket_raw or not pattern_raw or kind is None:
+        missing = [n for n, v in (("bucket", bucket_raw), ("key_pattern", pattern_raw)) if not v]
         if kind is None:
             missing.append("kind")
         return _failed(config, tuple(missing) or ("all",))
-    fmt = config.get("format", "json")
+    if not isinstance(bucket_raw, str) or not isinstance(pattern_raw, str):
+        return _failed(config, ("bucket",) if not isinstance(bucket_raw, str) else ("key_pattern",))
+    bucket: str = bucket_raw
+    pattern: str = pattern_raw
+    prefix: str = str(prefix_raw) if isinstance(prefix_raw, str) else ""
+
+    fmt_raw = config.get("format", "json")
+    fmt: str = str(fmt_raw) if fmt_raw is not None else "json"
     if fmt in (OBJECT_FORMAT, JSONL_FORMAT) and (config.get("records_path")
                                                  or config.get("array_fields")):
         # A listing entry is ONE record, and a JSON Lines line is ONE record.
         # A fan-out these formats never perform is a config typo, not
         # something to guess around.
         return _failed(config, ("format",))
-    jsonl_bounds = None
+    jsonl_bounds: tuple[int, int, str] | None = None
     if fmt == JSONL_FORMAT:
         jsonl_bounds, bad_bounds = _jsonl_bounds(config)
         if bad_bounds:
             return _failed(config, bad_bounds)
-    body_mode = config.get("body")
+    body_mode_raw = config.get("body")
+    body_mode: str | None = str(body_mode_raw) if body_mode_raw is not None else None
     if body_mode is not None and (fmt != OBJECT_FORMAT or body_mode not in BODY_MODES):
         # `body` carries a document beside a listing record; on a parsed
         # format the body already IS the record, and an unknown mode is a typo.
         return _failed(config, ("body",))
-    window_days = config.get("window_days")
-    if window_days is not None and (isinstance(window_days, bool)
-                                    or not isinstance(window_days, int)
-                                    or window_days < 1):
-        return _failed(config, ("window_days",))
-    keep_days = config.get("keep_days")
+    window_days_raw = config.get("window_days")
+    window_days: int | None = None
+    if window_days_raw is not None:
+        if (isinstance(window_days_raw, bool)
+                or not isinstance(window_days_raw, int)
+                or window_days_raw < 1):
+            return _failed(config, ("window_days",))
+        window_days = window_days_raw
+    keep_days_raw = config.get("keep_days")
     keep_reason = config.get("keep_reason")
-    if keep_days == "all":
+    keep_days: int | None = None
+    if keep_days_raw == "all":
         if not isinstance(keep_reason, str) or not keep_reason.strip():
             return _failed(config, ("keep_reason",))
-    elif keep_days is not None and (isinstance(keep_days, bool)
-                                    or not isinstance(keep_days, int)
-                                    or keep_days < 1):
-        return _failed(config, ("keep_days",))
-    label_template = config.get("label_template")
-    if label_template is not None and (not isinstance(label_template, str)
-                                       or not label_template.strip()):
-        return _failed(config, ("label_template",))
-    job_label = config.get("job_label")
-    if job_label is not None and not _valid_job_label(job_label):
+    elif keep_days_raw is not None:
+        if (isinstance(keep_days_raw, bool)
+                or not isinstance(keep_days_raw, int)
+                or keep_days_raw < 1):
+            return _failed(config, ("keep_days",))
+        keep_days = keep_days_raw
+    label_template_raw = config.get("label_template")
+    label_template: str | None = None
+    if label_template_raw is not None:
+        if not isinstance(label_template_raw, str) or not label_template_raw.strip():
+            return _failed(config, ("label_template",))
+        label_template = label_template_raw
+    job_label_raw = config.get("job_label")
+    if job_label_raw is not None and not _valid_job_label(job_label_raw):
         return _failed(config, ("job_label",))
-    date_fields = config.get("date_fields")
-    if date_fields is not None and not valid_date_fields(date_fields):
+    date_fields_raw = config.get("date_fields")
+    if date_fields_raw is not None and not valid_date_fields(date_fields_raw):
         # Dates exist only to be formatted into a label; a typo in their
         # declaration must fail loudly, not render every row by its id.
         return _failed(config, ("date_fields",))
@@ -235,7 +252,12 @@ def fetch(
         if missing:
             return _failed(config, tuple(missing))
 
-    import re
+    # After the guard above, lister is guaranteed non-None.
+    # reader is non-None when needs_reader; text_reader is non-None when needs_text.
+    assert lister is not None
+    resolved_lister: StoreLister = lister
+    resolved_reader: BodyReader | None = reader
+    resolved_text: TextReader | None = text_reader
 
     regex = re.compile(pattern)
     now = now or datetime.now(timezone.utc)
@@ -248,15 +270,15 @@ def fetch(
     # index is resident twice during a rebuild, so a source's whole history
     # costs memory on every pass; a key last written before the cutoff is not
     # even read.
-    cutoff = now - timedelta(days=keep_days) if isinstance(keep_days, int) else None
+    cutoff = now - timedelta(days=keep_days) if keep_days is not None else None
 
     capped = False
     try:
         if jsonl_bounds is not None:
-            objects, capped = _list_partitions(lister, bucket, prefix, regex,
+            objects, capped = _list_partitions(resolved_lister, bucket, prefix, regex,
                                                jsonl_bounds, now)
         else:
-            objects = lister(bucket, prefix)
+            objects = resolved_lister(bucket, prefix)
     except Exception:
         return AdapterResult(
             claim_class=CLAIM_CLASS, fetched_at=now_iso(), name=config.get("_name", name),
@@ -290,17 +312,19 @@ def fetch(
         groups = {k: v for k, v in m.groupdict().items() if v is not None}
         if fmt == OBJECT_FORMAT:
             # The listing entry IS the record: no body is fetched or parsed.
-            body = _listing_record(key, last_modified, groups)
+            body: object = _listing_record(key, last_modified, groups)
         elif fmt == JSONL_FORMAT:
+            assert resolved_text is not None  # needs_text=True → guarded above
             try:
-                body, bad = parse_jsonl(text_reader(bucket, key))  # type: ignore[misc]
+                body, bad = parse_jsonl(resolved_text(bucket, key))
             except Exception:
                 partial = True
                 continue
             malformed += bad
         else:
+            assert resolved_reader is not None  # needs_reader=True → guarded above
             try:
-                body = reader(bucket, key)
+                body = resolved_reader(bucket, key)
             except Exception:
                 partial = True
                 continue
@@ -332,13 +356,14 @@ def fetch(
                 seen_ids.add(mapped.id)
             if label_template and LABEL_DETAIL not in mapped.detail:
                 unlabelled = True
-            if job_label and JOB_LABEL_DETAIL not in mapped.detail:
+            if job_label_raw and JOB_LABEL_DETAIL not in mapped.detail:
                 unlabelled = True
             if body_mode:
+                assert resolved_text is not None  # needs_text=True → guarded above
+                body_max_raw = config.get("body_max_bytes", DEFAULT_BODY_MAX_BYTES)
+                body_max = body_max_raw if isinstance(body_max_raw, int) else DEFAULT_BODY_MAX_BYTES
                 mapped, readable = _with_document(
-                    mapped, bucket, key, text_reader,  # type: ignore[arg-type]
-                    int(config.get("body_max_bytes", DEFAULT_BODY_MAX_BYTES)),
-                    body_mode)
+                    mapped, bucket, key, resolved_text, body_max, body_mode)
                 partial = partial or not readable
             if window_days is not None:
                 mapped = replace(mapped, detail={**mapped.detail,
@@ -537,7 +562,7 @@ BODY_CACHE.extra_summary["result_reuse"] = _REUSE.summary
 
 
 def _row_cadence(
-    config: dict[str, Any],
+    config: dict[str, object],
     now: datetime,
     trading_day_checker: TradingDayChecker | None,
 ) -> tuple[float | None, float | None, float] | tuple[str, ...]:
@@ -565,7 +590,8 @@ def _row_cadence(
     """
     raw = config.get("cadence")
     deadline_raw = config.get("deadline")
-    factor = float(config.get("staleness_factor", 1.5))
+    factor_raw = config.get("staleness_factor", 1.5)
+    factor: float = float(factor_raw) if isinstance(factor_raw, (int, float)) else 1.5
     symbol = str(raw).strip().lower() if isinstance(raw, str) else ""
     if symbol not in calendar_cadence.KNOWN_SYMBOLS:
         if deadline_raw is not None:
@@ -579,7 +605,9 @@ def _row_cadence(
         deadline = calendar_cadence.parse_weekly_deadline(deadline_raw)
         if symbol != calendar_cadence.SATURDAY_SF or deadline is None:
             return ("deadline",)
-        if float(config.get("staleness_factor", 1.0)) != 1.0:
+        sf_raw = config.get("staleness_factor", 1.0)
+        sf_val: float = float(sf_raw) if isinstance(sf_raw, (int, float)) else 1.0
+        if sf_val != 1.0:
             return ("staleness_factor",)
         minutes = calendar_cadence.weekly_deadline_ceiling_minutes(*deadline, now=now)
         return minutes * 60.0, declared, 1.0
@@ -612,29 +640,33 @@ MAX_JSONL_OBJECTS = 5000
 DEFAULT_PARTITION_KEY = "dt"
 
 
-def _positive_int(value: Any, ceiling: int) -> bool:
+def _positive_int(value: object, ceiling: int) -> bool:
     return (not isinstance(value, bool) and isinstance(value, int)
             and 1 <= value <= ceiling)
 
 
-def _jsonl_bounds(config: dict[str, Any]) -> tuple[tuple, tuple[str, ...]]:
+def _jsonl_bounds(config: dict[str, object]) -> tuple[tuple[int, int, str], tuple[str, ...]]:
     """`((days, max_objects, partition_key), malformed_keys)` for
     `format: jsonl`. A malformed key FAILS the source rather than silently
     widening or narrowing the read."""
-    days = config.get("days", DEFAULT_JSONL_DAYS)
-    max_objects = config.get("max_objects", DEFAULT_JSONL_MAX_OBJECTS)
-    partition_key = config.get("partition_key", DEFAULT_PARTITION_KEY)
+    days_raw = config.get("days", DEFAULT_JSONL_DAYS)
+    max_objects_raw = config.get("max_objects", DEFAULT_JSONL_MAX_OBJECTS)
+    partition_key_raw = config.get("partition_key", DEFAULT_PARTITION_KEY)
     bad = tuple(n for n, ok in (
-        ("days", _positive_int(days, MAX_JSONL_DAYS)),
-        ("max_objects", _positive_int(max_objects, MAX_JSONL_OBJECTS)),
-        ("partition_key", isinstance(partition_key, str)
-         and bool(partition_key.strip()) and "/" not in partition_key),
+        ("days", _positive_int(days_raw, MAX_JSONL_DAYS)),
+        ("max_objects", _positive_int(max_objects_raw, MAX_JSONL_OBJECTS)),
+        ("partition_key", isinstance(partition_key_raw, str)
+         and bool(partition_key_raw.strip()) and "/" not in partition_key_raw),
     ) if not ok)
+    days = days_raw if isinstance(days_raw, int) else DEFAULT_JSONL_DAYS
+    max_objects = max_objects_raw if isinstance(max_objects_raw, int) else DEFAULT_JSONL_MAX_OBJECTS
+    partition_key = partition_key_raw if isinstance(partition_key_raw, str) else DEFAULT_PARTITION_KEY
     return (days, max_objects, partition_key), bad
 
 
 def _list_partitions(lister: StoreLister, bucket: str, prefix: str,
-                     regex: Any, bounds: tuple, now: datetime,
+                     regex: re.Pattern[str], bounds: tuple[int, int, str],
+                     now: datetime,
                      ) -> tuple[list[StoredObject], bool]:
     """The newest `max_objects` matching objects across the last `days`
     date partitions, newest first, and whether that cap dropped any.
@@ -706,13 +738,15 @@ def _with_document(ent: Entity, bucket: str, key: str, text_reader: TextReader,
     try:
         text = text_reader(bucket, key)
     except Exception as exc:  # noqa: BLE001 - surfaced as a finding, not swallowed
-        finding = {"condition": f"unreadable ({type(exc).__name__})"}
+        finding: dict[str, object] = {"condition": f"unreadable ({type(exc).__name__})"}
         return replace(ent, detail={**ent.detail, "document_source": finding}), False
     raw = text.encode("utf-8")
     truncated = len(raw) > max_bytes
     if truncated:
         text = raw[:max_bytes].decode("utf-8", errors="ignore")
-    doc = {"text": text, "bytes": len(raw), "truncated": truncated, "format": body_mode}
+    doc: dict[str, object] = {
+        "text": text, "bytes": len(raw), "truncated": truncated, "format": body_mode,
+    }
     return replace(ent, detail={**ent.detail, DOCUMENT_DETAIL: doc}), True
 
 
@@ -733,21 +767,21 @@ def _older_than(stamp: str | None, cutoff: datetime) -> bool:
 
 
 def _listing_record(key: str, last_modified: str | None,
-                    groups: dict[str, str]) -> dict[str, Any]:
+                    groups: dict[str, str]) -> dict[str, object]:
     """The one record a `format: object` key carries. Named groups win over
     the two listing fields only if a pattern names a group `key` or
     `last_modified`, which is the pattern author's explicit choice."""
     return {"key": key, "last_modified": last_modified, **groups}
 
 
-def _failed(config: dict[str, Any], missing: tuple[str, ...]) -> AdapterResult:
+def _failed(config: dict[str, object], missing: tuple[str, ...]) -> AdapterResult:
     return AdapterResult(
         claim_class=CLAIM_CLASS, fetched_at=now_iso(), name=config.get("_name", name),
         status=AdapterStatus.FAILED, unavailable=missing,
     )
 
 
-def _resolve_kind(raw: Any) -> Kind | None:
+def _resolve_kind(raw: object) -> Kind | None:
     if not raw:
         return None
     try:
@@ -756,7 +790,9 @@ def _resolve_kind(raw: Any) -> Kind | None:
         return None
 
 
-def _project(body: Any, fmt: str, config: dict[str, Any]) -> tuple[list[dict], dict]:
+def _project(
+    body: object, fmt: str, config: dict[str, object],
+) -> tuple[list[dict[str, object]], dict[str, object]]:
     """Turn one key's body into (records, body_root) per the declared shape.
     Thin wrapper over the shared grammar (`console/records_shape.py`) — this
     adapter's only job is picking the config keys off ITS config dict; the
@@ -769,15 +805,37 @@ def _project(body: Any, fmt: str, config: dict[str, Any]) -> tuple[list[dict], d
         # Already split into records; each line stands alone, so there is no
         # body root. `limit`/`order` bound the lines of ONE object, exactly as
         # they bound one CSV body's rows.
-        return select(body, config.get("limit"), config.get("order")), {}
-    return project(body, fmt, config.get("records_path"), config.get("array_fields"),
-                    config.get("group_field"), config.get("limit"),
-                    config.get("order"), config.get("value_field"))
+        limit_raw = config.get("limit")
+        order_raw = config.get("order")
+        limit: int | None = limit_raw if isinstance(limit_raw, int) else None
+        order: str | None = str(order_raw) if isinstance(order_raw, str) else None
+        return select(body, limit, order), {}
+    records_path_raw = config.get("records_path")
+    array_fields_raw = config.get("array_fields")
+    group_field_raw = config.get("group_field")
+    limit_raw2 = config.get("limit")
+    order_raw2 = config.get("order")
+    value_field_raw = config.get("value_field")
+    records_path: str | None = (
+        str(records_path_raw) if isinstance(records_path_raw, str) else None
+    )
+    array_fields: list[object] | None = (
+        array_fields_raw if isinstance(array_fields_raw, list) else None
+    )
+    group_field: str | None = (
+        str(group_field_raw) if isinstance(group_field_raw, str) else None
+    )
+    limit2: int | None = limit_raw2 if isinstance(limit_raw2, int) else None
+    order2: str | None = str(order_raw2) if isinstance(order_raw2, str) else None
+    # Pass value_field through as-is so project() can validate it; a non-str
+    # value triggers the same error path as a misconfigured scalar value_field.
+    return project(body, fmt, records_path, array_fields, group_field, limit2,
+                   order2, value_field_raw)
 
 
 def _one_entity(
-    record: dict,
-    body_root: dict,
+    record: dict[str, object],
+    body_root: dict[str, object],
     groups: dict[str, str],
     kind: Kind,
     key: str,
@@ -787,28 +845,43 @@ def _one_entity(
     staleness_factor: float,
     cadence_seconds: float | None,
     now: datetime,
-    config: dict[str, Any],
+    config: dict[str, object],
 ) -> Entity | None:
-    path_root = {**body_root, **record}
+    path_root: dict[str, object] = {**body_root, **record}
     context = flat_context(groups, body_root, record)
 
-    id_template = config.get("id_template", "{" + "}{".join(groups) + "}" if groups else "")
+    id_template_raw = config.get(
+        "id_template", "{" + "}{".join(groups) + "}" if groups else "")
+    id_template: str = str(id_template_raw) if id_template_raw is not None else ""
     entity_id = resolve_id(id_template, context)
     if entity_id is None:
         return None
 
-    as_of_field = config.get("as_of_field")
-    as_of = str(get_path(path_root, as_of_field)) if as_of_field and get_path(path_root, as_of_field) is not None else last_modified
+    as_of_field_raw = config.get("as_of_field")
+    as_of_field: str | None = (
+        str(as_of_field_raw) if isinstance(as_of_field_raw, str) else None
+    )
+    as_of: str | None
+    if as_of_field:
+        path_val = get_path(path_root, as_of_field)
+        as_of = str(path_val) if path_val is not None else last_modified
+    else:
+        as_of = last_modified
 
-    evidence_template = config.get("evidence_template")
+    evidence_template_raw = config.get("evidence_template")
+    evidence_template: str | None = (
+        str(evidence_template_raw) if isinstance(evidence_template_raw, str) else None
+    )
     evidence = (
-        str(evidence_template).format(**context) if evidence_template
+        evidence_template.format(**context) if evidence_template
         else f"s3://{bucket}/{key}"
     )
 
-    state = resolve_state(kind, config.get("state_field"), config.get("state_default"),
-                           config.get("state_map"), path_root, as_of, cadence_seconds,
-                           staleness_factor, now)
+    state = resolve_state(
+        kind, config.get("state_field"), config.get("state_default"),
+        config.get("state_map"), path_root, as_of, cadence_seconds,
+        staleness_factor, now,
+    )
 
     fields_out = build_fields(path_root, config.get("fields"), config.get("question"))
 
@@ -821,10 +894,13 @@ def _one_entity(
     # lives in `records_shape.resolve_facets`, shared with the driver (§2.3).
     facets = resolve_facets(config.get("facets"), path_root)
 
-    detail: dict[str, Any] = {"fields": fields_out, "key": key}
-    label_template = config.get("label_template")
-    job_label = config.get("job_label")
-    if label_template or job_label:
+    detail: dict[str, object] = {"fields": fields_out, "key": key}
+    label_template_raw = config.get("label_template")
+    label_template: str | None = (
+        str(label_template_raw) if isinstance(label_template_raw, str) else None
+    )
+    job_label_raw = config.get("job_label")
+    if label_template_raw or job_label_raw:
         # A row's reader-facing name (`label_template`, with `date_fields`
         # for dates the key does not spell, such as a cycle's next day). The
         # id stays the source's identifier and the URL; only what a list and
@@ -832,16 +908,24 @@ def _one_entity(
         # `job_label` names the run's job the same way, for the folded row a
         # run list shows per job (alpha-engine-config-I11805).
         dates = resolve_dates(config.get("date_fields"), {**context, **path_root})
-        if isinstance(job_label, dict):
+        job_label: str | None = None
+        if isinstance(job_label_raw, dict):
             # One adapter minting several jobs names each by its job id (the
             # id before `@`); a job the map does not name keeps its id.
-            job_label = job_label.get(entity_id.split("@", 1)[0])
-        for template, slot in ((label_template, LABEL_DETAIL), (job_label, JOB_LABEL_DETAIL)):
+            mapped_jl = job_label_raw.get(entity_id.split("@", 1)[0])
+            job_label = str(mapped_jl) if isinstance(mapped_jl, str) else None
+        elif isinstance(job_label_raw, str):
+            job_label = job_label_raw
+        for template, slot in (
+            (label_template, LABEL_DETAIL), (job_label, JOB_LABEL_DETAIL)
+        ):
             if not template:
                 continue
-            name = resolve_label(template, context, dates) if dates is not None else None
-            if name is not None:
-                detail[slot] = name
+            resolved_name = (
+                resolve_label(template, context, dates) if dates is not None else None
+            )
+            if resolved_name is not None:
+                detail[slot] = resolved_name
 
     return Entity(
         kind=kind,
@@ -853,15 +937,16 @@ def _one_entity(
     )
 
 
-
-def _valid_job_label(job_label: Any) -> bool:
+def _valid_job_label(job_label: object) -> bool:
     """A `job_label` is a non-blank format string, or a non-empty map from a
     job id (the id before `@`) to one."""
-    def _ok(value: Any) -> bool:
+    def _ok(value: object) -> bool:
         return isinstance(value, str) and bool(value.strip())
     if isinstance(job_label, dict):
-        return bool(job_label) and all(_ok(k) and "@" not in k and _ok(v)
-                                       for k, v in job_label.items())
+        return bool(job_label) and all(
+            _ok(k) and isinstance(k, str) and "@" not in k and _ok(v)
+            for k, v in job_label.items()
+        )
     return _ok(job_label)
 
 
@@ -869,8 +954,8 @@ def _default_s3() -> tuple[StoreLister | None, BodyReader | None, TextReader | N
     """boto3-backed lister, body reader and text reader when the optional AWS
     extra is installed."""
     try:
-        import boto3  # type: ignore
-        from botocore.exceptions import BotoCoreError, ClientError  # type: ignore
+        import boto3  # pyright: ignore[reportMissingModuleSource] — optional aws extra; not installed in CI
+        from botocore.exceptions import BotoCoreError, ClientError  # pyright: ignore[reportMissingModuleSource] — optional aws extra; not installed in CI
     except ImportError:
         return None, None, None
 
@@ -880,19 +965,22 @@ def _default_s3() -> tuple[StoreLister | None, BodyReader | None, TextReader | N
         tags: dict[str, str | None] = {}
         token: str | None = None
         while True:
-            kwargs: dict[str, Any] = {"Bucket": bucket, "Prefix": prefix}
+            kwargs: dict[str, object] = {"Bucket": bucket, "Prefix": prefix}
             if token:
                 kwargs["ContinuationToken"] = token
             page = client.list_objects_v2(**kwargs)
             for obj in page.get("Contents") or []:
-                key = obj.get("Key") or ""
+                obj_key = obj.get("Key") or ""
                 lm = obj.get("LastModified")
-                stamp = lm.isoformat() if hasattr(lm, "isoformat") else (str(lm) if lm else None)
-                out.append((key, stamp))
-                tags[key] = listing_tag(obj)
+                stamp: str | None = (
+                    lm.isoformat() if hasattr(lm, "isoformat") else (str(lm) if lm else None)
+                )
+                out.append((obj_key, stamp))
+                tags[obj_key] = listing_tag(obj)
             if not page.get("IsTruncated"):
                 break
-            token = page.get("NextContinuationToken")
+            token_raw = page.get("NextContinuationToken")
+            token = str(token_raw) if token_raw is not None else None
         # Only a COMPLETE listing reaches here (a failed page raises), so a key
         # it omits is gone and its cached body is dropped with it.
         BODY_CACHE.observe_listing(bucket, prefix, tags)
@@ -911,7 +999,7 @@ def _default_s3() -> tuple[StoreLister | None, BodyReader | None, TextReader | N
         except (BotoCoreError, ClientError):
             raise
 
-    def reader(bucket: str, key: str) -> Any:
+    def reader(bucket: str, key: str) -> object:
         raw = raw_bytes(bucket, key)
         if key.endswith(".csv"):
             return raw.decode("utf-8")

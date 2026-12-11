@@ -98,7 +98,7 @@ from __future__ import annotations
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from typing import Any, Callable, Mapping
+from typing import Callable, Mapping, TypedDict
 
 from .. import calendar_cadence
 from .. import registry_document
@@ -134,8 +134,60 @@ StoreLister = Callable[[str, str], list[StoredObject]]
 KeyStat = Callable[[str], "str | None"]
 
 
+class _AdapterConfig(TypedDict, total=False):
+    """Parsed shape of an ``object-store`` adapter configuration block."""
+
+    _name: str
+    bucket: str
+    prefix: str
+    key_pattern: str
+    cadence: str | int | float
+    staleness_factor: float | str
+    question: str
+    keys: list[_KeyEntry]
+    keys_from: "_KeysFromBinding"
+    partition: str
+    date_format: str
+    partition_by_cadence: dict[str, str]
+    partition_overrides: dict[str, str]
+    max_workers: int | str
+
+
+class _KeyEntry(TypedDict, total=False):
+    """One entry in the ``keys:`` list (or derived from ``keys_from:``)."""
+
+    key: str
+    cadence: str
+    lifecycle: str
+    partition: str
+    date_format: str
+    partition_lag_days: int
+    staleness_factor: float | str
+    sla_minutes_after_cron: int | float
+    interval_minutes: int | float
+
+
+class _KeysFromBinding(TypedDict, total=False):
+    """Shape of the ``keys_from:`` binding block."""
+
+    path: str
+    id_field: str
+    cadence_field: str
+    entries_field: str
+    bucket_from: str
+
+
+class _DeclaredField(TypedDict):
+    value: str
+    render: str
+
+
+class _DetailFields(TypedDict):
+    question: _DeclaredField
+
+
 def fetch(
-    config: dict[str, Any],
+    config: _AdapterConfig,
     lister: StoreLister | None = None,
     now: datetime | None = None,
     stat: KeyStat | None = None,
@@ -191,7 +243,7 @@ def fetch(
             continue
         groups = m.groupdict()
         state = _state(last_modified, cadence, staleness_factor, now)
-        detail: dict[str, Any] = {k: v for k, v in groups.items()}
+        detail: dict[str, object] = {k: v for k, v in groups.items()}
         if cadence is not None:
             # §9.6 (alpha-engine-config-I7050): this adapter already computes
             # its OWN staleness verdict into `state` above. Also exposing the
@@ -266,7 +318,7 @@ def _state(
 def _default_lister() -> StoreLister | None:
     """boto3-backed lister when the optional AWS extra is installed."""
     try:
-        import boto3  # type: ignore
+        import boto3  # pyright: ignore[reportMissingModuleSource]  # optional dependency
     except ImportError:
         return None
 
@@ -275,13 +327,14 @@ def _default_lister() -> StoreLister | None:
         out: list[StoredObject] = []
         token: str | None = None
         while True:
-            kwargs: dict[str, Any] = {"Bucket": bucket, "Prefix": prefix}
+            kwargs: dict[str, str] = {"Bucket": bucket, "Prefix": prefix}
             if token:
                 kwargs["ContinuationToken"] = token
             page = client.list_objects_v2(**kwargs)
             for obj in page.get("Contents") or []:
-                key = obj.get("Key") or ""
+                key: str = obj.get("Key") or ""
                 lm = obj.get("LastModified")
+                stamp: str | None
                 if hasattr(lm, "isoformat"):
                     stamp = lm.isoformat()
                 else:
@@ -295,7 +348,7 @@ def _default_lister() -> StoreLister | None:
     return lister
 
 
-def _parse_cadence(cadence: Any) -> float | None:
+def _parse_cadence(cadence: str | int | float | None) -> float | None:
     """'1h' → 3600, '30m' → 1800, '300' → 300. None when undeclared."""
     if cadence is None:
         return None
@@ -315,7 +368,7 @@ def _parse_cadence(cadence: Any) -> float | None:
 # ------------------------------------------------------------ keys mode ----
 
 def _fetch_declared_keys(
-    config: dict[str, Any],
+    config: _AdapterConfig,
     stat: KeyStat | None,
     now: datetime | None,
     trading_day_checker: TradingDayChecker | None,
@@ -327,7 +380,7 @@ def _fetch_declared_keys(
     the resolved key as its evidence.
     """
     binding = config.get("keys_from")
-    entries: list[Any] = list(config.get("keys") or [])
+    entries: list[_KeyEntry] = list(config.get("keys") or [])
     bucket = config.get("bucket")
     if binding is not None:
         try:
@@ -358,12 +411,12 @@ def _fetch_declared_keys(
     default_factor = float(config.get("staleness_factor", 1.5))
     default_resolver = str(config.get("partition", calendar_cadence.RUN_DATE))
     date_format = str(config.get("date_format", calendar_cadence.DEFAULT_DATE_FORMAT))
-    by_cadence = {str(k): str(v) for k, v in
-                  (config.get("partition_by_cadence") or {}).items()}
-    overrides = {str(k): str(v) for k, v in
-                 (config.get("partition_overrides") or {}).items()}
+    by_cadence: dict[str, str] = {str(k): str(v) for k, v in
+                                   (config.get("partition_by_cadence") or {}).items()}
+    overrides: dict[str, str] = {str(k): str(v) for k, v in
+                                  (config.get("partition_overrides") or {}).items()}
 
-    resolved: list[tuple[dict[str, Any], str, dict[str, Any]]] = []
+    resolved: list[tuple[_KeyEntry, str, dict[str, object]]] = []
     entities: list[Entity] = []
     unresolved = 0
     not_an_object = 0
@@ -399,7 +452,7 @@ def _fetch_declared_keys(
             not_expected += 1
             entities.append(_declared_entity(entry, template, bucket, _NOT_EXPECTED))
             continue
-        detail: dict[str, Any] = {}
+        detail: dict[str, object] = {}
         calendar_cadence.apply_declared_cadence(
             detail, entry, now=now, trading_day_checker=checker)
         key = calendar_cadence.resolve_key_template(
@@ -429,7 +482,7 @@ def _fetch_declared_keys(
             # adapter says so in `unavailable` instead.
             continue
         cadence_minutes = detail.get("cadence_minutes")
-        cadence_seconds = float(cadence_minutes) * 60.0 if cadence_minutes else None
+        cadence_seconds = float(cadence_minutes) * 60.0 if isinstance(cadence_minutes, (int, float)) else None
         last_modified = stamps.get(key)
         detail["resolved_key"] = key
         if entry.get("cadence"):
@@ -473,7 +526,7 @@ def _fetch_declared_keys(
 
 
 def _declared_entity(
-    entry: dict[str, Any], template: str, bucket: str | None, state: str,
+    entry: _KeyEntry, template: str, bucket: str | None, state: str,
 ) -> Entity:
     """A `keys_from` row rendered from its OWN declaration, never HEADed.
 
@@ -483,7 +536,7 @@ def _declared_entity(
     this row was never read, on purpose, because its own registry entry
     already answers the question a HEAD would have asked.
     """
-    detail: dict[str, Any] = {"resolved_key": template}
+    detail: dict[str, object] = {"resolved_key": template}
     if entry.get("cadence"):
         detail["declared_cadence"] = entry["cadence"]
     if entry.get("lifecycle"):
@@ -502,7 +555,7 @@ def _declared_entity(
     )
 
 
-def _failed(config: dict[str, Any], unavailable: tuple[str, ...]) -> AdapterResult:
+def _failed(config: _AdapterConfig, unavailable: tuple[str, ...]) -> AdapterResult:
     """A source this adapter could not read at all — one FAILED envelope naming
     the cause.
 
@@ -525,7 +578,7 @@ def _failed(config: dict[str, Any], unavailable: tuple[str, ...]) -> AdapterResu
 
 
 def _resolver_for(
-    entry: dict[str, Any],
+    entry: _KeyEntry,
     key: str,
     by_cadence: dict[str, str],
     overrides: dict[str, str],
@@ -553,7 +606,9 @@ def _resolver_for(
     return default_resolver
 
 
-def _entries_from_registry(binding: Any) -> tuple[list[dict[str, Any]], str | None]:
+def _entries_from_registry(
+    binding: _KeysFromBinding,
+) -> tuple[list[_KeyEntry], str | None]:
     """`keys:` entries derived from the SAME document the declaration half
     reads (`console/registry_document.py`), plus the bucket it declares.
 
@@ -579,7 +634,7 @@ def _entries_from_registry(binding: Any) -> tuple[list[dict[str, Any]], str | No
     id_field = str(binding.get("id_field", "id"))
     cadence_field = str(binding.get("cadence_field", "cadence"))
     document = registry_document.load(str(path))
-    bucket = None
+    bucket: str | None = None
     bucket_from = binding.get("bucket_from")
     if bucket_from:
         # The registry declares its own bucket; repeating it in console config
@@ -588,12 +643,12 @@ def _entries_from_registry(binding: Any) -> tuple[list[dict[str, Any]], str | No
         candidate = registry_document.dig(document, str(bucket_from))
         bucket = str(candidate) if isinstance(candidate, str) else None
     raw = registry_document.dig(document, binding.get("entries_field"))
-    out: list[dict[str, Any]] = []
+    out: list[_KeyEntry] = []
     for mapping_key, entry in registry_document.entries(raw):
         eid = registry_document.entry_id(entry, mapping_key, id_field)
         if not eid:
             continue
-        derived = dict(entry)
+        derived: _KeyEntry = dict(entry)  # pyright: ignore[reportAssignmentType]  # registry rows are structurally compatible
         derived["key"] = eid
         if cadence_field != "cadence":
             derived["cadence"] = entry.get(cadence_field)

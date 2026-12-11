@@ -137,6 +137,10 @@ class Declaration:
         return bool(self.approval_token_command)
 
 
+#: The label an agent puts on a red-line ask once it has posted Brian a
+#: decision card for that exact head; without it (and without a console
+#: Approve button) the row is the agents', not his.
+CARDED_LABEL = "redline-carded"
 #: The check-run name every approval record carries (the batcher's
 #: ``redline_approval.APPROVAL_CHECK``; the two must match).
 APPROVAL_CHECK = "redline-approval"
@@ -339,11 +343,21 @@ class Listing:
         return tuple((name, tuple(groups[name])) for name in names)
 
     def _his(self, a: Action) -> bool:
-        """The reader can act on it here. A red-line approval is his even while
-        this console cannot approve: he approves it on a card in the Console
-        thread, which records the tap for that exact head (Brian 2026-12-09,
-        aec#15827: an alert counted these while the page hid them)."""
-        return a.has_step and not a.sign_in_gap
+        """The reader can act on it here. A red-line approval is his only when
+        it has a working way to approve: this console's Approve button
+        (``approval_token_command`` or ``approval_post``), or a decision card
+        an agent posted for that exact head, which the agent marks with
+        :data:`CARDED_LABEL` (Brian 2026-12-11 02:05Z: rows he could not act
+        on were "still ... not actionable"). Until then it waits with the
+        agents, who owe the card."""
+        if not a.has_step or a.sign_in_gap:
+            return False
+        approval_only = a.approval is not None and not (
+            a.commands or a.options or a.prs_to_merge or (a.pr_url and a.pr_state not in _SETTLED))
+        if approval_only:
+            decl = self.declaration
+            return decl.can_approve or bool(decl.approval_post) or CARDED_LABEL in a.labels
+        return True
 
     @property
     def steps(self) -> tuple[Action, ...]:

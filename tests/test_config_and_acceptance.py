@@ -168,6 +168,152 @@ def test_disabled_adapters_are_not_run(tmp_path):
     assert {e.id for e in index.all()} == {"comp-one"}
 
 
+@pytest.mark.parametrize("bad", [0, -5, "60", True, float("inf"), [180]])
+def test_invalid_refresh_fails_validation_naming_the_source(bad):
+    from console.config import ConfigError, validate_config
+
+    with pytest.raises(ConfigError, match="slow-source"):
+        validate_config({"adapters": [
+            {"name": "slow-source", "kind": "object-store", "enabled": True,
+             "config": {"refresh": bad}}]})
+    with pytest.raises(ConfigError, match="reg-one"):
+        validate_config({"registry": {"name": "reg-one", "adapter": "yaml-directory",
+                                      "refresh": bad}})
+
+
+def test_invalid_refresh_degrades_to_a_failed_source_on_the_serving_path():
+    index = build_index({"adapters": [
+        {"name": "slow-source", "kind": "object-store", "enabled": True,
+         "config": {"refresh": 0}}]})
+    fetches = {a.name: a for a in index.build_info.adapters}
+    assert fetches["slow-source"].status == "failed"
+
+
+class _Clock:
+    def __init__(self):
+        from datetime import datetime, timezone
+        self.now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        from datetime import timedelta
+        self.now += timedelta(seconds=seconds)
+
+
+def _scheduled_world(monkeypatch, tmp_path, *, refresh=None, fail=None):
+    from types import SimpleNamespace
+    from console import config as cfg_mod
+    from console.index.build import RefreshSchedule
+    from console.model.entity import Entity, Provenance
+    from console.model.envelope import AdapterResult
+    from console.model.kinds import State
+
+    calls = {"fast": 0, "slow": 0, "reg": 0}
+    stamp = {"fast": "2026-12-01T00:00:00+00:00", "slow": "2026-12-01T00:00:00+00:00"}
+
+    def make(name):
+        def fetch(cfg):
+            calls[name] += 1
+            assert "refresh" not in cfg
+            if fail and fail.get(name):
+                return AdapterResult(name=cfg["_name"], status=AdapterStatus.FAILED,
+                                     fetched_at=f"call-{calls[name]}")
+            return AdapterResult(
+                name=cfg["_name"], status=AdapterStatus.OK,
+                fetched_at=f"call-{calls[name]}",
+                entities=(Entity(kind=Kind.COMPONENT, id=name, state=State.HEALTHY,
+                                 provenance=Provenance(name, stamp[name])),))
+        return fetch
+
+    def reg_fetch(cfg):
+        calls["reg"] += 1
+        return AdapterResult(name=cfg["_name"], status=AdapterStatus.OK,
+                             fetched_at=f"reg-{calls['reg']}")
+
+    monkeypatch.setitem(cfg_mod.ADAPTERS, "fake-fast", SimpleNamespace(fetch=make("fast")))
+    monkeypatch.setitem(cfg_mod.ADAPTERS, "fake-slow", SimpleNamespace(fetch=make("slow")))
+    monkeypatch.setitem(cfg_mod.ADAPTERS, "fake-reg", SimpleNamespace(fetch=reg_fetch))
+    config = {
+        "registry": {"name": "r1", "adapter": "fake-reg", "refresh": 600},
+        "adapters": [
+            {"name": "fast", "kind": "fake-fast", "enabled": True, "config": {}},
+            {"name": "slow", "kind": "fake-slow", "enabled": True,
+             "config": {"refresh": refresh} if refresh else {}},
+        ],
+    }
+    clock = _Clock()
+    return calls, stamp, config, clock, RefreshSchedule(clock)
+
+
+def _fetched(index):
+    return {a.name: a.fetched_at for a in index.build_info.adapters}
+
+
+def test_only_due_sources_are_fetched_and_skipped_ones_keep_their_fetched_at(
+        monkeypatch, tmp_path):
+    calls, _, config, clock, sched = _scheduled_world(monkeypatch, tmp_path, refresh=1000)
+    first = build_index(config, sched)
+    assert calls == {"fast": 1, "slow": 1, "reg": 1}      # no cached result: fetched now
+    clock.advance(179)
+    second = build_index(config, sched)
+    assert calls == {"fast": 1, "slow": 1, "reg": 1}      # nothing due, nothing read
+    assert _fetched(second) == _fetched(first)
+    clock.advance(1)                                      # 180s: fast is due (boundary)
+    third = build_index(config, sched)
+    assert calls == {"fast": 2, "slow": 1, "reg": 1}      # slow (1000s), reg (600s) not
+    assert _fetched(third)["slow"] == "call-1"
+    clock.advance(420)                                    # 600s: reg due, slow not
+    build_index(config, sched)
+    assert calls["reg"] == 2 and calls["slow"] == 1
+    clock.advance(400)                                    # 1000s: slow due
+    build_index(config, sched)
+    assert calls["slow"] == 2
+
+
+def test_no_schedule_reads_every_source_every_build(monkeypatch, tmp_path):
+    calls, _, config, _, _ = _scheduled_world(monkeypatch, tmp_path)
+    build_index(config)
+    build_index(config)
+    assert calls == {"fast": 2, "slow": 2, "reg": 2}
+
+
+def test_a_changed_fragment_invalidates_only_its_cached_source(monkeypatch, tmp_path):
+    calls, _, config, clock, sched = _scheduled_world(monkeypatch, tmp_path, refresh=1000)
+    build_index(config, sched)
+    config["adapters"][1]["config"]["refresh"] = 2000
+    build_index(config, sched)
+    assert calls == {"fast": 1, "slow": 2, "reg": 1}
+
+
+def test_a_failed_refresh_is_visible_and_retried_next_cycle(monkeypatch, tmp_path):
+    fail = {"slow": True}
+    calls, _, config, clock, sched = _scheduled_world(
+        monkeypatch, tmp_path, refresh=1000, fail=fail)
+    first = build_index(config, sched)
+    assert {a.name: a.status for a in first.build_info.adapters}["slow"] == "failed"
+    clock.advance(1)                                      # nowhere near due, but failed
+    build_index(config, sched)
+    assert calls["slow"] == 2
+    fail["slow"] = False
+    clock.advance(1)
+    ok = build_index(config, sched)
+    assert {a.name: a.status for a in ok.build_info.adapters}["slow"] == "ok"
+    clock.advance(1)
+    build_index(config, sched)
+    assert calls["slow"] == 3                             # success: back on its interval
+
+
+def test_a_config_edit_to_one_source_leaves_independent_sources_cached(
+        monkeypatch, tmp_path):
+    calls, _, config, clock, sched = _scheduled_world(monkeypatch, tmp_path, refresh=1000)
+    build_index(config, sched)
+    config["adapters"][0]["config"]["note"] = "changed"
+    build_index(config, sched)
+    assert calls == {"fast": 2, "slow": 1, "reg": 1}
+
+
 def test_a_config_naming_an_unknown_adapter_is_a_visible_failed_source():
     """It used to `continue`: the configured source vanished from the surface
     AND from `build_info.adapters`, so nothing anywhere said it was not being

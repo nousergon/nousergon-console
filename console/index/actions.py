@@ -113,6 +113,13 @@ class Declaration:
     #: Mints the token red-line approval records are written with
     #: (`approve`). Empty: approving is off, and the page says so.
     approval_token_command: tuple[str, ...] = ()
+    #: Where the red-line row's Approve button posts its tap (Brian
+    #: 2026-12-10, alpha-engine-config-I15892): a same-origin path the box's
+    #: nginx proxies to the tap-receipt writer, which verifies the Cloudflare
+    #: Access assertion itself and stores a receipt the approval writer
+    #: sweeps in. The console only draws the button; it holds no credential
+    #: and writes nothing. None: no button (a card tap is the approval).
+    approval_post: str | None = None
     #: The label a reader adds to say "an agent must look at this again"
     #: (Brian 2026-11-14: ops#2324's CI was red, so not his to merge yet).
     #: None: the page offers no such box.
@@ -130,6 +137,10 @@ class Declaration:
         return bool(self.approval_token_command)
 
 
+#: The label an agent puts on a red-line ask once it has posted Brian a
+#: decision card for that exact head; without it (and without a console
+#: Approve button) the row is the agents', not his.
+CARDED_LABEL = "redline-carded"
 #: The check-run name every approval record carries (the batcher's
 #: ``redline_approval.APPROVAL_CHECK``; the two must match).
 APPROVAL_CHECK = "redline-approval"
@@ -332,11 +343,21 @@ class Listing:
         return tuple((name, tuple(groups[name])) for name in names)
 
     def _his(self, a: Action) -> bool:
-        """The reader can act on it here. A red-line approval is his even while
-        this console cannot approve: he approves it on a card in the Console
-        thread, which records the tap for that exact head (Brian 2026-12-09,
-        aec#15827: an alert counted these while the page hid them)."""
-        return a.has_step and not a.sign_in_gap
+        """The reader can act on it here. A red-line approval is his only when
+        it has a working way to approve: this console's Approve button
+        (``approval_token_command`` or ``approval_post``), or a decision card
+        an agent posted for that exact head, which the agent marks with
+        :data:`CARDED_LABEL` (Brian 2026-12-11 02:05Z: rows he could not act
+        on were "still ... not actionable"). Until then it waits with the
+        agents, who owe the card."""
+        if not a.has_step or a.sign_in_gap:
+            return False
+        approval_only = a.approval is not None and not (
+            a.commands or a.options or a.prs_to_merge or (a.pr_url and a.pr_state not in _SETTLED))
+        if approval_only:
+            decl = self.declaration
+            return decl.can_approve or bool(decl.approval_post) or CARDED_LABEL in a.labels
+        return True
 
     @property
     def steps(self) -> tuple[Action, ...]:
@@ -396,7 +417,8 @@ def parse(raw: Any) -> Declaration | None:
     if not isinstance(raw, Mapping):
         raise ActionsConfigError("actions: must be a mapping")
     known = {"org", "repo", "labels", "done_label", "agent_label", "token_command",
-             "write_token_command", "approval_token_command", "title", "done_text", "api_url"}
+             "write_token_command", "approval_token_command", "approval_post", "title", "done_text",
+             "api_url"}
     unknown = sorted(set(raw) - known)
     if unknown:
         raise ActionsConfigError(f"actions: unknown key(s) {', '.join(unknown)}")
@@ -432,6 +454,14 @@ def parse(raw: Any) -> Declaration | None:
         approval_token_command=_command(cast("Mapping[str, object]", raw).get("approval_token_command"),
                                         "approval_token_command"),
     )
+    if "approval_post" in raw:
+        from .pages import PagesConfigError, write_path  # noqa: PLC0415 — one rule for a same-origin writer path
+
+        try:
+            out = replace(out, approval_post=write_path(
+                cast("Mapping[str, object]", raw).get("approval_post"), "actions.approval_post"))
+        except PagesConfigError as exc:
+            raise ActionsConfigError(str(exc).replace("`act.post`", "`approval_post`")) from None
     if out.approval_token_command and out.approval_token_command in (
             out.token_command, out.write_token_command):
         # The record is trusted by the identity that wrote it; the approval
@@ -1764,7 +1794,8 @@ def as_json(found: Listing | None) -> dict[str, Any]:
         "declared": True, "title": decl.title, "repo": f"{decl.org}/{decl.repo}",
         "labels": list(decl.labels), "done_label": decl.done_label,
         "agent_label": decl.agent_label,
-        "writable": decl.writable, "can_approve": decl.can_approve, "read_at": found.read_at, "error": found.error,
+        "writable": decl.writable, "can_approve": decl.can_approve,
+        "approval_post": decl.approval_post, "read_at": found.read_at, "error": found.error,
         "open": len(found.todo),
         "decisions": len(found.decisions),
         "needs_fixing": len(found.needs_fixing),

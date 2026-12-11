@@ -84,9 +84,9 @@ def test_without_the_approval_credential_there_is_no_button_and_a_post_is_refuse
     idx, _ = _approval_index(DECL)
     html = _html(idx, resolve("/actions"))
     assert 'value="approve"' not in html and "Approve it on the card for this branch" in html
-    # Brian 2026-12-09 (aec#15827): it stays his step, approved on a card.
+    # Brian 2026-12-11: with no button and no card it is not his to act on yet.
     found = actions.listing(idx)
-    assert 5 in [a.number for a in found.steps] and 5 not in [a.number for a in found.not_ready]
+    assert 5 not in [a.number for a in found.steps] and 5 in [a.number for a in found.not_ready]
     host = BranchHost()
     with pytest.raises(actions.TickRefused) as exc:
         actions.approve(idx, 5, "brian@example.test", "2026-11-28T17:00:00Z", request=host,
@@ -292,3 +292,52 @@ def test_over_http_a_cross_site_approve_is_refused(live):
     status, _ = _post(port, "/actions/5", "done=1&flag=approve", {
         "Origin": "https://evil.test", "Cf-Access-Authenticated-User-Email": "brian@example.test"})
     assert status == 403 and host.calls == []
+
+
+# ── the console Approve tap (Brian 2026-12-10, aec#15892) ───────────────────
+
+TAPPING = {**DECL, "approval_post": "/redline/approve"}
+
+
+def test_a_declared_tap_path_draws_a_tap_button_carrying_the_rows_exact_head():
+    idx, _ = _approval_index(TAPPING)
+    html = _html(idx, resolve("/actions"))
+    assert '<form class="redline-tap" data-post="/redline/approve">' in html
+    for field, value in (("repo", "ops"), ("branch", "batch/tighten-merge"), ("sha", SHA),
+                         ("red_lines", "1,3"), ("ask", "5")):
+        assert f'name="{field}" value="{value}"' in html
+    assert "data-redline-approve" in html and "rides the next batch" in html
+    # the tap path is not the console's own write: no approve form, no card text
+    assert 'value="approve"' not in html and "Approve it on the card" not in html
+    assert render_json.payload(idx, resolve("/actions"))["approval_post"] == "/redline/approve"
+
+
+def test_without_a_tap_path_the_card_text_stays():
+    idx, _ = _approval_index(DECL)
+    html = _html(idx, resolve("/actions"))
+    assert "redline-tap" not in html and "Approve it on the card for this branch" in html
+
+
+@pytest.mark.parametrize("bad", ["redline/approve", "//evil.test/x", "https://evil.test/x", "/a/../b",
+                                 "/actions", "/", ""])
+def test_a_tap_path_must_be_a_same_origin_writer_path(bad):
+    with pytest.raises(actions.ActionsConfigError, match="approval_post"):
+        actions.parse({**DECL, "approval_post": bad})
+
+
+def test_the_console_credential_button_wins_over_the_tap_path():
+    idx, _ = _approval_index({**APPROVING, "approval_post": "/redline/approve"})
+    html = _html(idx, resolve("/actions"))
+    assert 'value="approve"' in html and "redline-tap" not in html
+
+
+def test_a_carded_ask_is_his_and_an_uncarded_one_waits_with_the_agents():
+    """Brian 2026-12-11 02:05Z: a red-line row he cannot act on is not his. With
+    no console button, the row is his only once an agent carded that head."""
+    carded = _index(DECL, [_issue(5, "Approve red-line branch ops:batch/tighten-merge", body=ASK_BODY,
+                                  labels=("gate:operator", actions.CARDED_LABEL)), _issue(6)])[0]
+    assert 5 in [a.number for a in actions.listing(carded).steps]
+    bare = _approval_index(DECL)[0]
+    assert 5 not in [a.number for a in actions.listing(bare).steps]
+    tapping = _approval_index(TAPPING)[0]
+    assert 5 in [a.number for a in actions.listing(tapping).steps]

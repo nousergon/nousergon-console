@@ -7588,30 +7588,6 @@
             {
                 "code": "reportExplicitAny",
                 "range": {
-                    "startColumn": 40,
-                    "endColumn": 43,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportUnknownMemberType",
-                "range": {
-                    "startColumn": 58,
-                    "endColumn": 71,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportUnknownArgumentType",
-                "range": {
-                    "startColumn": 26,
-                    "endColumn": 45,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportExplicitAny",
-                "range": {
                     "startColumn": 51,
                     "endColumn": 54,
                     "lineCount": 1
@@ -7814,14 +7790,6 @@
                 "range": {
                     "startColumn": 48,
                     "endColumn": 51,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportExplicitAny",
-                "range": {
-                    "startColumn": 41,
-                    "endColumn": 44,
                     "lineCount": 1
                 }
             }

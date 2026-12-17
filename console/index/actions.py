@@ -191,6 +191,8 @@ class Action:
     due_source: str | None = None
     #: Any bound on WHEN it may happen ("after the 16:30 ET close"), or None.
     when: str | None = None
+    #: A start date declared on a When line (``YYYY-MM-DD``), or None.
+    not_before: str | None = None
     #: The PR this action is about (merge it), when the issue names one.
     pr_url: str | None = None
     pr_ref: str | None = None
@@ -293,8 +295,9 @@ class Action:
                     or (self.merge_ask and self.pr_state in ("merged", "closed")))
 
     def upcoming_on(self, today: str) -> bool:
-        """Whether this open ask waits for its declared UTC date."""
-        return self.actionable and self.due is not None and self.due > today
+        """Whether this open ask has a future start date in UTC."""
+        return (self.actionable and not self.options
+                and self.not_before is not None and self.not_before > today)
 
 
 @dataclass
@@ -336,7 +339,7 @@ class Listing:
     def upcoming(self) -> tuple[Action, ...]:
         today = self.today
         return tuple(sorted((a for a in self.actions if a.upcoming_on(today)),
-                            key=lambda a: a.due or ""))
+                            key=lambda a: a.not_before or ""))
 
     @property
     def decisions(self) -> tuple[Action, ...]:
@@ -551,7 +554,7 @@ def summary(body: str | None) -> str:
 
 #: Match issue field syntax here; date.fromisoformat validates the calendar date.
 _DATE_LINE = re.compile(
-    r"^[ \t]*(?:[*_-][ \t]*)*(?P<kind>due|deadline|merge by|default|re-?exam|when)"
+    r"^[ \t]*(?:[*_-][ \t]*)*(?P<kind>due|deadline|merge by|default|re-?exam)"
     r"[ \t]*[*_]*[ \t]*:[ \t]*(?P<value>[^\r\n]*)",
     re.IGNORECASE | re.MULTILINE,
 )
@@ -559,10 +562,12 @@ _DEFAULT_AFTER = re.compile(r"\bafter[ \t]+", re.IGNORECASE)
 _DATE_SOURCES = {
     "due": "due", "deadline": "due", "merge by": "due",
     "default": "default applies", "re-exam": "re-exam", "reexam": "re-exam",
-    "when": "when",
 }
-_WHEN_LINE = re.compile(r"^\s*(?:[*_-]\s*)*(?:when|window|merge window|timing)\s*[*_]*\s*:"
-                        r"\s*[*_]*\s*(?P<text>\S.*?)\s*$", re.IGNORECASE | re.MULTILINE)
+_WHEN_LINE = re.compile(
+    r"^[ \t]*(?:[*_-][ \t]*)*(?P<kind>when|window|merge window|timing)[ \t]*[*_]*[ \t]*:"
+    r"[ \t]*[*_]*[ \t]*(?P<text>[^\r\n]+)",
+    re.IGNORECASE | re.MULTILINE,
+)
 WHEN_CHARS = 120
 #: Emphasis only. A timing bound is copied, not summarised: `>` and `#` are
 #: its content ("> 16:30 ET", "after PR #12") (I13239, codex 942684eb6a5de678).
@@ -596,19 +601,23 @@ def _iso_day(value: str) -> str | None:
     return stamp if parsed.isoformat() == stamp and not value[10:11].isdigit() else None
 
 
-def timing(body: str | None, milestone: object = None) -> tuple[str | None, str | None, str | None]:
-    """Return the declared date, its source and any prose timing constraint."""
+def timing(body: str | None, milestone: object = None) -> tuple[str | None, str | None, str | None, str | None]:
+    """Return the deadline, its source, prose timing, and the not-before date."""
     text = body or ""
     due, source = declared_date(text, milestone)
     when = None
-    m = _WHEN_LINE.search(text)
-    if m:
-        when = " ".join(_WHEN_NOISE.sub("", m.group("text")).split())
-        if len(when) > WHEN_CHARS:
-            # Cut visibly: a bound silently shortened reads as the whole bound.
-            when = when[:WHEN_CHARS].rsplit(" ", 1)[0] + "…"
-        when = when or None
-    return due, source, when
+    not_before = None
+    for match in _WHEN_LINE.finditer(text):
+        if when is None:
+            when = " ".join(_WHEN_NOISE.sub("", match["text"]).split()) or None
+            if when and len(when) > WHEN_CHARS:
+                # Cut visibly: a bound silently shortened reads as the whole bound.
+                when = when[:WHEN_CHARS].rsplit(" ", 1)[0] + "…"
+        if match["kind"].lower() == "when":
+            not_before = _iso_day(match["text"].lstrip(" \t*_`"))
+            if not_before is not None:
+                break
+    return due, source, when, not_before
 
 
 def due_class(due: str | None, today: date) -> str | None:
@@ -1112,6 +1121,7 @@ def _action(decl: Declaration, issue: Mapping[str, Any]) -> Action:
                           if isinstance(lab, Mapping)))
     number = int(issue["number"])
     closed = str(issue.get("state") or "open") == "closed"
+    due, due_source, when, not_before = timing(issue.get("body"), issue.get("milestone"))
     return Action(
         number=number, ref=f"{decl.repo}-I{number}",
         title=str(issue.get("title", "")), url=str(issue.get("html_url", "")),
@@ -1121,8 +1131,7 @@ def _action(decl: Declaration, issue: Mapping[str, Any]) -> Action:
         what=what_this_is(issue.get("body")),
         ask=ask(issue.get("body")),
         created_at=issue.get("created_at"), updated_at=issue.get("updated_at"),
-        **dict(zip(("due", "due_source", "when"),
-                   timing(issue.get("body"), issue.get("milestone")))),
+        due=due, due_source=due_source, when=when, not_before=not_before,
         **dict(zip(("pr_url", "pr_ref"), pull_request(issue.get("body")))),
         command=(lambda c: complete(c) if c else None)(command(issue.get("body"))),
         closed=closed, closed_at=issue.get("closed_at") if closed else None,
@@ -1823,7 +1832,7 @@ def _action_json(a: Action, today: str) -> dict[str, object]:
             "ruling": list(a.ruling) if a.ruling else None,
             "summary": a.summary,
             "labels": list(a.labels), "due": a.due, "due_source": a.due_source,
-            "when": a.when, "pr_url": a.pr_url, "pr_ref": a.pr_ref,
+            "when": a.when, "not_before": a.not_before, "pr_url": a.pr_url, "pr_ref": a.pr_ref,
             "pr_state": a.pr_state, "merge_ask": a.merge_ask,
             "command": a.command, "commands": list(a.commands), "command_labels": list(a.command_labels),
             "prs": [{"url": u, "ref": r, "state": st} for u, r, st in a.prs],

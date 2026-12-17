@@ -463,18 +463,23 @@ def test_the_page_script_posts_ticks_for_json_and_falls_back_to_the_form():
 # ----------------------------------------------------------------- timing ---
 
 @pytest.mark.parametrize("body,expected", [
-    ("Do it.\n\nDue: 2026-11-06\nWhen: after the 16:30 ET close", ("2026-11-06", "due", "after the 16:30 ET close")),
-    ("**Due:** 2026-11-07", ("2026-11-07", "due", None)),
-    ("Default: option A after 2026-11-10", ("2026-11-10", "default applies", None)),
-    ("Re-exam: 2026-12-01\n- **Window:** weekend only", ("2026-12-01", "re-exam", "weekend only")),
-    ("nothing declared", (None, None, None)),
+    ("Do it.\n\nDue: 2026-11-06\nWhen: after the 16:30 ET close", ("2026-11-06", "due", "after the 16:30 ET close", None)),
+    ("**Due:** 2026-11-07", ("2026-11-07", "due", None, None)),
+    ("Default: option A after 2026-11-10", ("2026-11-10", "default applies", None, None)),
+    ("Re-exam: 2026-12-01\n- **Window:** weekend only", ("2026-12-01", "re-exam", "weekend only", None)),
+    ("**When:** `2026-12-25`, before 21:00 ET", (None, None, "2026-12-25, before 21:00 ET", "2026-12-25")),
+    ("When: 2026-02-30", (None, None, "2026-02-30", None)),
+    ("When: after 2026-12-25", (None, None, "after 2026-12-25", None)),
+    ("Window: 2026-12-25", (None, None, "2026-12-25", None)),
+    ("Window: daytime\nWhen: 2026-12-25", (None, None, "daytime", "2026-12-25")),
+    ("nothing declared", (None, None, None, None)),
 ])
 def test_due_and_when_come_from_the_issue_body(body, expected):
     assert actions.timing(body) == expected
 
 
 def test_a_milestone_date_is_the_fallback():
-    assert actions.timing("x", {"due_on": "2026-11-20T08:00:00Z"}) == ("2026-11-20", "milestone", None)
+    assert actions.timing("x", {"due_on": "2026-11-20T08:00:00Z"}) == ("2026-11-20", "milestone", None, None)
 
 
 def test_soonest_due_first_then_undated_and_the_table_shows_both_columns(monkeypatch):
@@ -497,51 +502,66 @@ def test_soonest_due_first_then_undated_and_the_table_shows_both_columns(monkeyp
     assert doc["actions"][0]["due"] == "2099-01-02" and doc["actions"][0]["when"].startswith("outside")
 
 
-def test_ask_due_next_week_does_not_appear_in_todo_today(monkeypatch):
+@pytest.mark.parametrize("label", ["Due", "Deadline", "Merge by", "Re-exam", "Default: A after", "milestone"])
+def test_ask_due_next_week_stays_in_todo_with_its_chip(monkeypatch, label):
     monkeypatch.setattr(actions.Listing, "today", "2026-12-17")
-    milestone = _issue(5, body="Run the final check.")
-    milestone["milestone"] = {"due_on": "2026-12-28T00:00:00Z"}
-    idx, _ = _index(issues=[
-        _issue(1, title="Review next week", body="Re-exam: 2026-12-26"),
-        _issue(2, title="Do next week", body="Due: 2026-12-24\n\n```sh\necho ready\n```"),
-        _issue(3, body="Default: A after 2026-12-25"),
-        _issue(4, body="When: 2026-12-27"),
-        milestone,
-    ])
+    due = "2026-12-24"
+    field = f"{label} {due}" if label.startswith("Default:") else f"{label}: {due}"
+    if label == "milestone":
+        field = ""
+    issue = _issue(2, title="Do next week", body=f"{field}\n\n```sh\necho ready\n```")
+    if label == "milestone":
+        issue["milestone"] = {"due_on": f"{due}T00:00:00Z"}
+    idx, _ = _index(issues=[issue])
+
     found = actions.listing(idx)
-    assert not found.todo and not found.steps and not found.decisions
-    assert [a.number for a in found.upcoming] == [2, 3, 1, 4, 5]
+    assert [a.number for a in found.todo] == [2]
+    assert not found.upcoming
     page = _html(idx, resolve("/actions"))
-    assert "0 to do" in page and "Nothing to do." in page
-    start = page.index('<section class="actions-upcoming">')
-    upcoming = page[start:page.index("</section>", start)]
-    assert upcoming.index('id="a2"') < upcoming.index('id="a1"')
-    assert "2026-12-24</time> · due" in upcoming
-    assert "2026-12-28</time> · milestone" in upcoming
-    assert "Do next week" not in page.replace(upcoming, "")
-    assert 'action="/actions/2"' not in page
+    row = page[page.index('<tr id="a2"'):].split("</tr>", 1)[0]
+    assert f'class="chip ">in 7d</span> {due}' in row
     payload = render_json.payload(idx, resolve("/actions"))
-    assert payload["open"] == 0 and payload["upcoming"] == 5
-    assert all(not row["actionable"] for row in payload["actions"])
+    assert payload["open"] == 1 and payload["upcoming"] == 0
+    assert payload["actions"][0]["actionable"]
 
 
-def test_upcoming_ask_returns_to_todo_on_its_utc_due_date(monkeypatch):
-    monkeypatch.setattr(actions.Listing, "today", "2026-12-23")
+def test_upcoming_orders_asks_by_when_even_if_their_deadlines_disagree(monkeypatch):
+    monkeypatch.setattr(actions.Listing, "today", "2026-12-17")
+    idx, _ = _index(issues=[
+        _issue(1, body="Due: 2026-12-28\nWhen: 2026-12-24"),
+        _issue(2, body="Due: 2026-12-27\nWhen: 2026-12-25"),
+        _issue(3, body="When: 2026-12-26"),
+    ])
+    assert [a.number for a in actions.listing(idx).upcoming] == [1, 2, 3]
+
+
+def test_dated_when_in_issue_15916_defers_the_ask_until_that_utc_day(monkeypatch):
+    monkeypatch.setattr(actions.Listing, "today", "2026-12-24")
     idx, host = _index(issues=[
-        _issue(7, body="Due: 2026-12-24\n\n```sh\necho ready\n```"),
+        _issue(15916, body="Due: 2026-12-25\nWhen: 2026-12-25, before 21:00 ET\n\n```sh\necho ready\n```"),
     ])
     found = actions.listing(idx)
-    assert [a.number for a in found.upcoming] == [7]
+    assert [a.number for a in found.upcoming] == [15916]
+    assert not found.todo
     assert render_html.action_section(idx, found.upcoming[0]) == "upcoming"
+    page = _html(idx, resolve("/actions"))
+    upcoming = page[page.index('<section class="actions-upcoming">'):].split("</section>", 1)[0]
+    assert 'id="a15916"' in upcoming
+    assert '<time datetime="2026-12-25">2026-12-25</time> · not before' in upcoming
+    assert 'action="/actions/15916"' not in page
+    payload = render_json.payload(idx, resolve("/actions"))
+    assert payload["open"] == 0 and payload["upcoming"] == 1
+    assert payload["actions"][0]["not_before"] == "2026-12-25"
+    assert not payload["actions"][0]["actionable"]
     reads = list(host.calls)
 
-    monkeypatch.setattr(actions.Listing, "today", "2026-12-24")
+    monkeypatch.setattr(actions.Listing, "today", "2026-12-25")
     assert not found.upcoming
-    assert [a.number for a in found.todo] == [7]
+    assert [a.number for a in found.todo] == [15916]
     assert render_html.action_section(idx, found.todo[0]) == "todo"
     page = _html(idx, resolve("/actions"))
     assert "Upcoming" not in page and "1 to do" in page
-    assert '<tr id="a7"' in page and 'action="/actions/7"' in page
+    assert '<tr id="a15916"' in page and 'action="/actions/15916"' in page
     assert host.calls == reads
 
 
@@ -696,10 +716,10 @@ def _page(url):
 
 def test_a_when_bound_keeps_its_operators_and_says_when_it_is_cut():
     # codex 942684eb6a5de678
-    _, _, when = actions.timing("When: **after** > 16:30 ET, once PR #12 lands")
+    _, _, when, _ = actions.timing("When: **after** > 16:30 ET, once PR #12 lands")
     assert when == "after > 16:30 ET, once PR #12 lands"
     assert actions.timing("When: > 16:30 ET")[2] == "> 16:30 ET"
-    _, _, when = actions.timing("When: " + "word " * 60)
+    _, _, when, _ = actions.timing("When: " + "word " * 60)
     assert when.endswith("…") and len(when) <= actions.WHEN_CHARS + 1
 
 

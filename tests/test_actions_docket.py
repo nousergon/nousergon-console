@@ -30,7 +30,7 @@ def test_option_card_labels(text, label, reason):
     ('Default: A after 2026-11-19\nRe-exam: 2026-11-16', '2026-11-19', 'soon'),
 ])
 def test_declared_date_drives_decision_due_state(body, expected, state):
-    due, _, _ = actions.timing(body)
+    due, _, _, _ = actions.timing(body)
     assert due == expected
     assert actions.due_class(due, date(2026, 11, 17)) == state
 
@@ -72,6 +72,30 @@ def test_three_decisions_two_projects(monkeypatch):
     assert page.count('aria-pressed="true"') == 3
     assert '3 decisions, all as recommended' in page
     assert 'No brief written' not in page
+
+
+@pytest.mark.parametrize('when', ['', '\nWhen: 2026-11-24'])
+def test_default_ok_decision_dated_next_week_stays_in_decisions_today(monkeypatch, when):
+    monkeypatch.setattr(actions.Listing, 'today', '2026-11-17')
+    idx, _ = _index(issues=[
+        _issue(1, labels=('gate:operator', 'default-ok'), body='Default: A after 2026-11-24' + when + OPTIONS),
+    ])
+
+    found = actions.listing(idx)
+    assert [a.number for a in found.decisions] == [1]
+    assert not found.upcoming
+    assert 'decision-due later">2026-11-24 · later' in html.actions_page(idx)
+
+
+def test_decision_chip_ignores_milestone_fallback(monkeypatch):
+    monkeypatch.setattr(actions.Listing, 'today', '2026-11-17')
+    issue = _issue(1, body=OPTIONS)
+    issue['milestone'] = {'due_on': '2026-11-18T00:00:00Z'}
+    idx, _ = _index(issues=[issue])
+
+    page = html.actions_page(idx)
+    assert '<article id="a1"' in page
+    assert 'class="chip decision-due ' not in page
 
 
 def test_decision_copy_blocks_and_escaping():

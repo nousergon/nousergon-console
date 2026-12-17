@@ -161,6 +161,13 @@ if [ -n "${pid:-}" ] && [ "$pid" != 0 ] && [ -r "/proc/$pid/status" ]; then
     log "before restart: $(grep -E '^(VmHWM|VmRSS|VmSwap|Threads):' "/proc/$pid/status" | tr -s ' \t' ' ' | tr '\n' ' ')"
 fi
 log "before restart: cache dir $(du -sh /var/cache/nousergon-console 2>/dev/null | cut -f1) [$(ls -l /var/cache/nousergon-console 2>/dev/null | awk 'NR>1{printf "%s=%s ", $9, $5}')]"
+# Import-time and startup-memory readout. `console.startup_report` uses the
+# same measurement boundary it prints with every run; keep the summary and the
+# heaviest modules so the restart result stays in the visible tail.
+if [ -x "$REPO_DIR/.venv/bin/python" ]; then
+    (cd "$REPO_DIR" && timeout 120 nice -n 10 .venv/bin/python -m console.startup_report 2>&1 | head -10) \
+        | while IFS= read -r line; do log "startup: $line"; done || true
+fi
 systemctl restart nousergon-console.service || fail "systemctl restart failed"
 log "restarted nousergon-console.service"
 wait_for_health "$HEALTH_URL" "nousergon-console" || fail "health check failed"

@@ -36,6 +36,7 @@ from .adapters import (
     yaml_directory,
 )
 from . import demo as demo_mode
+from . import rebuild_costs
 from .drivers import KNOWN_DRIVERS, resolve_bindings
 from .drivers.context import defaults as driver_defaults
 from .index import milestones as milestone_predicates
@@ -759,7 +760,34 @@ def _timed_fetch(fetch: Callable[..., Any], config: dict[str, Any]) -> tuple[Any
     to fit a slow build would hide whichever source actually dominates.
     """
     started = time.monotonic()
-    return fetch(config), time.monotonic() - started
+    cpu_started = time.process_time()
+    source = str(config.get("_name") or config.get("name") or "")
+    with rebuild_costs.measuring(source) as meter:
+        try:
+            result = fetch(config)
+        except Exception as exc:  # noqa: BLE001 - re-raised after recording
+            rebuild_costs.RECORDER.record(
+                rebuild_costs.cost_from_result(
+                    source,
+                    None,
+                    wall_seconds=time.monotonic() - started,
+                    process_cpu_seconds=time.process_time() - cpu_started,
+                    meter=meter,
+                    error=exc,
+                )
+            )
+            raise
+        elapsed = time.monotonic() - started
+        rebuild_costs.RECORDER.record(
+            rebuild_costs.cost_from_result(
+                source,
+                result,
+                wall_seconds=elapsed,
+                process_cpu_seconds=time.process_time() - cpu_started,
+                meter=meter,
+            )
+        )
+    return result, elapsed
 
 
 def _unknown_adapter(name: str, kind: Any) -> AdapterResult:

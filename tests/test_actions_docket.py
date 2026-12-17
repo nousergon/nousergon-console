@@ -29,8 +29,8 @@ def test_option_card_labels(text, label, reason):
     ('Re-exam: 2026-11-18\nDue: 2026-11-16', '2026-11-18', 'soon'),
     ('Default: A after 2026-11-19\nRe-exam: 2026-11-16', '2026-11-19', 'soon'),
 ])
-def test_decision_due(body, expected, state):
-    due = actions.decision_due(body)
+def test_declared_date_drives_decision_due_state(body, expected, state):
+    due, _, _ = actions.timing(body)
     assert due == expected
     assert actions.due_class(due, date(2026, 11, 17)) == state
 
@@ -57,8 +57,7 @@ def test_groups_preserve_listing_order_with_other_last():
 
 
 def test_three_decisions_two_projects(monkeypatch):
-    from datetime import datetime, timezone
-    monkeypatch.setattr(html, 'render_now', lambda: datetime(2026, 11, 17, tzinfo=timezone.utc))
+    monkeypatch.setattr(actions.Listing, 'today', '2026-11-17')
     idx, _ = _index(issues=[
         _issue(1, labels=('gate:operator', 'area:atlas'), body='First.\n\nDue: 2026-11-16' + OPTIONS),
         _issue(2, labels=('gate:operator', 'area:atlas'), body='Second.\n\nRe-exam: 2026-11-17' + OPTIONS),
@@ -121,7 +120,7 @@ assert.equal(docketSummary([{title:'Missing', choice:'', recommended:''}]), '1 d
 
 @pytest.mark.parametrize('body', ['**Due:** 2026-11-18', '**Re-exam:** 2026-11-18', '**Due**: 2026-11-18', '- **Default:** A after 2026-11-18'])
 def test_bold_due_labels(body):
-    assert actions.decision_due(body) == '2026-11-18'
+    assert actions.timing(body)[0] == '2026-11-18'
 
 
 def test_agent_handoff_releases_docket_refresh_hold():

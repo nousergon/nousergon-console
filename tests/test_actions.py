@@ -477,7 +477,8 @@ def test_a_milestone_date_is_the_fallback():
     assert actions.timing("x", {"due_on": "2026-11-20T08:00:00Z"}) == ("2026-11-20", "milestone", None)
 
 
-def test_soonest_due_first_then_undated_and_the_table_shows_both_columns():
+def test_soonest_due_first_then_undated_and_the_table_shows_both_columns(monkeypatch):
+    monkeypatch.setattr(actions.Listing, "today", "2099-01-09")
     idx, _ = _index(issues=[
         _issue(5, "Undated", created="2026-10-01T00:00:00Z"),
         _issue(6, "Later", body="x\n\nDue: 2099-01-09"),
@@ -494,6 +495,54 @@ def test_soonest_due_first_then_undated_and_the_table_shows_both_columns():
     assert 'action="/actions/7"' in row and "Sooner" in row
     doc = render_json.payload(idx, resolve("/actions"))
     assert doc["actions"][0]["due"] == "2099-01-02" and doc["actions"][0]["when"].startswith("outside")
+
+
+def test_ask_due_next_week_does_not_appear_in_todo_today(monkeypatch):
+    monkeypatch.setattr(actions.Listing, "today", "2026-12-17")
+    milestone = _issue(5, body="Run the final check.")
+    milestone["milestone"] = {"due_on": "2026-12-28T00:00:00Z"}
+    idx, _ = _index(issues=[
+        _issue(1, title="Review next week", body="Re-exam: 2026-12-26"),
+        _issue(2, title="Do next week", body="Due: 2026-12-24\n\n```sh\necho ready\n```"),
+        _issue(3, body="Default: A after 2026-12-25"),
+        _issue(4, body="When: 2026-12-27"),
+        milestone,
+    ])
+    found = actions.listing(idx)
+    assert not found.todo and not found.steps and not found.decisions
+    assert [a.number for a in found.upcoming] == [2, 3, 1, 4, 5]
+    page = _html(idx, resolve("/actions"))
+    assert "0 to do" in page and "Nothing to do." in page
+    start = page.index('<section class="actions-upcoming">')
+    upcoming = page[start:page.index("</section>", start)]
+    assert upcoming.index('id="a2"') < upcoming.index('id="a1"')
+    assert "2026-12-24</time> · due" in upcoming
+    assert "2026-12-28</time> · milestone" in upcoming
+    assert "Do next week" not in page.replace(upcoming, "")
+    assert 'action="/actions/2"' not in page
+    payload = render_json.payload(idx, resolve("/actions"))
+    assert payload["open"] == 0 and payload["upcoming"] == 5
+    assert all(not row["actionable"] for row in payload["actions"])
+
+
+def test_upcoming_ask_returns_to_todo_on_its_utc_due_date(monkeypatch):
+    monkeypatch.setattr(actions.Listing, "today", "2026-12-23")
+    idx, host = _index(issues=[
+        _issue(7, body="Due: 2026-12-24\n\n```sh\necho ready\n```"),
+    ])
+    found = actions.listing(idx)
+    assert [a.number for a in found.upcoming] == [7]
+    assert render_html.action_section(idx, found.upcoming[0]) == "upcoming"
+    reads = list(host.calls)
+
+    monkeypatch.setattr(actions.Listing, "today", "2026-12-24")
+    assert not found.upcoming
+    assert [a.number for a in found.todo] == [7]
+    assert render_html.action_section(idx, found.todo[0]) == "todo"
+    page = _html(idx, resolve("/actions"))
+    assert "Upcoming" not in page and "1 to do" in page
+    assert '<tr id="a7"' in page and 'action="/actions/7"' in page
+    assert host.calls == reads
 
 
 # ------------------------------------------------------- PRs and commands ---

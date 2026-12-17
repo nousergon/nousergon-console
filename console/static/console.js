@@ -623,9 +623,8 @@
       if (where === section) { target = tables[i].tBodies[0]; break; }
     }
     var isCard = row.tagName === "ARTICLE";
-    if (!target && isCard && section !== "todo") {
-      // A decision sent to agents with no such table on the page yet: it
-      // leaves the decisions; the cadence refresh draws the section.
+    if (section === "upcoming" || (!target && isCard && section !== "todo")) {
+      // The cadence refresh draws the read-only Upcoming list or missing table.
       row.classList.add("tick-leaving");
       setTimeout(function () {
         if (row.parentNode) row.parentNode.removeChild(row);

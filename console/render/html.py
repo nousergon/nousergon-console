@@ -2781,8 +2781,8 @@ def _decision_card(a: "Action", writable: bool, today: str,
     """A docket item. Option forms retain the non-script individual POST path."""
     from ..index.actions import due_class, option_card
 
-    state = due_class(a.decision_date, datetime.fromisoformat(today).date())
-    chip = (f'<span class="chip decision-due {state}">{esc(a.decision_date)} · '
+    state = due_class(a.due, datetime.fromisoformat(today).date())
+    chip = (f'<span class="chip decision-due {state}">{esc(a.due)} · '
             f'{"within 3 days" if state == "soon" else state}</span>' if state else "")
     head = (f'<h4 class="decision-title"><a href="{esc(a.url)}">{esc(a.title)}</a></h4>'
             f'{chip}<div class="muted">{esc(a.ref)} · opened {as_of_html(a.created_at)}</div>')
@@ -2949,12 +2949,15 @@ def action_row(index: Index, number: int) -> str:
 
 def action_section(index: Index, a: "Action") -> str:
     """Which part of `/actions` the row belongs in now: ``todo``, ``agents``
-    or ``done``. The script moves a ticked row to that part's table."""
+    ``upcoming``, or ``done``. The script moves a ticked row accordingly."""
     from ..index import actions
 
     found = actions.listing(index)
-    if found is not None and any(x.number == a.number for x in found.not_ready):
-        return "agents"
+    if found is not None:
+        if a.upcoming_on(found.today):
+            return "upcoming"
+        if any(x.number == a.number for x in found.not_ready):
+            return "agents"
     return "todo" if a.actionable else "done"
 
 
@@ -3036,7 +3039,7 @@ def actions_page(index: Index, notice: str | None = None) -> str:
             if not decl.writable:
                 body += ('<p class="absent">ticking is off on this console (no '
                          'write_token_command) — tick on the issue instead</p>')
-            today = render_now().date().isoformat()
+            today = found.today
             # Brian 2026-11-11: decisions first, then commands and PRs; a row
             # with neither is off the list and shown apart, with agents.
             if decisions:
@@ -3052,6 +3055,13 @@ def actions_page(index: Index, notice: str | None = None) -> str:
                          + _actions_table(steps, decl, today))
             if not decisions and not steps and not fixing:
                 body += '<p class="absent">Nothing to do.</p>'
+            upcoming = found.upcoming
+            if upcoming:
+                body += ('<section class="actions-upcoming"><h2>Upcoming</h2><ul>'
+                         + "".join(f'<li id="a{a.number}"><a href="{esc(a.url)}">{esc(a.title)}</a>'
+                                   f' · <time datetime="{esc(a.due)}">{esc(a.due)}</time>'
+                                   f' · {esc(a.due_source)}</li>' for a in upcoming)
+                         + '</ul></section>')
             if fixing:
                 body += ('<section class="actions-fixing">'
                          '<h2>Decisions agents are rewriting</h2>'

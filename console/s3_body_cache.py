@@ -40,6 +40,8 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from datetime import datetime
 
+from . import platform_cost
+
 #: (raw body bytes, the tag S3 returned with them — or None when it gave none)
 Fetched = tuple[bytes, "str | None"]
 
@@ -219,6 +221,7 @@ class ListedBodyCache:
     def observe_listing(self, bucket: str, prefix: str,
                         tags: dict[str, str | None]) -> None:
         """Record one COMPLETE listing of ``prefix``; forget what it omits."""
+        platform_cost.note_list_call()
         with self._lock:
             for bk in [bk for bk in self._listed
                        if bk[0] == bucket and bk[1].startswith(prefix)
@@ -243,7 +246,9 @@ class ListedBodyCache:
                 self._bodies.move_to_end(bk)
         if listed is not None and hit is not None and hit[0] == listed:
             return hit[1]
+        platform_cost.note_get_call()
         raw, tag = fetch()
+        platform_cost.note_get_bytes(len(raw))
         with self._lock:
             if tag is not None and bk in self._listed:
                 self._store_body(bk, tag, raw)

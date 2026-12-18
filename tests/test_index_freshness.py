@@ -42,6 +42,123 @@ def _clock(offsets):
     return tick
 
 
+class _Now:
+    def __init__(self):
+        self.t = T0
+
+    def __call__(self):
+        return self.t
+
+    def advance(self, seconds):
+        self.t += timedelta(seconds=seconds)
+
+
+def _result(name="s", newest="2026-08-03T00:00:00+00:00", status=AdapterStatus.OK):
+    ents = () if newest is None else (Entity(
+        kind=Kind.COMPONENT, id=name, state=State.HEALTHY,
+        provenance=Provenance(name, newest)),)
+    return AdapterResult(name=name, status=status, fetched_at=f"at-{newest}",
+                         entities=ents)
+
+
+def _observe(sched, clock, newest, key="k", explicit=None):
+    sched.record("s", key, _result(newest=newest), explicit)
+
+
+def test_inferred_interval_is_180_until_two_changes_are_observed():
+    from console.index.build import RefreshSchedule
+    clock = _Now()
+    sched = RefreshSchedule(clock)
+    assert sched.interval("s") == 180
+    _observe(sched, clock, "a")                       # baseline, not a change
+    clock.advance(10_000)
+    _observe(sched, clock, "b")                       # first change
+    assert sched.interval("s") == 180
+    clock.advance(1000)
+    _observe(sched, clock, "c")                       # second change: 1000s apart
+    assert sched.interval("s") == 1000
+    clock.advance(500)
+    _observe(sched, clock, "c")                       # unchanged: not an observation
+    assert sched.interval("s") == 1000
+
+
+def test_inferred_interval_is_bounded():
+    from console.index.build import RefreshSchedule
+    clock = _Now()
+    sched = RefreshSchedule(clock)
+    _observe(sched, clock, "a")
+    for n in ("b", "c"):
+        clock.advance(10)
+        _observe(sched, clock, n)
+    assert sched.interval("s") == 180                 # 10s apart -> floor
+    sched = RefreshSchedule(clock)
+    _observe(sched, clock, "a")
+    for n in ("b", "c"):
+        clock.advance(100_000)
+        _observe(sched, clock, n)
+    assert sched.interval("s") == 21600               # ceiling
+
+
+def test_change_history_expires_after_seven_days():
+    from console.index.build import RefreshSchedule
+    clock = _Now()
+    sched = RefreshSchedule(clock)
+    _observe(sched, clock, "a")
+    clock.advance(1000)
+    _observe(sched, clock, "b")
+    clock.advance(1000)
+    _observe(sched, clock, "c")
+    assert sched.interval("s") == 1000
+    clock.advance(7 * 86400 - 1000)                   # the first change is exactly 7d old
+    assert sched.interval("s") == 1000
+    clock.advance(1)                                  # older than 7d: only one change left
+    assert sched.interval("s") == 180
+
+
+def test_due_boundary_and_explicit_interval():
+    from console.index.build import RefreshSchedule
+    clock = _Now()
+    sched = RefreshSchedule(clock)
+    assert sched.retained("s", "k") is None           # never fetched: due now
+    _observe(sched, clock, "a", explicit=300)
+    clock.advance(299)
+    assert sched.retained("s", "k") is not None
+    clock.advance(1)
+    assert sched.retained("s", "k") is None           # exactly due
+    assert sched.retained("other", "k") is None       # sources are independent
+
+
+def test_changed_config_key_drops_the_retained_result():
+    from console.index.build import RefreshSchedule
+    clock = _Now()
+    sched = RefreshSchedule(clock)
+    _observe(sched, clock, "a", explicit=300)
+    assert sched.retained("s", "k2") is None
+    assert sched.retained("s", "k") is None           # entry is gone, history too
+
+
+def test_failed_attempt_is_kept_visible_and_retried():
+    from console.index.build import RefreshSchedule
+    clock = _Now()
+    sched = RefreshSchedule(clock)
+    _observe(sched, clock, "a", explicit=300)
+    sched.record("s", "k", _result(newest=None, status=AdapterStatus.FAILED), 300)
+    assert sched.retained("s", "k") is None           # retry next cycle
+    _observe(sched, clock, "a", explicit=300)         # recovery is not a change
+    assert sched.retained("s", "k") is not None
+    assert sched.interval("s") == 300
+
+
+def test_retained_result_keeps_its_fetched_at_while_the_clock_moves_on():
+    from console.index.build import RefreshSchedule
+    clock = _Now()
+    sched = RefreshSchedule(clock)
+    _observe(sched, clock, "2026-08-03T00:00:00+00:00", explicit=21600)
+    clock.advance(3600)
+    kept = sched.retained("s", "k")
+    assert kept is not None and kept.fetched_at == "at-2026-08-03T00:00:00+00:00"
+
+
 def _index(*, cadence=None, status=AdapterStatus.OK, fetched="2026-08-03T12:00:00+00:00"):
     idx = Index()
     idx.add_result(AdapterResult(

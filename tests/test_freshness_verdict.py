@@ -20,6 +20,13 @@ def test_freshness_tokens() -> None:
     assert verdict.DISABLED == "disabled"
 
 
+def test_a_retained_observation_keeps_ageing_against_the_current_clock() -> None:
+    stamp = NOW.isoformat()
+    assert verdict.freshness(stamp, 60, 1, NOW + timedelta(seconds=60)) == "fresh"
+    assert verdict.freshness(stamp, 60, 1, NOW + timedelta(seconds=61)) == "stale"
+    assert verdict.freshness(stamp, 60, 1, NOW + timedelta(days=7)) == "stale"
+
+
 def test_missing_stamp_precedes_missing_cadence() -> None:
     assert verdict.freshness(None, 60, 1, NOW) == "no-freshness-stamp"
     assert verdict.freshness(None, None, 1, NOW) == "no-freshness-stamp"

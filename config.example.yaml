@@ -84,6 +84,19 @@ registry:
   # rather than as UNREGISTERED (alpha-engine-config-I8779).
   # alias_field: alias_ids
 
+# Per-source refresh (registries: a key beside `adapter:`; adapters: a key in
+# `config:`). `refresh: <seconds>` is a positive number; an invalid value fails
+# validation naming the source. A source is read when it has no retained
+# result, then only when due: a source not due issues no LIST or GET, and its
+# previous result and `fetched_at` are served unchanged (freshness keeps ageing
+# against the current clock). Without `refresh:` the interval is the mean gap
+# between observed changes of the source's newest key over a rolling 7 days,
+# bounded to 180..21600 seconds, and 180 until two changes have been seen. A
+# failed read is shown and retried on the next console cycle; editing a
+# source's configuration discards its retained result.
+#   config:
+#     refresh: 900
+
 # One entry per source of truth. Each is handled by exactly one adapter, and no
 # adapter knows about any other — cross-source relations are formed by the index
 # over entity identifiers, never inside an adapter.

@@ -51,16 +51,25 @@ def report(index: Index) -> list[str]:
                 by_adapter_entities[name].append(ent)
                 claims_by_source[ent.provenance.source].append(claim)
 
-    source_rows: list[tuple[str, int, int, int, int]] = []
+    # Distinct provenance object counts per source (shared objects have same id()).
+    prov_ids_by_source: dict[str, set[int]] = collections.defaultdict(set)
+    for ent in entities.values():
+        prov_ids_by_source[ent.provenance.source].add(id(ent.provenance))
+
+    source_rows: list[tuple[str, int, int, int, int, int]] = []
     for src in set(by_source) | set(claims_by_source):
         src_entities = by_source[src]
         src_claims = claims_by_source[src]
+        distinct_prov = len(prov_ids_by_source[src])
         source_rows.append((src, len(src_entities), _size(src_entities),
-                            len(src_claims), _size(src_claims)))
+                            len(src_claims), _size(src_claims), distinct_prov))
     source_rows.sort(key=lambda r: r[2] + r[4], reverse=True)
-    for src, ent_count, ent_size, claim_count, claim_size in source_rows[:15]:
+    lines.append("source rows: entity-size entity-count claim-size claim-count"
+                 " distinct-provenance source")
+    for src, ent_count, ent_size, claim_count, claim_size, distinct_prov in source_rows[:15]:
         lines.append(f"  {ent_size:>10} B {ent_count:>6} entities "
-                     f"{claim_size:>10} B {claim_count:>6} claims  {src}")
+                     f"{claim_size:>10} B {claim_count:>6} claims "
+                     f"{distinct_prov:>6} distinct-prov  {src}")
 
     adapter_rows: list[tuple[str, int, int, int, int]] = []
     for adapter in by_adapter:

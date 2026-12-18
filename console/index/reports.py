@@ -50,9 +50,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Any, Mapping, TypedDict
+from typing import TYPE_CHECKING, Iterable, Mapping, NotRequired, TypedDict, cast
 
-from ..model.entity import DOCUMENT_DETAIL, LABEL_DETAIL
+from ..model.entity import DOCUMENT_DETAIL, LABEL_DETAIL, Entity
 
 if TYPE_CHECKING:
     from .graph import Index
@@ -97,7 +97,7 @@ class Lead:
     """`lead:` — one section of each source's newest report, shown first."""
     title: str
     #: Searched (case-insensitive) in each ATX heading's text.
-    heading: re.Pattern
+    heading: re.Pattern[str]
     #: Whose newest row to read; empty means the feed's own selector.
     sources: tuple[Selector, ...] = ()
 
@@ -126,25 +126,78 @@ class Feed:
 EMPTY: tuple[Feed, ...] = ()
 
 
+class Row(TypedDict):
+    """One report row. `document` / `document_unavailable` only when the row
+    was asked to carry its text."""
+    id: str
+    label: str
+    at: str | None
+    url: str
+    evidence: str | None
+    state: str
+    document: NotRequired[dict[str, object] | None]
+    document_unavailable: NotRequired[str]
+
+
+class LeadSection(TypedDict):
+    text: str
+    format: object
+
+
+class LeadItem(TypedDict):
+    """One lead source: its newest row's identity (absent when no row matched)
+    and the cut section, or why there is none."""
+    selector: str
+    id: str | None
+    at: str | None
+    label: NotRequired[str]
+    url: NotRequired[str]
+    evidence: NotRequired[str | None]
+    state: NotRequired[str]
+    section: LeadSection | None
+    section_unavailable: NotRequired[str]
+
+
+class LeadBlock(TypedDict):
+    title: str
+    heading: str
+    items: list[LeadItem]
+
+
+class FeedView(TypedDict):
+    """One feed evaluated over the index (`evaluate`)."""
+    id: str
+    title: str
+    url: str
+    selector: str
+    recent_days: int
+    archive: str | None
+    matched: int
+    lead: LeadBlock | None
+    latest: Row | None
+    recent: list[Row]
+    older: list[Row]
+
+
 class FeedLatest(TypedDict):
     """One feed's newest report, as `/reports` lists it (`latest_by_feed`)."""
     id: str
     title: str
     url: str
     selector: str
-    latest: dict[str, object] | None
+    latest: Row | None
 
 
 # ------------------------------------------------------------- declaration --
 
-def _text(entry: Mapping[str, Any], key: str, where: str) -> str:
+def _text(entry: Mapping[str, object], key: str, where: str) -> str:
     value = str(entry.get(key) or "").strip()
     if not value:
         raise ReportsConfigError(f"{where}: `{key}` is required")
     return value
 
 
-def _kind(entry: Mapping[str, Any], where: str) -> str | None:
+def _kind(entry: Mapping[str, object], where: str) -> str | None:
     from ..model.kinds import Kind
 
     kind = str(entry["kind"]).strip() if entry.get("kind") else None
@@ -156,7 +209,7 @@ def _kind(entry: Mapping[str, Any], where: str) -> str | None:
     return kind
 
 
-def _facets(entry: Mapping[str, Any], where: str) -> tuple[tuple[str, str], ...]:
+def _facets(entry: Mapping[str, object], where: str) -> tuple[tuple[str, str], ...]:
     facets = entry.get("facets")
     if not isinstance(facets, Mapping) or not facets:
         # A selector with no facet would claim every row in the index.
@@ -165,30 +218,33 @@ def _facets(entry: Mapping[str, Any], where: str) -> tuple[tuple[str, str], ...]
     return tuple((str(k), str(v)) for k, v in facets.items())
 
 
-def _lead(raw: Any, where: str) -> Lead | None:
+def _lead(raw: object, where: str) -> Lead | None:
     if raw is None:
         return None
     where = f"{where} lead"
     if not isinstance(raw, Mapping):
         raise ReportsConfigError(f"{where}: must be a mapping")
-    pattern = _text(raw, "heading", where)
+    lead_cfg = cast("Mapping[str, object]", raw)
+    pattern = _text(lead_cfg, "heading", where)
     try:
         heading = re.compile(pattern, re.IGNORECASE)
     except re.error as exc:
         raise ReportsConfigError(f"{where}: `heading` is not a regex ({exc})") from None
-    sources = raw.get("sources") or []
+    sources = lead_cfg.get("sources") or []
     if not isinstance(sources, list):
         raise ReportsConfigError(f"{where}: `sources` must be a list of selectors")
-    parsed = []
-    for ordinal, src in enumerate(sources, start=1):
+    parsed: list[Selector] = []
+    for ordinal, src in enumerate(cast("list[object]", sources), start=1):
         at = f"{where} source #{ordinal}"
         if not isinstance(src, Mapping):
             raise ReportsConfigError(f"{at}: must be a mapping")
-        parsed.append(Selector(facets=_facets(src, at), kind=_kind(src, at)))
-    return Lead(title=_text(raw, "title", where), heading=heading, sources=tuple(parsed))
+        src_cfg = cast("Mapping[str, object]", src)
+        parsed.append(Selector(facets=_facets(src_cfg, at), kind=_kind(src_cfg, at)))
+    return Lead(title=_text(lead_cfg, "title", where), heading=heading,
+                sources=tuple(parsed))
 
 
-def parse(raw: Any) -> tuple[Feed, ...]:
+def parse(raw: object) -> tuple[Feed, ...]:
     """Validate and freeze the `reports:` block. Raises on anything it could
     not evaluate honestly later."""
     if raw is None:
@@ -198,10 +254,13 @@ def parse(raw: Any) -> tuple[Feed, ...]:
             f"`reports:` must be a mapping with `feeds:`, not {type(raw).__name__}")
     feeds: list[Feed] = []
     ids: set[str] = set()
-    for ordinal, f in enumerate(raw.get("feeds") or [], start=1):
+    raw_feeds = cast("Mapping[str, object]", raw).get("feeds") or []
+    # An iterable that is not a list is iterated as before; each entry is checked.
+    for ordinal, entry in enumerate(cast("Iterable[object]", raw_feeds), start=1):
         where = f"reports feed #{ordinal}"
-        if not isinstance(f, Mapping):
+        if not isinstance(entry, Mapping):
             raise ReportsConfigError(f"{where}: must be a mapping")
+        f = cast("Mapping[str, object]", entry)
         fid = _text(f, "id", where)
         where = f"reports feed {fid!r}"
         if not _FEED_ID.match(fid):
@@ -227,17 +286,17 @@ def parse(raw: Any) -> tuple[Feed, ...]:
     return tuple(feeds)
 
 
-def attach(index: Any, feeds: tuple[Feed, ...]) -> None:
+def attach(index: Index, feeds: tuple[Feed, ...]) -> None:
     """Hang the parsed feeds off a built index — configuration, not graph, for
     the same reason `planner.attach` gives."""
     setattr(index, _ATTR, feeds)
 
 
-def declared(index: Any) -> tuple[Feed, ...]:
-    return getattr(index, _ATTR, EMPTY)
+def declared(index: Index) -> tuple[Feed, ...]:
+    return cast("tuple[Feed, ...]", getattr(index, _ATTR, EMPTY))
 
 
-def feed(index: Any, feed_id: str | None) -> Feed | None:
+def feed(index: Index, feed_id: str | None) -> Feed | None:
     """The named feed, or the first declared one when `feed_id` is None."""
     feeds = declared(index)
     if feed_id is None:
@@ -247,7 +306,7 @@ def feed(index: Any, feed_id: str | None) -> Feed | None:
 
 # ------------------------------------------------------------- evaluation --
 
-def _instant(value: Any) -> datetime | None:
+def _instant(value: object) -> datetime | None:
     if value is None:
         return None
     try:
@@ -259,29 +318,34 @@ def _instant(value: Any) -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 
-def _matches(ent: Any, f: Feed | Selector) -> bool:
+def _matches(ent: Entity, f: Feed | Selector) -> bool:
     if f.kind and ent.kind.value != f.kind:
         return False
     facets = ent.facets or {}
     return all(facets.get(k) == v for k, v in f.facets)
 
 
-def _row(ent: Any, when: datetime | None, with_document: bool) -> dict[str, Any]:
-    row: dict[str, Any] = {
-        "id": ent.id,
-        "label": str(ent.detail.get(LABEL_DETAIL) or ent.id),
-        "at": when.strftime("%Y-%m-%dT%H:%M:%SZ") if when else None,
-        "url": ent.route,
-        "evidence": ent.provenance.evidence,
-        "state": ent.state_value,
-    }
+def _row(ent: Entity, when: datetime | None, with_document: bool) -> Row:
+    row = Row(
+        id=ent.id,
+        label=str(ent.detail.get(LABEL_DETAIL) or ent.id),
+        at=when.strftime("%Y-%m-%dT%H:%M:%SZ") if when else None,
+        url=ent.route,
+        evidence=ent.provenance.evidence,
+        state=ent.state_value,
+    )
     if with_document:
         doc = ent.detail.get(DOCUMENT_DETAIL)
-        row["document"] = (dict(doc) if isinstance(doc, Mapping)
-                           and isinstance(doc.get("text"), str) else None)
+        document: dict[str, object] | None = None
+        if isinstance(doc, Mapping):
+            doc_map = cast("Mapping[str, object]", doc)
+            if isinstance(doc_map.get("text"), str):
+                document = dict(doc_map)
+        row["document"] = document
         source = ent.detail.get("document_source")
-        if row["document"] is None and isinstance(source, Mapping):
-            row["document_unavailable"] = str(source.get("condition") or "unreadable")
+        if document is None and isinstance(source, Mapping):
+            condition = cast("Mapping[str, object]", source).get("condition")
+            row["document_unavailable"] = str(condition or "unreadable")
     return row
 
 
@@ -290,7 +354,7 @@ _ATX = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 
 
-def _newest_first(index: Any, sel: Feed | Selector) -> list[tuple[datetime | None, Any]]:
+def _newest_first(index: Index, sel: Feed | Selector) -> list[tuple[datetime | None, Entity]]:
     rows = [(_instant(ent.provenance.as_of), ent)
             for ent in index.all() if _matches(ent, sel)]
     # Newest first; an undatable row after every dated one, and equal instants
@@ -299,14 +363,15 @@ def _newest_first(index: Any, sel: Feed | Selector) -> list[tuple[datetime | Non
     return rows
 
 
-def section(text: str, heading: re.Pattern) -> str | None:
+def section(text: str, heading: re.Pattern[str]) -> str | None:
     """The markdown section under the first ATX heading whose text matches
     `heading`: that heading line through the line before the next heading of
     the same or a higher level (or the end). Headings inside fenced code are
     not headings. None when no heading matches."""
     lines = text.splitlines()
     fence: str | None = None
-    start = level = None
+    start: int | None = None
+    level = 0
     for i, line in enumerate(lines):
         mark = _FENCE.match(line)
         if fence is not None:
@@ -328,40 +393,41 @@ def section(text: str, heading: re.Pattern) -> str | None:
     return "\n".join(lines[start:]).strip() if start is not None else None
 
 
-def _lead_item(index: Any, lead: Lead, sel: Feed | Selector) -> dict[str, Any]:
+def _lead_item(index: Index, lead: Lead, sel: Feed | Selector) -> LeadItem:
     rows = _newest_first(index, sel)
     if not rows:
-        return {"selector": sel.selector, "id": None, "at": None,
-                "section": None, "section_unavailable": "no row matches the selector"}
+        return LeadItem(selector=sel.selector, id=None, at=None, section=None,
+                        section_unavailable="no row matches the selector")
     when, ent = rows[0]
-    item = {"selector": sel.selector, **_row(ent, when, True)}
-    doc = item.pop("document")
-    item.pop("document_unavailable", None)
+    row = _row(ent, when, True)
+    item = LeadItem(
+        selector=sel.selector, id=row["id"], label=row["label"], at=row["at"],
+        url=row["url"], evidence=row["evidence"], state=row["state"],
+        section=None)
+    doc = row.get("document")
     if doc is None:
-        item["section"] = None
         item["section_unavailable"] = "its text is not carried or could not be read"
         return item
-    text = section(doc["text"], lead.heading)
+    text = section(str(doc["text"]), lead.heading)
     if text is None:
-        item["section"] = None
         item["section_unavailable"] = (
             f"no heading matches {lead.heading.pattern!r}"
             + (" in the part carried (the document was cut)" if doc.get("truncated") else ""))
         return item
-    item["section"] = {"text": text, "format": doc.get("format")}
+    item["section"] = LeadSection(text=text, format=doc.get("format"))
     return item
 
 
-def _lead_block(index: Any, f: Feed) -> dict[str, Any] | None:
+def _lead_block(index: Index, f: Feed) -> LeadBlock | None:
     if f.lead is None:
         return None
     items = [_lead_item(index, f.lead, sel) for sel in (f.lead.sources or (f,))]
     # Newest source first, like the feed; a source with no dated row last.
     items.sort(key=lambda r: (r["at"] is not None, r["at"] or ""), reverse=True)
-    return {"title": f.lead.title, "heading": f.lead.heading.pattern, "items": items}
+    return LeadBlock(title=f.lead.title, heading=f.lead.heading.pattern, items=items)
 
 
-def evaluate(index: Any, f: Feed, now: datetime | None = None) -> dict[str, Any]:
+def evaluate(index: Index, f: Feed, now: datetime | None = None) -> FeedView:
     """One feed over the built index: the lead block (when declared), the
     newest report (with its text), the rest of the recent window (with text),
     and every older report (dated links). Pure: the same index, feed and
@@ -370,18 +436,19 @@ def evaluate(index: Any, f: Feed, now: datetime | None = None) -> dict[str, Any]
     cutoff = now - timedelta(days=f.recent_days)
     rows = _newest_first(index, f)
     latest = _row(rows[0][1], rows[0][0], True) if rows else None
-    recent, older = [], []
+    recent: list[Row] = []
+    older: list[Row] = []
     for when, ent in rows[1:]:
         if when is not None and when >= cutoff:
             recent.append(_row(ent, when, True))
         else:
             older.append(_row(ent, when, False))
-    return {
-        "id": f.id, "title": f.title, "url": f.url, "selector": f.selector,
-        "recent_days": f.recent_days, "archive": f.archive,
-        "matched": len(rows), "lead": _lead_block(index, f),
-        "latest": latest, "recent": recent, "older": older,
-    }
+    return FeedView(
+        id=f.id, title=f.title, url=f.url, selector=f.selector,
+        recent_days=f.recent_days, archive=f.archive,
+        matched=len(rows), lead=_lead_block(index, f),
+        latest=latest, recent=recent, older=older,
+    )
 
 
 def latest_by_feed(index: Index) -> list[FeedLatest]:
@@ -391,7 +458,7 @@ def latest_by_feed(index: Index) -> list[FeedLatest]:
     out: list[FeedLatest] = []
     for f in declared(index):
         rows = _newest_first(index, f)
-        latest: dict[str, object] | None = (
+        latest: Row | None = (
             _row(rows[0][1], rows[0][0], True) if rows else None)
         out.append(FeedLatest(id=f.id, title=f.title, url=f.url, selector=f.selector,
                               latest=latest))

@@ -1,7 +1,7 @@
 name: release
 
 # Publishes the wheel that test.yml built and tested at this exact main commit as
-# the GitHub release `v<version>`, with its manifest and `console-host.lock`, for
+# the GitHub release `v<version>`, with its manifest and `nousergon-console-host.lock`, for
 # nousergon_lib.host_release to install by version and lock SHA-256 (row C-1).
 on:
   push:
@@ -61,7 +61,7 @@ jobs:
         with:
           subject-path: |
             candidate/${{ steps.candidate.outputs.wheel }}
-            candidate/console-host.lock
+            candidate/nousergon-console-host.lock
           create-storage-record: false
       - name: Publish the tested wheel and verify immutability
         env:
@@ -82,13 +82,13 @@ jobs:
           else
             test "$ref_sha" = "$GITHUB_SHA"
           fi
-          lock_sha=$(sha256sum candidate/console-host.lock | cut -d' ' -f1)
+          lock_sha=$(sha256sum candidate/nousergon-console-host.lock | cut -d' ' -f1)
           {
             printf -- '- Version: %s\n- Source SHA: %s\n' "$VERSION" "$GITHUB_SHA"
-            printf -- '- Wheel SHA-256: %s\n- console-host.lock SHA-256: %s\n' "$DIGEST" "$lock_sha"
+            printf -- '- Wheel SHA-256: %s\n- nousergon-console-host.lock SHA-256: %s\n' "$DIGEST" "$lock_sha"
             printf -- '- [Exact main CI](%s/%s/actions/runs/%s/attempts/%s)\n' \
               "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$CI_RUN" "$CI_ATTEMPT"
           } > release-notes.md
-          gh release create "$tag" "candidate/$WHEEL" candidate/console-wheel.json candidate/console-host.lock \
+          gh release create "$tag" "candidate/$WHEEL" candidate/nousergon-console-wheel.json candidate/nousergon-console-host.lock \
             --repo "$GITHUB_REPOSITORY" --verify-tag --title "nousergon-console $VERSION" --notes-file release-notes.md
           "$CHANNEL" verify-release "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$tag" "$WHEEL" "sha256:$DIGEST"

@@ -135,7 +135,7 @@ jobs:
         run: python -m console check-namespace --config config.example.yaml
 
       # The release candidate (row C-1, console to system-ops). The box installs
-      # `console-host.lock` with `pip install --no-deps --require-hashes`
+      # `nousergon-console-host.lock` with `pip install --no-deps --require-hashes`
       # (nousergon_lib.host_release), so the lock must hold every transitive pin
       # of the `[aws,calendar]` install and then this wheel. This builds and
       # installs it exactly that way, and `pip check` fails a lock that is
@@ -171,6 +171,6 @@ jobs:
           name: console-wheel-${{ github.run_attempt }}
           path: |
             dist/*.whl
-            dist/console-wheel.json
-            dist/console-host.lock
+            dist/nousergon-console-wheel.json
+            dist/nousergon-console-host.lock
           if-no-files-found: error

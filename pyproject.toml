@@ -59,8 +59,8 @@ describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match",
 # (nousergon_lib.release_channel; system-ops pins version + lock SHA-256).
 [tool.nousergon-release]
 package = "nousergon-console"
-manifest = "console-wheel.json"
-host-lock = "console-host.lock"
+manifest = "nousergon-console-wheel.json"
+host-lock = "nousergon-console-host.lock"
 tag-prefix = "console-version"
 first-anchor = "0.1.0"
 first-anchor-commit = "7fd3c4e1d482f08ec5b2f3a68a49e922b44e4fcb"

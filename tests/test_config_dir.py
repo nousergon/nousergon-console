@@ -51,6 +51,10 @@ def test_directory_loads_as_the_one_file_it_declares(tmp_path):
     ({"_a.yaml": "[]"}, "must be a mapping"),
     ({"x.yaml": {"name": "s"}}, "needs `name` and `kind`"),
     ({"notes.txt": "ignored"}, "holds no *.yaml fragments"),
+    ({"_a.yaml": {"presets": ["nope"]}}, "unknown preset 'nope'"),
+    ({"_a.yaml": {"presets": "aws"}}, "must be a list"),
+    ({"_a.yaml": {"presets": ["aws"]}, "x.yaml": {"name": "lambda-metrics", "kind": "k"}},
+     "declared by a preset and by this config"),
 ])
 def test_check_refuses_a_tree_that_would_override_or_lose_a_declaration(
         tmp_path, capsys, files, says):
@@ -64,3 +68,10 @@ def test_check_fails_on_a_page_serve_would_refuse(tmp_path, capsys):
     assert "`range` must be one of" in capsys.readouterr().out
     (d / "_pages.yaml").write_text(yaml.safe_dump({"pages": {"p": PAGE}}))
     assert main(["config", "check", str(d)]) == 0
+
+
+def test_a_preset_adds_the_packaged_adapters_ahead_of_the_deployments(tmp_path):
+    d = _tree(tmp_path, {"_base.yaml": {"presets": ["aws"]},
+                         "own.yaml": {"name": "own", "kind": "object-store"}})
+    names = [a["name"] for a in load_config(str(d))["adapters"]]
+    assert names == ["events-metrics", "lambda-metrics", "states-metrics", "own"]

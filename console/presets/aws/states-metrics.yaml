@@ -1,0 +1,19 @@
+# Step Functions executions started and failed, scoped to registry rows with
+# `substrate: step-functions`. The metric dimension is the machine ARN;
+# `id_capture` takes the component id from its resource name. FAILED only:
+# TIMED_OUT and ABORTED are not counted by `ExecutionsFailed`.
+name: states-metrics
+kind: cloudwatch-metrics
+enabled: true
+produces: [component]
+config:
+  namespace: AWS/States
+  dimension: StateMachineArn
+  invocations_metric: ExecutionsStarted
+  errors_metric: ExecutionsFailed
+  id_capture: "^arn:aws:states:[^:]+:\\d+:stateMachine:(?P<id>[^:]+)$"
+  window_minutes: 1440
+  history_days: 30
+  cadence_seconds: 3600
+  discovery_facet: substrate
+  discovery_value: step-functions

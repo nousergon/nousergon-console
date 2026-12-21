@@ -36,7 +36,7 @@ from .adapters import (
     yaml_directory,
 )
 from . import demo as demo_mode
-from .config_dir import FragmentError, assemble as assemble_fragments
+from .config_dir import FragmentError, assemble as assemble_fragments, with_presets
 from .drivers import KNOWN_DRIVERS, resolve_bindings
 from .drivers.context import defaults as driver_defaults
 from .index import milestones as milestone_predicates
@@ -81,11 +81,14 @@ ADAPTERS = {
 
 def load_config(path: str) -> dict[str, Any]:  # pyright: ignore[reportExplicitAny] - raw YAML
     """The config at `path`: one YAML file, or a `config.d/` directory of
-    fragments assembled by `config_dir.assemble` (raises `FragmentError`)."""
+    fragments assembled by `config_dir.assemble`, plus any named `presets:`
+    (raises `FragmentError`)."""
     if os.path.isdir(path):
-        return cast("dict[str, Any]", assemble_fragments(path))  # pyright: ignore[reportExplicitAny] - raw YAML
-    with open(path) as fh:
-        return yaml.safe_load(fh) or {}
+        config = assemble_fragments(path)
+    else:
+        with open(path) as fh:
+            config = cast("dict[str, object]", yaml.safe_load(fh) or {})
+    return cast("dict[str, Any]", with_presets(config))  # pyright: ignore[reportExplicitAny] - raw YAML
 
 
 class ConfigError(Exception):

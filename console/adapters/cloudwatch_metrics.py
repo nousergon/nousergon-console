@@ -78,6 +78,8 @@ tests run over recorded fixtures with no live CloudWatch (groom-sweep §8.1).
 """
 from __future__ import annotations
 
+import os
+
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -172,7 +174,9 @@ def fetch(
     )
     history_days = int(config.get("history_days") or _DEFAULT_HISTORY_DAYS)
     cadence_seconds = float(config.get("cadence_seconds") or _DEFAULT_CADENCE_SECONDS)
-    region = config.get("region")
+    # The process region (`AWS_REGION`, set by the unit) unless one is named,
+    # so a packaged preset (`console/presets/aws/`) carries no deployment fact.
+    region = config.get("region") or os.environ.get("AWS_REGION")
     id_pattern = config.get("id_pattern")
     id_capture = config.get("id_capture")
     scope = _discovery_scope(config)
@@ -504,7 +508,7 @@ def _default_cloudwatch(
     except ImportError:
         return None, None
 
-    def _client():
+    def _client() -> Any:  # pyright: ignore[reportExplicitAny] - an untyped boto3 client
         return _aws_client("cloudwatch", region) if region \
             else _aws_client("cloudwatch")
 

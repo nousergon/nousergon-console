@@ -22,6 +22,13 @@ The rules, which every deployment's fragments follow:
   like a healthy, quiet fleet.
 
 The result is a plain dict, the same shape `load_config` returns for a file.
+
+**Presets.** A top-level `presets: [<name>, ...]` adds the adapter fragments
+the package ships under `console/presets/<name>/`, ahead of the deployment's
+own, under the same rules (an adapter name declared in both is an error). A
+preset carries only what any deployment of that platform wants and no
+deployment fact: `aws` is the Lambda, EventBridge and Step Functions
+CloudWatch instances, reading the process region.
 """
 from __future__ import annotations
 
@@ -29,6 +36,9 @@ import os
 from typing import cast
 
 import yaml
+
+#: Where the package's preset fragment directories live.
+PRESETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets")
 
 #: Filename prefix of a base fragment (non-adapter top-level keys).
 BASE_PREFIX = "_"
@@ -93,3 +103,27 @@ def assemble(directory: str) -> dict[str, object]:
         seen[str(name)] = fname
         adapters.append(doc)
     return {**base, "adapters": adapters}
+
+
+def with_presets(config: dict[str, object]) -> dict[str, object]:
+    """`config` with each named preset's adapters ahead of its own. Raises
+    `FragmentError` on an unknown preset or an adapter name declared twice."""
+    raw = config.pop("presets", None)
+    if raw is None:
+        return config
+    if not isinstance(raw, list) or not all(isinstance(n, str) for n in cast("list[object]", raw)):
+        raise FragmentError("`presets:` must be a list of preset names")
+    available = sorted(os.listdir(PRESETS_DIR))
+    preset_adapters: list[object] = []
+    for name in cast("list[str]", raw):
+        if name not in available:
+            raise FragmentError(f"unknown preset {name!r}; the package ships {available}")
+        preset = assemble(os.path.join(PRESETS_DIR, name))
+        preset_adapters.extend(cast("list[object]", preset["adapters"]))
+    own = cast("list[object]", config.get("adapters") or [])
+    names = [str(cast("dict[str, object]", a).get("name")) for a in [*preset_adapters, *own]
+             if isinstance(a, dict)]
+    twice = sorted({n for n in names if names.count(n) > 1})
+    if twice:
+        raise FragmentError(f"adapter {twice} declared by a preset and by this config")
+    return {**config, "adapters": [*preset_adapters, *own]}

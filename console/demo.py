@@ -104,6 +104,8 @@ class _EmailPattern:
 
 BUILTIN_REDACTIONS: tuple[tuple[str, re.Pattern[str] | _EmailPattern], ...] = tuple(
     (label, re.compile(pattern) if isinstance(pattern, str) else pattern) for label, pattern in (
+        # A cloud-console link names buckets, keys and resources in its path.
+        ("cloud console link", r"https://[A-Za-z0-9.-]*console\.aws\.amazon\.com/[^\s<>\"'\\]*"),
         ("private key", r"-----BEGIN [A-Z ]*PRIVATE KEY-----[^<\"']*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"),
         ("ARN", r"\barn:aws[a-z-]*:[^\s<>\"'\\]+"),
         ("access key", r"\b(?:AKIA|ASIA|AGPA|AIDA|AROA)[0-9A-Z]{16}\b"),

@@ -1,0 +1,94 @@
+name: release
+
+# Publishes the wheel that test.yml built and tested at this exact main commit as
+# the GitHub release `v<version>`, with its manifest and `console-host.lock`, for
+# nousergon_lib.host_release to install by version and lock SHA-256 (row C-1).
+on:
+  push:
+    branches: [main]
+
+permissions:
+  actions: read
+  attestations: write
+  contents: write
+  id-token: write
+
+concurrency:
+  group: release-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - name: Require protected main
+        env:
+          PROTECTED_REF: ${{ github.ref_protected }}
+        run: test "$GITHUB_REF" = refs/heads/main && test "$PROTECTED_REF" = true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Verify exact main CI and download its tested wheel
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # TODO(nousergon-lib#656): pin the released nousergon-lib version once it merges.
+          RELEASE_CHANNEL: nousergon-lib @ git+https://github.com/nousergon/nousergon-lib@91f96abbeadefe8076412c357e1ee30510e9fe5d
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -m venv "$RUNNER_TEMP/channel"
+          "$RUNNER_TEMP/channel/bin/pip" install --quiet "$RELEASE_CHANNEL"
+          channel="$RUNNER_TEMP/channel/bin/nousergon-release-channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          ci=$("$channel" wait-ci "$GITHUB_REPOSITORY" "$GITHUB_SHA")
+          read -r run attempt <<< "$ci"
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "console-wheel-$attempt" --dir candidate
+          binding=$("$channel" verify-wheel candidate "$GITHUB_SHA")
+          {
+            echo "run=$run"
+            echo "attempt=$attempt"
+            echo "wheel=$(jq -r .wheel <<< "$binding")"
+            echo "version=$(jq -r .version <<< "$binding")"
+            echo "digest=$(jq -r .sha256 <<< "$binding")"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
+        with:
+          subject-path: |
+            candidate/${{ steps.candidate.outputs.wheel }}
+            candidate/console-host.lock
+          create-storage-record: false
+      - name: Publish the tested wheel and verify immutability
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ steps.candidate.outputs.channel }}
+          WHEEL: ${{ steps.candidate.outputs.wheel }}
+          VERSION: ${{ steps.candidate.outputs.version }}
+          DIGEST: ${{ steps.candidate.outputs.digest }}
+          CI_RUN: ${{ steps.candidate.outputs.run }}
+          CI_ATTEMPT: ${{ steps.candidate.outputs.attempt }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag")
+          ref_sha=$(jq -r --arg ref "refs/tags/$tag" '.[] | select(.ref == $ref) | .object.sha' <<< "$refs")
+          if [[ -z "$ref_sha" ]]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" >/dev/null
+          else
+            test "$ref_sha" = "$GITHUB_SHA"
+          fi
+          lock_sha=$(sha256sum candidate/console-host.lock | cut -d' ' -f1)
+          {
+            printf -- '- Version: %s\n- Source SHA: %s\n' "$VERSION" "$GITHUB_SHA"
+            printf -- '- Wheel SHA-256: %s\n- console-host.lock SHA-256: %s\n' "$DIGEST" "$lock_sha"
+            printf -- '- [Exact main CI](%s/%s/actions/runs/%s/attempts/%s)\n' \
+              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$CI_RUN" "$CI_ATTEMPT"
+          } > release-notes.md
+          gh release create "$tag" "candidate/$WHEEL" candidate/console-wheel.json candidate/console-host.lock \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "nousergon-console $VERSION" --notes-file release-notes.md
+          "$CHANNEL" verify-release "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$tag" "$WHEEL" "sha256:$DIGEST"

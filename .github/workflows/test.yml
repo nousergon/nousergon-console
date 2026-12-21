@@ -133,3 +133,44 @@ jobs:
         # rows and registry names, all knowable from committed files — is
         # unique, and fails the PR that introduces a duplicate.
         run: python -m console check-namespace --config config.example.yaml
+
+      # The release candidate (row C-1, console to system-ops). The box installs
+      # `console-host.lock` with `pip install --no-deps --require-hashes`
+      # (nousergon_lib.host_release), so the lock must hold every transitive pin
+      # of the `[aws,calendar]` install and then this wheel. This builds and
+      # installs it exactly that way, and `pip check` fails a lock that is
+      # missing a dependency. On main, release.yml publishes these files.
+      - name: Build the wheel, compile the host lock and install it hash-checked
+        env:
+          # TODO(nousergon-lib#656): pin the released nousergon-lib version once it merges.
+          RELEASE_CHANNEL: nousergon-lib @ git+https://github.com/nousergon/nousergon-lib@91f96abbeadefe8076412c357e1ee30510e9fe5d
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/channel"
+          "$RUNNER_TEMP/channel/bin/pip" install --quiet "$RELEASE_CHANNEL" "uv==0.12.24"
+          channel="$RUNNER_TEMP/channel/bin/nousergon-release-channel"
+          "$channel" ensure-version-anchor
+          python -m pip wheel --quiet --no-deps --wheel-dir dist .
+          "$channel" record-wheel dist "$GITHUB_SHA"
+          "$RUNNER_TEMP/channel/bin/uv" pip compile pyproject.toml --extra aws --extra calendar \
+            --universal --python-version 3.12 --generate-hashes --no-header -o dist/host-deps.txt
+          "$channel" host-lock dist "$GITHUB_SHA"
+          python -m venv "$RUNNER_TEMP/host"
+          "$RUNNER_TEMP/host/bin/pip" install --quiet --no-deps --require-hashes -r dist/host-deps.txt
+          wheel=(dist/*.whl)
+          "$RUNNER_TEMP/host/bin/pip" install --quiet --no-deps "${wheel[0]}"
+          "$RUNNER_TEMP/host/bin/pip" check
+          "$RUNNER_TEMP/host/bin/nousergon-console" --help >/dev/null
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+            "$channel" verify-wheel dist "$GITHUB_SHA"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: console-wheel-${{ github.run_attempt }}
+          path: |
+            dist/*.whl
+            dist/console-wheel.json
+            dist/console-host.lock
+          if-no-files-found: error

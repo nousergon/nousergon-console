@@ -211,6 +211,8 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[test]"
 .venv/bin/python3 -m console               # serves locally against config.example.yaml
 ```
 
+`--config` takes one YAML file or a `config.d/` directory of fragments: `_`-prefixed files hold the non-adapter top-level keys, every other file is one adapter, read in filename order, and a key declared twice is an error ([`console/config_dir.py`](console/config_dir.py)). `python3 -m console config check <file-or-dir>` loads it exactly as `serve` would and exits 1 naming every error.
+
 **How to test it.**
 
 ```bash

@@ -13,7 +13,7 @@ import functools
 import os
 import time
 from contextvars import ContextVar
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from collections.abc import Iterator
 from typing import Any, Callable, ParamSpec, cast
 
@@ -36,6 +36,7 @@ from .adapters import (
     yaml_directory,
 )
 from . import demo as demo_mode
+from .config_dir import FragmentError, assemble as assemble_fragments
 from .drivers import KNOWN_DRIVERS, resolve_bindings
 from .drivers.context import defaults as driver_defaults
 from .index import milestones as milestone_predicates
@@ -78,7 +79,11 @@ ADAPTERS = {
 }
 
 
-def load_config(path: str) -> dict[str, Any]:
+def load_config(path: str) -> dict[str, Any]:  # pyright: ignore[reportExplicitAny] - raw YAML
+    """The config at `path`: one YAML file, or a `config.d/` directory of
+    fragments assembled by `config_dir.assemble` (raises `FragmentError`)."""
+    if os.path.isdir(path):
+        return cast("dict[str, Any]", assemble_fragments(path))  # pyright: ignore[reportExplicitAny] - raw YAML
     with open(path) as fh:
         return yaml.safe_load(fh) or {}
 
@@ -343,25 +348,28 @@ def _staged(build: Callable[P, Index]) -> Callable[P, Index]:
     return wrapper
 
 
-@_staged
-def build_index(config: dict[str, Any]) -> Index:
-    """Run every enabled adapter once and fold its projection into the index.
+@dataclass(frozen=True)
+class Declarations:
+    """Every declared (non-adapter) block of a config, parsed and frozen."""
 
-    A FAILED adapter contributes its entities as UNREPORTED (handled in the
-    index) and does not stop the other adapters — the surface degrades per
-    source, never empties (§2.3). A per-fragment `ConfigError` (currently:
-    a `declared-registry`'s `default_state` naming an exception state) is
-    caught HERE, per fragment, and fails only that fragment's source — never
-    a blanket `validate_config(config)` call, which would fail the whole
-    build over one bad fragment while every other source stayed healthy
-    (measured live 2026-08-27: `sources: []` for ~10 minutes,
-    alpha-engine-config-I8778). The strict, whole-config `validate_config` is
-    still called directly by the CLI's build-time pre-flight commands
-    (`__main__.py`), run before any adapter, so CI still fails a PR that
-    introduces the mistake.
-    """
-    index = Index()
-    _enter("config_parse")
+    milestones: tuple[milestone_predicates.Milestone, ...]
+    plan: delivery_planner.Plan
+    board: planning_board.Declaration | None
+    actions: your_actions.Declaration | None
+    actions_error: your_actions.ActionsConfigError | None
+    feeds: tuple[report_feeds.Feed, ...]
+    ticks: dict[str, tick_lists.Declaration]
+    layouts: tuple[declared_pages.Page, ...]
+    products: tuple[products_config.Product, ...]
+    demo: demo_mode.Demo
+    home: declared_home.Home
+    citations: citation_links.Citations | None
+
+
+def parse_declarations(config: dict[str, Any]) -> Declarations:  # pyright: ignore[reportExplicitAny] - raw YAML
+    """Parse every declared block, before any adapter runs. Raises on a block
+    the build could not evaluate, except `actions:`, whose error is returned so
+    the build can fail only that source (`build_index`)."""
     # Parsed FIRST, before any adapter runs: an unknown binding kind or
     # comparator must fail the build naming the milestone and clause, not
     # render as an absence on a page that otherwise looks fine (§4.5). This is
@@ -409,6 +417,70 @@ def build_index(config: dict[str, Any]) -> Index:
     # And for citation links: a `citations:` block the renderer could not use
     # fails the build by name, never links nothing (or the wrong thing).
     declared_citations = citation_links.parse(config.get("citations"))
+    return Declarations(
+        milestones=declared_milestones, plan=declared_plan, board=declared_board,
+        actions=declared_actions, actions_error=actions_error, feeds=declared_feeds,
+        ticks=declared_ticks, layouts=declared_layouts, products=declared_products,
+        demo=declared_demo, home=declared_front, citations=declared_citations)
+
+
+def check_config(path: str) -> list[str]:
+    """Every error `serve` would meet loading `path` (a file or a `config.d/`
+    directory), without running an adapter. Empty means it loads clean.
+
+    Covers assembly, `validate_config` and every declared block's parser,
+    including the ones a serving build degrades to one FAILED source
+    (`actions:`, a bad `default_state`): a check must be stricter than the
+    server, never looser.
+    """
+    try:
+        config = load_config(path)
+    except (OSError, yaml.YAMLError, FragmentError) as exc:
+        return [f"{path}: {exc}"]
+    errors: list[str] = []
+    try:
+        validate_config(config)
+    except ConfigError as exc:
+        errors.append(str(exc))
+    try:
+        declared = parse_declarations(config)
+    except Exception as exc:  # noqa: BLE001 - any raise here fails the serving build
+        errors.append(f"{type(exc).__name__}: {exc}")
+    else:
+        if declared.actions_error is not None:
+            errors.append(f"actions: {declared.actions_error}")
+    return errors
+
+
+@_staged
+def build_index(config: dict[str, Any]) -> Index:
+    """Run every enabled adapter once and fold its projection into the index.
+
+    A FAILED adapter contributes its entities as UNREPORTED (handled in the
+    index) and does not stop the other adapters — the surface degrades per
+    source, never empties (§2.3). A per-fragment `ConfigError` (currently:
+    a `declared-registry`'s `default_state` naming an exception state) is
+    caught HERE, per fragment, and fails only that fragment's source — never
+    a blanket `validate_config(config)` call, which would fail the whole
+    build over one bad fragment while every other source stayed healthy
+    (measured live 2026-08-27: `sources: []` for ~10 minutes,
+    alpha-engine-config-I8778). The strict, whole-config `validate_config` is
+    still called directly by the CLI's build-time pre-flight commands
+    (`__main__.py`), run before any adapter, so CI still fails a PR that
+    introduces the mistake.
+    """
+    index = Index()
+    _enter("config_parse")
+    # Parsed FIRST, before any adapter runs (`parse_declarations`), so a
+    # declaration this build cannot evaluate fails it by name rather than
+    # rendering as an absence. `console config check` runs the same function.
+    declared = parse_declarations(config)
+    declared_milestones, declared_plan = declared.milestones, declared.plan
+    declared_board, declared_actions = declared.board, declared.actions
+    actions_error, declared_feeds = declared.actions_error, declared.feeds
+    declared_ticks, declared_layouts = declared.ticks, declared.layouts
+    declared_products, declared_demo = declared.products, declared.demo
+    declared_front, declared_citations = declared.home, declared.citations
     # One tolerance, set before any claim arrives: the merge's DISABLED/MISSED
     # comparison and §9.6's staleness audit both read it, and they must not be
     # able to disagree about one row (`index/cadence_state.py`).

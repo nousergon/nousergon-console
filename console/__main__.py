@@ -10,13 +10,19 @@ Commands:
 - ``console`` / ``console serve`` — build the index and serve it.
 - ``console index`` — build the index and print a machine-readable JSON dump
   of its entities and edges to stdout (the versioned §5.3 projection).
+- ``console config check <path>`` — load a config file or ``config.d/``
+  directory exactly as ``serve`` would and exit 1 naming every error.
+
+``--config`` takes a ``config.yaml`` file or a ``config.d/`` directory of
+fragments (``config_dir.py``).
 """
 from __future__ import annotations
 
 import argparse
 from typing import Any
 
-from .config import build_index, load_config, supervised_index, validate_config
+from .config import (build_index, check_config, load_config, serve_settings, supervised_index,
+                     validate_config)
 from .diagnose import doctor, render_text
 from .index.graph import Index
 from .index.namespace import check as check_namespace
@@ -27,15 +33,16 @@ from .server.app import serve
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="console", description=__doc__)
     ap.add_argument("--config", default="config.yaml",
-                    help="path to config.yaml (gitignored; see config.example.yaml)")
+                    help="config.yaml file or config.d/ directory (see config.example.yaml)")
     ap.add_argument("--host", default=None, help="override bind host (default from config)")
     ap.add_argument("--port", type=int, default=None, help="override port (default from config)")
-    sub = ap.add_subparsers(dest="command", metavar="{serve,index,check-namespace,doctor}")
+    sub = ap.add_subparsers(dest="command",
+                            metavar="{serve,index,check-namespace,doctor,config}")
     # Sub-parser flags use SUPPRESS so a flag given before the subcommand
     # survives (the sub-parser default would otherwise overwrite it).
     serve_p = sub.add_parser("serve", help="build the index and serve it (default)")
     serve_p.add_argument("--config", default=argparse.SUPPRESS,
-                         help="path to config.yaml (gitignored; see config.example.yaml)")
+                         help="config.yaml file or config.d/ directory (see config.example.yaml)")
     serve_p.add_argument("--host", default=argparse.SUPPRESS,
                          help="override bind host (default from config)")
     serve_p.add_argument("--port", type=int, default=argparse.SUPPRESS,
@@ -45,13 +52,13 @@ def main(argv: list[str] | None = None) -> int:
         help="build the index and print a machine-readable JSON dump to stdout",
     )
     index_p.add_argument("--config", default=argparse.SUPPRESS,
-                         help="path to config.yaml (gitignored; see config.example.yaml)")
+                         help="config.yaml file or config.d/ directory (see config.example.yaml)")
     ns_p = sub.add_parser(
         "check-namespace",
         help="fail if this configuration declares any identifier twice (§3.6)",
     )
     ns_p.add_argument("--config", default=argparse.SUPPRESS,
-                      help="path to config.yaml (gitignored; see config.example.yaml)")
+                      help="config.yaml file or config.d/ directory (see config.example.yaml)")
     doctor_p = sub.add_parser(
         "doctor",
         help="say why an identifier is or is not on the surface (§3.9)",
@@ -59,9 +66,20 @@ def main(argv: list[str] | None = None) -> int:
     doctor_p.add_argument("identifier",
                           help="a component_id, run id, artifact key, tracker ref…")
     doctor_p.add_argument("--config", default=argparse.SUPPRESS,
-                          help="path to config.yaml (gitignored; see config.example.yaml)")
+                          help="config.yaml file or config.d/ directory (see config.example.yaml)")
+    config_p = sub.add_parser("config", help="check a config file or config.d/ directory")
+    config_sub = config_p.add_subparsers(dest="config_command", required=True)
+    check_p = config_sub.add_parser(
+        "check", help="exit 1 unless `serve` would load this config without error")
+    check_p.add_argument("path", help="a config.yaml file or a config.d/ directory")
     args = ap.parse_args(argv)
 
+    if args.command == "config":
+        errors = check_config(args.path)
+        for error in errors:
+            print(error)
+        print(f"{args.path}: {len(errors)} error(s)" if errors else f"{args.path}: ok")
+        return 1 if errors else 0
     config = load_config(args.config)
     if args.command == "index":
         # Strict build-time gate (§3.6, alpha-engine-config-I8778): `index`
@@ -98,9 +116,9 @@ def main(argv: list[str] | None = None) -> int:
         # is usable as a check in a deploy script rather than only by eye.
         return 0 if diagnosis.ok else 1
 
-    console_cfg = config.get("console", {})
-    host = args.host or console_cfg.get("bind", "127.0.0.1")
-    port = args.port or int(console_cfg.get("port", 5180))
+    settings = serve_settings(config)  # the parse `config check` runs
+    host = args.host or settings.bind
+    port = args.port or settings.port
 
     # §5.9: the index rebuilds on a declared cadence and swaps atomically. A
     # surface built once at start and served indefinitely renders every row's

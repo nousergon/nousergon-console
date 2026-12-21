@@ -13,7 +13,7 @@ import functools
 import os
 import time
 from contextvars import ContextVar
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from collections.abc import Iterator
 from typing import Any, Callable, ParamSpec, cast
 
@@ -36,6 +36,8 @@ from .adapters import (
     yaml_directory,
 )
 from . import demo as demo_mode
+from .config_dir import (
+    FragmentError, assemble as assemble_fragments, load_yaml, resolve_local_paths, with_presets)
 from .drivers import KNOWN_DRIVERS, resolve_bindings
 from .drivers.context import defaults as driver_defaults
 from .index import milestones as milestone_predicates
@@ -78,9 +80,59 @@ ADAPTERS = {
 }
 
 
-def load_config(path: str) -> dict[str, Any]:
-    with open(path) as fh:
-        return yaml.safe_load(fh) or {}
+def load_config(path: str) -> dict[str, Any]:  # pyright: ignore[reportExplicitAny] - raw YAML
+    """The config at `path`: one YAML file, or a `config.d/` directory of
+    fragments assembled by `config_dir.assemble`, plus any named `presets:`,
+    with relative local paths resolved against the config's directory (raises
+    `FragmentError`, or `yaml.YAMLError` on a duplicate key)."""
+    if os.path.isdir(path):
+        config, base = assemble_fragments(path), path
+    else:
+        raw: object = load_yaml(path) or {}
+        if not isinstance(raw, dict):
+            raise FragmentError(f"{path}: a config must be a mapping")
+        config, base = cast("dict[str, object]", raw), os.path.dirname(path)
+    config = resolve_local_paths(with_presets(config), os.path.abspath(base))
+    return cast("dict[str, Any]", config)  # pyright: ignore[reportExplicitAny] - raw YAML
+
+
+@dataclass(frozen=True)
+class ServeSettings:
+    """The `console:` settings `serve` reads before it binds or builds."""
+
+    bind: str
+    port: int
+    refresh_seconds: float
+    staleness_factor: float
+
+
+def serve_settings(config: dict[str, Any]) -> ServeSettings:  # pyright: ignore[reportExplicitAny] - raw YAML
+    """The one parse of `console.bind`, `port`, `refresh_seconds` and
+    `staleness_factor`, shared by `serve` and `config check` so a value serve
+    would refuse cannot pass the check. Raises `ConfigError` naming the key."""
+    raw: object = config.get("console") or {}
+    if not isinstance(raw, dict):
+        raise ConfigError("console: must be a mapping")
+    cfg = cast("dict[str, object]", raw)
+
+    def number(key: str, default: float) -> float:
+        value = cfg.get(key)
+        if value is None:
+            return default
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+            raise ConfigError(f"console.{key}: must be a positive number, not {value!r}")
+        return float(value)
+
+    bind = cfg.get("bind", "127.0.0.1")
+    if not isinstance(bind, str) or not bind:
+        raise ConfigError(f"console.bind: must be a host name or address, not {bind!r}")
+    port = cfg.get("port", 5180)
+    if isinstance(port, bool) or not isinstance(port, int) or not 0 < port < 65536:
+        raise ConfigError(f"console.port: must be an integer port 1-65535, not {port!r}")
+    return ServeSettings(
+        bind=bind, port=port,
+        refresh_seconds=number("refresh_seconds", DEFAULT_REFRESH_SECONDS),
+        staleness_factor=number("staleness_factor", 1.5))
 
 
 class ConfigError(Exception):
@@ -343,25 +395,28 @@ def _staged(build: Callable[P, Index]) -> Callable[P, Index]:
     return wrapper
 
 
-@_staged
-def build_index(config: dict[str, Any]) -> Index:
-    """Run every enabled adapter once and fold its projection into the index.
+@dataclass(frozen=True)
+class Declarations:
+    """Every declared (non-adapter) block of a config, parsed and frozen."""
 
-    A FAILED adapter contributes its entities as UNREPORTED (handled in the
-    index) and does not stop the other adapters — the surface degrades per
-    source, never empties (§2.3). A per-fragment `ConfigError` (currently:
-    a `declared-registry`'s `default_state` naming an exception state) is
-    caught HERE, per fragment, and fails only that fragment's source — never
-    a blanket `validate_config(config)` call, which would fail the whole
-    build over one bad fragment while every other source stayed healthy
-    (measured live 2026-08-27: `sources: []` for ~10 minutes,
-    alpha-engine-config-I8778). The strict, whole-config `validate_config` is
-    still called directly by the CLI's build-time pre-flight commands
-    (`__main__.py`), run before any adapter, so CI still fails a PR that
-    introduces the mistake.
-    """
-    index = Index()
-    _enter("config_parse")
+    milestones: tuple[milestone_predicates.Milestone, ...]
+    plan: delivery_planner.Plan
+    board: planning_board.Declaration | None
+    actions: your_actions.Declaration | None
+    actions_error: your_actions.ActionsConfigError | None
+    feeds: tuple[report_feeds.Feed, ...]
+    ticks: dict[str, tick_lists.Declaration]
+    layouts: tuple[declared_pages.Page, ...]
+    products: tuple[products_config.Product, ...]
+    demo: demo_mode.Demo
+    home: declared_home.Home
+    citations: citation_links.Citations | None
+
+
+def parse_declarations(config: dict[str, Any]) -> Declarations:  # pyright: ignore[reportExplicitAny] - raw YAML
+    """Parse every declared block, before any adapter runs. Raises on a block
+    the build could not evaluate, except `actions:`, whose error is returned so
+    the build can fail only that source (`build_index`)."""
     # Parsed FIRST, before any adapter runs: an unknown binding kind or
     # comparator must fail the build naming the milestone and clause, not
     # render as an absence on a page that otherwise looks fine (§4.5). This is
@@ -409,12 +464,75 @@ def build_index(config: dict[str, Any]) -> Index:
     # And for citation links: a `citations:` block the renderer could not use
     # fails the build by name, never links nothing (or the wrong thing).
     declared_citations = citation_links.parse(config.get("citations"))
+    return Declarations(
+        milestones=declared_milestones, plan=declared_plan, board=declared_board,
+        actions=declared_actions, actions_error=actions_error, feeds=declared_feeds,
+        ticks=declared_ticks, layouts=declared_layouts, products=declared_products,
+        demo=declared_demo, home=declared_front, citations=declared_citations)
+
+
+def check_config(path: str) -> list[str]:
+    """Every error `serve` would meet loading `path` (a file or a `config.d/`
+    directory), without running an adapter. Empty means it loads clean.
+
+    Covers assembly, `validate_config` and every declared block's parser,
+    including the ones a serving build degrades to one FAILED source
+    (`actions:`, a bad `default_state`): a check must be stricter than the
+    server, never looser.
+    """
+    try:
+        config = load_config(path)
+    except (OSError, yaml.YAMLError, FragmentError) as exc:
+        return [f"{path}: {exc}"]
+    errors: list[str] = []
+    for preflight in (validate_config, serve_settings):
+        try:
+            _ = preflight(config)
+        except ConfigError as exc:
+            errors.append(str(exc))
+    try:
+        declared = parse_declarations(config)
+    except Exception as exc:  # noqa: BLE001 - any raise here fails the serving build
+        errors.append(f"{type(exc).__name__}: {exc}")
+    else:
+        if declared.actions_error is not None:
+            errors.append(f"actions: {declared.actions_error}")
+    return errors
+
+
+@_staged
+def build_index(config: dict[str, Any]) -> Index:
+    """Run every enabled adapter once and fold its projection into the index.
+
+    A FAILED adapter contributes its entities as UNREPORTED (handled in the
+    index) and does not stop the other adapters — the surface degrades per
+    source, never empties (§2.3). A per-fragment `ConfigError` (currently:
+    a `declared-registry`'s `default_state` naming an exception state) is
+    caught HERE, per fragment, and fails only that fragment's source — never
+    a blanket `validate_config(config)` call, which would fail the whole
+    build over one bad fragment while every other source stayed healthy
+    (measured live 2026-08-27: `sources: []` for ~10 minutes,
+    alpha-engine-config-I8778). The strict, whole-config `validate_config` is
+    still called directly by the CLI's build-time pre-flight commands
+    (`__main__.py`), run before any adapter, so CI still fails a PR that
+    introduces the mistake.
+    """
+    index = Index()
+    _enter("config_parse")
+    # Parsed FIRST, before any adapter runs (`parse_declarations`), so a
+    # declaration this build cannot evaluate fails it by name rather than
+    # rendering as an absence. `console config check` runs the same function.
+    declared = parse_declarations(config)
+    declared_milestones, declared_plan = declared.milestones, declared.plan
+    declared_board, declared_actions = declared.board, declared.actions
+    actions_error, declared_feeds = declared.actions_error, declared.feeds
+    declared_ticks, declared_layouts = declared.ticks, declared.layouts
+    declared_products, declared_demo = declared.products, declared.demo
+    declared_front, declared_citations = declared.home, declared.citations
     # One tolerance, set before any claim arrives: the merge's DISABLED/MISSED
     # comparison and §9.6's staleness audit both read it, and they must not be
     # able to disagree about one row (`index/cadence_state.py`).
-    index.set_staleness_factor(
-        float((config.get("console") or {}).get("staleness_factor", 1.5))
-    )
+    index.set_staleness_factor(serve_settings(config).staleness_factor)
     # §7's denominator is the FLEET's registry set, not the configured one
     # (alpha-engine-config-I10035): parsed before any adapter so a malformed
     # manifest is named, never silently shrinks the count. Per-fragment like
@@ -807,13 +925,12 @@ def _driver_context(config: dict[str, Any]) -> dict[str, Any]:
     A clock and a staleness factor. Which bucket, group or table a component
     uses is in that component's descriptor, and nothing here may carry it.
     """
-    console_cfg = config.get("console") or {}
     return {
         # Production readers first (`drivers/context.py`) — a build with no
         # injected reader is the LIVE build, and until 2026-08-17 that build
         # had none, so every S3-bound binding failed on the box (config-I7425).
         **driver_defaults(),
-        "staleness_factor": float(console_cfg.get("staleness_factor", 1.5)),
+        "staleness_factor": serve_settings(config).staleness_factor,
         # Values live only in the gitignored runtime config; descriptors carry
         # the stable key, never a DSN or password (§2.7).
         "sql_credentials": dict(config.get("sql_credentials") or {}),
@@ -836,10 +953,7 @@ def supervised_index(config: dict[str, Any]) -> Supervisor:
     thing kept across a RESTART is the last good index (`warm_start.py`), served
     marked stale until the first rebuild replaces it.
     """
-    refresh = float(
-        (config.get("console") or {}).get("refresh_seconds")
-        or DEFAULT_REFRESH_SECONDS
-    )
+    refresh = serve_settings(config).refresh_seconds
     # defer_first_build: the caller binds a port right after this returns, and
     # a full pass takes 93.5s on the live box. See Supervisor.__init__.
     from .index import warm_start

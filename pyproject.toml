@@ -29,6 +29,10 @@ aws = ["boto3>=1.34"]
 # default TradingDayChecker. A generic, unaffiliated OSS library — not a
 # fleet-specific dependency; see console/adapters/pipeline_reliability.py.
 calendar = ["pandas-market-calendars>=4.0"]
+# `nousergon-console deploy` (console/deploy.py), the host's release puller: the shared
+# nousergon_lib.host_release. A hash-pinned archive so the host lock can carry it.
+# TODO(nousergon-lib#657): pin the released nousergon-lib version once #657 merges.
+deploy = ["nousergon-lib @ https://github.com/nousergon/nousergon-lib/archive/58ffabdcf30e71a7d50935b3f25120c62b961d37.tar.gz#sha256=4bdde2ead039d49ca2c03c4013005ea7f3f37697dac94d2de476cebe376cd772"]
 
 [project.scripts]
 nousergon-console = "console.__main__:main"
@@ -67,7 +71,7 @@ host-lock = "nousergon-console-host.lock"
 tag-prefix = "console-version"
 first-anchor = "0.1.0"
 first-anchor-commit = "7fd3c4e1d482f08ec5b2f3a68a49e922b44e4fcb"
-extras = ["aws", "calendar"]
+extras = ["aws", "calendar", "deploy"]
 ci-workflow = ".github/workflows/test.yml"
 ci-job = "pytest"
 

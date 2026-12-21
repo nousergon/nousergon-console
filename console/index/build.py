@@ -177,6 +177,13 @@ class BuildInfo:
     #: was / was not restored), None for every steady-state rebuild, so warm and
     #: cold starts are never averaged together.
     restart_cache: str | None = None
+    #: The serving process and the resolved `--config` path it built from,
+    #: stamped on every index a `serve` process builds. A deployer's readiness
+    #: probe compares them with the unit's main PID and the release it just
+    #: activated (`console/deploy.py`), so "ready" names one process on one
+    #: release. None on an index no `serve` built (`index`, tests).
+    pid: int | None = None
+    config: str | None = None
 
     @property
     def cadence_overrun(self) -> bool:

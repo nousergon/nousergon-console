@@ -10,6 +10,8 @@ Commands:
 - ``console`` / ``console serve`` — build the index and serve it.
 - ``console index`` — build the index and print a machine-readable JSON dump
   of its entities and edges to stdout (the versioned §5.3 projection).
+- ``console deploy --config <host config>`` — reconcile this host with its
+  configuration repository (``deploy.py``; ``--contract``, ``--render DIR``).
 - ``console config check <path>`` — load a config file or ``config.d/``
   directory exactly as ``serve`` would and exit 1 naming every error.
 
@@ -19,6 +21,8 @@ fragments (``config_dir.py``).
 from __future__ import annotations
 
 import argparse
+import os
+from pathlib import Path
 from typing import Any
 
 from .config import (build_index, check_config, load_config, serve_settings, supervised_index,
@@ -37,7 +41,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--host", default=None, help="override bind host (default from config)")
     ap.add_argument("--port", type=int, default=None, help="override port (default from config)")
     sub = ap.add_subparsers(dest="command",
-                            metavar="{serve,index,check-namespace,doctor,config}")
+                            metavar="{serve,index,check-namespace,doctor,config,deploy}")
     # Sub-parser flags use SUPPRESS so a flag given before the subcommand
     # survives (the sub-parser default would otherwise overwrite it).
     serve_p = sub.add_parser("serve", help="build the index and serve it (default)")
@@ -72,8 +76,24 @@ def main(argv: list[str] | None = None) -> int:
     check_p = config_sub.add_parser(
         "check", help="exit 1 unless `serve` would load this config without error")
     check_p.add_argument("path", help="a config.yaml file or a config.d/ directory")
+    deploy_p = sub.add_parser(
+        "deploy", help="reconcile this host with its configuration repository (the release puller)")
+    deploy_p.add_argument("--config", default=argparse.SUPPRESS, required=True, type=str,
+                          help="the host configuration: a YAML file with a deploy: mapping")
+    deploy_p.add_argument("--contract", action="store_true",
+                          help="print the signals each run publishes; with --alarm, check the alarm")
+    deploy_p.add_argument("--alarm", default=None,
+                          help="a CloudWatch alarm definition (JSON) to check against the contract")
+    deploy_p.add_argument("--render", default=None, metavar="DIR",
+                          help="write this release's systemd units into DIR")
     args = ap.parse_args(argv)
 
+    if args.command == "deploy":
+        from .deploy import run as deploy  # needs the `deploy` extra (nousergon-lib)
+
+        return deploy(Path(args.config), contract=args.contract,
+                      alarm=None if args.alarm is None else Path(args.alarm),
+                      render=None if args.render is None else Path(args.render))
     if args.command == "config":
         errors = check_config(args.path)
         for error in errors:
@@ -128,7 +148,7 @@ def main(argv: list[str] | None = None) -> int:
     # supervisor thread. Until it does, the surface serves an empty index
     # marked stale with "first index build has not completed yet" — visibly
     # not-yet-built rather than a refused connection.
-    supervisor = supervised_index(config)
+    supervisor = supervised_index(config, os.path.realpath(args.config))
     server = serve(supervisor, host=host, port=port)
     supervisor.start()
     print(f"nousergon-console serving on http://{host}:{port} — "

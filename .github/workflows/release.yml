@@ -1,8 +1,9 @@
 name: release
 
-# Publishes the wheel that test.yml built and tested at this exact main commit as
-# the GitHub release `v<version>`, with its manifest and `nousergon-console-host.lock`, for
-# nousergon_lib.host_release to install by version and lock SHA-256 (row C-1).
+# Publishes the wheel and host lock that test.yml built and tested at this exact main
+# commit, with the manifest binding both, as the immutable GitHub release for that
+# version (nousergon_lib.release_channel), for nousergon_lib.host_release to install by
+# version and lock SHA-256 (row C-1). Names come from the channel's metadata.
 on:
   push:
     branches: [main]
@@ -33,62 +34,42 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
-      - name: Verify exact main CI and download its tested wheel
+      - name: Verify exact main CI and download its tested candidate
         id: candidate
         env:
           GH_TOKEN: ${{ github.token }}
           # TODO(nousergon-lib#656): pin the released nousergon-lib version once it merges.
-          RELEASE_CHANNEL: nousergon-lib @ git+https://github.com/nousergon/nousergon-lib@91f96abbeadefe8076412c357e1ee30510e9fe5d
+          RELEASE_CHANNEL: nousergon-lib @ git+https://github.com/nousergon/nousergon-lib@e3c84aa169405807c290e95f2caf9976c5f82d5a
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python -m venv "$RUNNER_TEMP/channel"
           "$RUNNER_TEMP/channel/bin/pip" install --quiet "$RELEASE_CHANNEL"
           channel="$RUNNER_TEMP/channel/bin/nousergon-release-channel"
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-          ci=$("$channel" wait-ci "$GITHUB_REPOSITORY" "$GITHUB_SHA")
-          read -r run attempt <<< "$ci"
-          gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "console-wheel-$attempt" --dir candidate
-          binding=$("$channel" verify-wheel candidate "$GITHUB_SHA")
+          meta=$("$channel" metadata)
+          read -r run attempt <<< "$("$channel" wait-ci "$GITHUB_REPOSITORY" "$GITHUB_SHA")"
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$(jq -r .ci_artifact <<< "$meta")-$attempt" --dir candidate
+          view=$("$channel" verify-candidate candidate "$GITHUB_SHA")
           {
+            echo "channel=$channel"
             echo "run=$run"
             echo "attempt=$attempt"
-            echo "wheel=$(jq -r .wheel <<< "$binding")"
-            echo "version=$(jq -r .version <<< "$binding")"
-            echo "digest=$(jq -r .sha256 <<< "$binding")"
+            echo "wheel=$(jq -r .wheel <<< "$view")"
+            echo "lock=$(jq -r .host_lock <<< "$meta")"
           } >> "$GITHUB_OUTPUT"
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
         with:
           subject-path: |
             candidate/${{ steps.candidate.outputs.wheel }}
-            candidate/nousergon-console-host.lock
+            candidate/${{ steps.candidate.outputs.lock }}
           create-storage-record: false
-      - name: Publish the tested wheel and verify immutability
+      # Refuses unless the repository's releases are immutable; on a rerun after an
+      # interrupted verification it verifies the existing release instead of re-creating
+      # it. Every published asset must match the CI manifest's digests; nothing is deleted.
+      - name: Publish the tested candidate and verify every asset against CI
         env:
           GH_TOKEN: ${{ github.token }}
           CHANNEL: ${{ steps.candidate.outputs.channel }}
-          WHEEL: ${{ steps.candidate.outputs.wheel }}
-          VERSION: ${{ steps.candidate.outputs.version }}
-          DIGEST: ${{ steps.candidate.outputs.digest }}
           CI_RUN: ${{ steps.candidate.outputs.run }}
           CI_ATTEMPT: ${{ steps.candidate.outputs.attempt }}
-        run: |
-          set -euo pipefail
-          tag="v$VERSION"
-          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag")
-          ref_sha=$(jq -r --arg ref "refs/tags/$tag" '.[] | select(.ref == $ref) | .object.sha' <<< "$refs")
-          if [[ -z "$ref_sha" ]]; then
-            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" >/dev/null
-          else
-            test "$ref_sha" = "$GITHUB_SHA"
-          fi
-          lock_sha=$(sha256sum candidate/nousergon-console-host.lock | cut -d' ' -f1)
-          {
-            printf -- '- Version: %s\n- Source SHA: %s\n' "$VERSION" "$GITHUB_SHA"
-            printf -- '- Wheel SHA-256: %s\n- nousergon-console-host.lock SHA-256: %s\n' "$DIGEST" "$lock_sha"
-            printf -- '- [Exact main CI](%s/%s/actions/runs/%s/attempts/%s)\n' \
-              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$CI_RUN" "$CI_ATTEMPT"
-          } > release-notes.md
-          gh release create "$tag" "candidate/$WHEEL" candidate/nousergon-console-wheel.json candidate/nousergon-console-host.lock \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --title "nousergon-console $VERSION" --notes-file release-notes.md
-          "$CHANNEL" verify-release "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$tag" "$WHEEL" "sha256:$DIGEST"
+        run: '"$CHANNEL" publish "$GITHUB_REPOSITORY" "$GITHUB_SHA" candidate --ci-run "$CI_RUN" --ci-attempt "$CI_ATTEMPT"'

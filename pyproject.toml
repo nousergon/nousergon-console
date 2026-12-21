@@ -56,7 +56,10 @@ fallback_version = "0.0.0"
 describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "console-version/*"]
 
 # The hash-locked GitHub release that nousergon_lib.host_release installs
-# (nousergon_lib.release_channel; system-ops pins version + lock SHA-256).
+# (nousergon_lib.release_channel; system-ops pins version + lock SHA-256). The one home
+# of the asset names, the anchor prefix and the host's extras: test.yml and release.yml
+# read them from `nousergon-release-channel metadata`, and the channel refuses a
+# [tool.setuptools_scm] above whose tag_regex or describe --match names other anchors.
 [tool.nousergon-release]
 package = "nousergon-console"
 manifest = "nousergon-console-wheel.json"
@@ -64,6 +67,7 @@ host-lock = "nousergon-console-host.lock"
 tag-prefix = "console-version"
 first-anchor = "0.1.0"
 first-anchor-commit = "7fd3c4e1d482f08ec5b2f3a68a49e922b44e4fcb"
+extras = ["aws", "calendar"]
 ci-workflow = ".github/workflows/test.yml"
 ci-job = "pytest"
 

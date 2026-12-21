@@ -21,7 +21,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from .config import (build_index, check_config, load_config, supervised_index,
+from .config import (build_index, check_config, load_config, serve_settings, supervised_index,
                      validate_config)
 from .diagnose import doctor, render_text
 from .index.graph import Index
@@ -116,9 +116,9 @@ def main(argv: list[str] | None = None) -> int:
         # is usable as a check in a deploy script rather than only by eye.
         return 0 if diagnosis.ok else 1
 
-    console_cfg = config.get("console", {})
-    host = args.host or console_cfg.get("bind", "127.0.0.1")
-    port = args.port or int(console_cfg.get("port", 5180))
+    settings = serve_settings(config)  # the parse `config check` runs
+    host = args.host or settings.bind
+    port = args.port or settings.port
 
     # §5.9: the index rebuilds on a declared cadence and swaps atomically. A
     # surface built once at start and served indefinitely renders every row's

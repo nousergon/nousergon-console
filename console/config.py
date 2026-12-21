@@ -36,7 +36,8 @@ from .adapters import (
     yaml_directory,
 )
 from . import demo as demo_mode
-from .config_dir import FragmentError, assemble as assemble_fragments, with_presets
+from .config_dir import (
+    FragmentError, assemble as assemble_fragments, load_yaml, resolve_local_paths, with_presets)
 from .drivers import KNOWN_DRIVERS, resolve_bindings
 from .drivers.context import defaults as driver_defaults
 from .index import milestones as milestone_predicates
@@ -81,14 +82,57 @@ ADAPTERS = {
 
 def load_config(path: str) -> dict[str, Any]:  # pyright: ignore[reportExplicitAny] - raw YAML
     """The config at `path`: one YAML file, or a `config.d/` directory of
-    fragments assembled by `config_dir.assemble`, plus any named `presets:`
-    (raises `FragmentError`)."""
+    fragments assembled by `config_dir.assemble`, plus any named `presets:`,
+    with relative local paths resolved against the config's directory (raises
+    `FragmentError`, or `yaml.YAMLError` on a duplicate key)."""
     if os.path.isdir(path):
-        config = assemble_fragments(path)
+        config, base = assemble_fragments(path), path
     else:
-        with open(path) as fh:
-            config = cast("dict[str, object]", yaml.safe_load(fh) or {})
-    return cast("dict[str, Any]", with_presets(config))  # pyright: ignore[reportExplicitAny] - raw YAML
+        raw: object = load_yaml(path) or {}
+        if not isinstance(raw, dict):
+            raise FragmentError(f"{path}: a config must be a mapping")
+        config, base = cast("dict[str, object]", raw), os.path.dirname(path)
+    config = resolve_local_paths(with_presets(config), os.path.abspath(base))
+    return cast("dict[str, Any]", config)  # pyright: ignore[reportExplicitAny] - raw YAML
+
+
+@dataclass(frozen=True)
+class ServeSettings:
+    """The `console:` settings `serve` reads before it binds or builds."""
+
+    bind: str
+    port: int
+    refresh_seconds: float
+    staleness_factor: float
+
+
+def serve_settings(config: dict[str, Any]) -> ServeSettings:  # pyright: ignore[reportExplicitAny] - raw YAML
+    """The one parse of `console.bind`, `port`, `refresh_seconds` and
+    `staleness_factor`, shared by `serve` and `config check` so a value serve
+    would refuse cannot pass the check. Raises `ConfigError` naming the key."""
+    raw: object = config.get("console") or {}
+    if not isinstance(raw, dict):
+        raise ConfigError("console: must be a mapping")
+    cfg = cast("dict[str, object]", raw)
+
+    def number(key: str, default: float) -> float:
+        value = cfg.get(key)
+        if value is None:
+            return default
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+            raise ConfigError(f"console.{key}: must be a positive number, not {value!r}")
+        return float(value)
+
+    bind = cfg.get("bind", "127.0.0.1")
+    if not isinstance(bind, str) or not bind:
+        raise ConfigError(f"console.bind: must be a host name or address, not {bind!r}")
+    port = cfg.get("port", 5180)
+    if isinstance(port, bool) or not isinstance(port, int) or not 0 < port < 65536:
+        raise ConfigError(f"console.port: must be an integer port 1-65535, not {port!r}")
+    return ServeSettings(
+        bind=bind, port=port,
+        refresh_seconds=number("refresh_seconds", DEFAULT_REFRESH_SECONDS),
+        staleness_factor=number("staleness_factor", 1.5))
 
 
 class ConfigError(Exception):
@@ -441,10 +485,11 @@ def check_config(path: str) -> list[str]:
     except (OSError, yaml.YAMLError, FragmentError) as exc:
         return [f"{path}: {exc}"]
     errors: list[str] = []
-    try:
-        validate_config(config)
-    except ConfigError as exc:
-        errors.append(str(exc))
+    for preflight in (validate_config, serve_settings):
+        try:
+            _ = preflight(config)
+        except ConfigError as exc:
+            errors.append(str(exc))
     try:
         declared = parse_declarations(config)
     except Exception as exc:  # noqa: BLE001 - any raise here fails the serving build
@@ -487,9 +532,7 @@ def build_index(config: dict[str, Any]) -> Index:
     # One tolerance, set before any claim arrives: the merge's DISABLED/MISSED
     # comparison and §9.6's staleness audit both read it, and they must not be
     # able to disagree about one row (`index/cadence_state.py`).
-    index.set_staleness_factor(
-        float((config.get("console") or {}).get("staleness_factor", 1.5))
-    )
+    index.set_staleness_factor(serve_settings(config).staleness_factor)
     # §7's denominator is the FLEET's registry set, not the configured one
     # (alpha-engine-config-I10035): parsed before any adapter so a malformed
     # manifest is named, never silently shrinks the count. Per-fragment like
@@ -882,13 +925,12 @@ def _driver_context(config: dict[str, Any]) -> dict[str, Any]:
     A clock and a staleness factor. Which bucket, group or table a component
     uses is in that component's descriptor, and nothing here may carry it.
     """
-    console_cfg = config.get("console") or {}
     return {
         # Production readers first (`drivers/context.py`) — a build with no
         # injected reader is the LIVE build, and until 2026-08-17 that build
         # had none, so every S3-bound binding failed on the box (config-I7425).
         **driver_defaults(),
-        "staleness_factor": float(console_cfg.get("staleness_factor", 1.5)),
+        "staleness_factor": serve_settings(config).staleness_factor,
         # Values live only in the gitignored runtime config; descriptors carry
         # the stable key, never a DSN or password (§2.7).
         "sql_credentials": dict(config.get("sql_credentials") or {}),
@@ -911,10 +953,7 @@ def supervised_index(config: dict[str, Any]) -> Supervisor:
     thing kept across a RESTART is the last good index (`warm_start.py`), served
     marked stale until the first rebuild replaces it.
     """
-    refresh = float(
-        (config.get("console") or {}).get("refresh_seconds")
-        or DEFAULT_REFRESH_SECONDS
-    )
+    refresh = serve_settings(config).refresh_seconds
     # defer_first_build: the caller binds a port right after this returns, and
     # a full pass takes 93.5s on the live box. See Supervisor.__init__.
     from .index import warm_start

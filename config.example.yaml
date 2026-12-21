@@ -1792,7 +1792,7 @@ pages:
 # under `hide.facets`, do not exist in the demo; `hide.fields` are stripped
 # from every row. Report sections are not shown. Every response is redacted
 # for account ids, ARNs, key and token shapes, private keys, e-mail and IP
-# addresses, instance ids and storage URIs — always, whatever this block says
+# addresses, instance ids, storage URIs and cloud-console links — always, whatever this block says
 # — plus `redact.prefixes` (e.g. parameter-store paths) and `redact.patterns`.
 # `links.external` (optional) lists regexes, matched from the start of the URL,
 # that an EXTERNAL link must match to stay a link; any other external link

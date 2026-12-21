@@ -48,6 +48,11 @@ from ..sqlite_readonly import connect_read_only
 #: statement of what should exist (§2.5).
 CLAIM_CLASS = ClaimClass.OBSERVATION
 
+#: Config keys naming a local file or directory this adapter opens, as paths
+#: into its config; `load_config` resolves a relative one against the config's
+#: own directory (`config.resolve_local_paths`).
+LOCAL_PATHS: tuple[tuple[str, ...], ...] = (("database",),)
+
 name = "sql-source"
 produces = ("signal", "decision", "artifact", "cycle", "incident", "component", "run")
 

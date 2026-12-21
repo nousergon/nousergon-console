@@ -37,9 +37,9 @@ from __future__ import annotations
 
 import dataclasses
 import os
-from typing import Any
+from typing import Any, cast
 
-import yaml
+from ..config_dir import load_yaml
 
 
 @dataclasses.dataclass(frozen=True)
@@ -60,7 +60,7 @@ class DeclaredNamespaceCollision(Exception):
     """Raised by `assert_unique`. Carries every collision, not just the first —
     a build error that reports one of four duplicates gets fixed four times."""
 
-    def __init__(self, collisions: list[Collision]):
+    def __init__(self, collisions: list[Collision]) -> None:
         self.collisions = collisions
         super().__init__(
             "declared namespace is not unique (console-policy.md §3.6):\n  "
@@ -112,12 +112,12 @@ def _rows(path: str, id_field: str, alias_field: str = "alias_ids") -> list[tupl
             continue
         full = os.path.join(path, entry)
         try:
-            with open(full) as fh:
-                body = yaml.safe_load(fh) or {}
+            body = load_yaml(full)
         except Exception:  # noqa: BLE001 — see docstring; not this check's finding
             continue
         if not isinstance(body, dict):
             continue
+        body = cast("dict[str, object]", body)
         identifier = body.get(id_field)
         if identifier:
             found.append((str(identifier), full))

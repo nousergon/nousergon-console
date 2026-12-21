@@ -36,9 +36,11 @@ import os
 import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import yaml
+
+from ..config_dir import load_yaml
 
 #: What counts as "an edit to the console" for this number (§2.6's test).
 #: The registry directory itself is deliberately NOT in this list — adding a
@@ -68,8 +70,7 @@ def _git(repo_root: str, args: list[str]) -> str | None:
 
 def _component_id(fpath: Path, id_field: str) -> str | None:
     try:
-        with open(fpath) as fh:
-            row = yaml.safe_load(fh) or {}
+        row = cast("dict[str, Any]", load_yaml(str(fpath)) or {})  # pyright: ignore[reportExplicitAny] - a registry row is raw YAML
     except (OSError, yaml.YAMLError):
         return None
     cid = row.get(id_field)

@@ -27,15 +27,14 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-import yaml
+from .config_dir import load_yaml
 
 
 def load(path: str) -> Any:
     """The parsed document. Raises — the caller decides what a source it
     cannot read renders as, and for both callers that is `FAILED`, never an
     empty result rendered as a fleet with no artifacts (§5.5)."""
-    with open(path) as fh:
-        return yaml.safe_load(fh) or {}
+    return load_yaml(path) or {}
 
 
 def dig(raw: Any, dotted: str | None) -> Any:

@@ -17,30 +17,31 @@ The rules, which every deployment's fragments follow:
   the exception: each is a mapping of id to declaration merged by id across
   fragments, and an id declared twice is an error naming both files.
 - Every other file is **one adapter**: a mapping with at least `name` and
-  `kind`. Two adapters of one name is an error naming both files.
+  `kind`.
 - An empty directory is an error: a config with no adapters renders exactly
   like a healthy, quiet fleet.
 
-The result is a plain dict, the same shape `load_config` returns for a file.
+The result is a plain dict, the same shape `load_config` returns for a file,
+and from here on both go through the same checks in `console/config.py`: the
+closed set of top-level keys (`TOP_LEVEL_KEYS`, so a stray key such as an
+adapter's `name:` in a `_`-prefixed file fails instead of vanishing), local
+paths, and adapter-name uniqueness in `validate_config`.
 
 **Presets.** A top-level `presets: [<name>, ...]` adds the adapter fragments
 the package ships under `console/presets/<name>/`, ahead of the deployment's
-own, under the same rules (an adapter name declared in both is an error). A
+own. A preset named twice is an error; an adapter name a preset and the
+deployment both declare fails `validate_config` like any other repeat. A
 preset carries only what any deployment of that platform wants and no
 deployment fact: `aws` is the Lambda, EventBridge and Step Functions
-CloudWatch instances, reading the process region.
+CloudWatch instances, in the region the AWS SDK resolves for the process.
 
 **Duplicate keys.** Every fragment, and a single `config.yaml`, is read with
 `load_yaml`, which refuses a mapping that names one key twice. PyYAML's safe
 loader keeps the last value silently, so a page id declared twice in one file
 would vanish before the cross-file checks above could see it.
 
-**Local paths.** A relative file path an adapter opens (`LOCAL_PATHS`)
-resolves against the directory holding the config (the `config.d/` itself,
-or a single file's directory), the rule Prometheus and Compose use for the
-files their configs name. A release that copies its config tree therefore
-reads the registry documents copied with it, not whatever the process's
-working directory holds.
+**Duplicate keys** in every other YAML document the console reads (registry
+rows, registry documents) are refused by the same loader.
 """
 from __future__ import annotations
 
@@ -63,16 +64,6 @@ BASE_PREFIX = "_"
 #: once never edit the same file.
 MERGED_KEYS = frozenset({"pages"})
 
-
-#: Per adapter kind, the keys (a path into the fragment's `config:`) whose
-#: value is a local file or directory the adapter opens. A registry block
-#: (`registry:` / `registries:`) carries its `path` at its own top level.
-LOCAL_PATHS: dict[str, tuple[tuple[str, ...], ...]] = {
-    "declared-registry": (("path",),),
-    "yaml-directory": (("path",),),
-    "sql-query": (("db_path",),),
-    "object-store": (("keys_from", "path"),),
-}
 
 _MERGE_TAG = "tag:yaml.org,2002:merge"
 
@@ -110,30 +101,6 @@ def load_yaml(path: str) -> object:
         return cast("object", yaml.load(fh, Loader=_UniqueKeyLoader))  # noqa: S506 - a SafeLoader
 
 
-def _resolve(holder: object, keys: tuple[str, ...], base: str) -> None:
-    for key in keys[:-1]:
-        holder = cast("dict[str, object]", holder).get(key) if isinstance(holder, dict) else None
-    if isinstance(holder, dict):
-        doc = cast("dict[str, object]", holder)
-        value = doc.get(keys[-1])
-        if isinstance(value, str) and value and not os.path.isabs(value):
-            doc[keys[-1]] = os.path.normpath(os.path.join(base, value))
-
-
-def resolve_local_paths(config: dict[str, object], base: str) -> dict[str, object]:
-    """`config` with each relative `LOCAL_PATHS` value made absolute against
-    `base` (the directory holding the config), in place."""
-    registries = [config.get("registry"), *cast("list[object]", config.get("registries") or [])]
-    for reg in registries:
-        _resolve(reg, ("path",), base)
-    for adapter in cast("list[object]", config.get("adapters") or []):
-        if isinstance(adapter, dict):
-            doc = cast("dict[str, object]", adapter)
-            for keys in LOCAL_PATHS.get(str(doc.get("kind")), ()):
-                _resolve(doc.get("config"), keys, base)
-    return config
-
-
 def assemble(directory: str) -> dict[str, object]:
     """The config a `config.d/` directory declares. Raises `FragmentError`."""
     names = sorted(n for n in os.listdir(directory) if n.endswith((".yaml", ".yml")))
@@ -143,7 +110,6 @@ def assemble(directory: str) -> dict[str, object]:
     merged: dict[str, dict[object, object]] = {}
     owners: dict[tuple[str, object], str] = {}
     adapters: list[dict[str, object]] = []
-    seen: dict[str, str] = {}
     for fname in names:
         raw = load_yaml(os.path.join(directory, fname))
         if not isinstance(raw, dict):
@@ -174,32 +140,28 @@ def assemble(directory: str) -> dict[str, object]:
         name, kind = doc.get("name"), doc.get("kind")
         if not name or not kind:
             raise FragmentError(f"{fname}: an adapter fragment needs `name` and `kind`")
-        if str(name) in seen:
-            raise FragmentError(f"{fname}: adapter {name!r} is already declared by {seen[str(name)]}")
-        seen[str(name)] = fname
         adapters.append(doc)
     return {**base, "adapters": adapters}
 
 
 def with_presets(config: dict[str, object]) -> dict[str, object]:
     """`config` with each named preset's adapters ahead of its own. Raises
-    `FragmentError` on an unknown preset or an adapter name declared twice."""
+    `FragmentError` on an unknown preset or a preset named twice."""
     raw = config.pop("presets", None)
     if raw is None:
         return config
     if not isinstance(raw, list) or not all(isinstance(n, str) for n in cast("list[object]", raw)):
         raise FragmentError("`presets:` must be a list of preset names")
+    names = cast("list[str]", raw)
+    twice = sorted({n for n in names if names.count(n) > 1})
+    if twice:
+        raise FragmentError(f"`presets:` names {twice} more than once")
     available = sorted(os.listdir(PRESETS_DIR))
     preset_adapters: list[object] = []
-    for name in cast("list[str]", raw):
+    for name in names:
         if name not in available:
             raise FragmentError(f"unknown preset {name!r}; the package ships {available}")
         preset = assemble(os.path.join(PRESETS_DIR, name))
         preset_adapters.extend(cast("list[object]", preset["adapters"]))
     own = cast("list[object]", config.get("adapters") or [])
-    names = [str(cast("dict[str, object]", a).get("name")) for a in [*preset_adapters, *own]
-             if isinstance(a, dict)]
-    twice = sorted({n for n in names if names.count(n) > 1})
-    if twice:
-        raise FragmentError(f"adapter {twice} declared by a preset and by this config")
     return {**config, "adapters": [*preset_adapters, *own]}

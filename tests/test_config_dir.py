@@ -45,7 +45,11 @@ def test_directory_loads_as_the_one_file_it_declares(tmp_path):
     ({"_a.yaml": {"pages": {"p": PAGE}}, "_b.yaml": {"pages": {"p": PAGE}}},
      "already declared by _a.yaml"),
     ({"x.yaml": {"name": "s", "kind": "k"}, "y.yaml": {"name": "s", "kind": "k"}},
-     "already declared by x.yaml"),
+     "name(s) ['s'] declared more than once"),
+    # an adapter in a `_` file merged into the top level and vanished (#408 r2)
+    ({"_lam.yaml": {"name": "lam", "kind": "cloudwatch-metrics"}},
+     "unknown top-level key(s) ['kind', 'name']"),
+    ({"_a.yaml": {"registries": [5]}}, "`registries:` must be a list of mappings"),
     ({"_a.yaml": {"adapters": []}}, "must not carry `adapters:`"),
     ({"_a.yaml": {"pages": []}}, "must be a mapping of id"),
     ({"_a.yaml": "[]"}, "must be a mapping"),
@@ -54,7 +58,8 @@ def test_directory_loads_as_the_one_file_it_declares(tmp_path):
     ({"_a.yaml": {"presets": ["nope"]}}, "unknown preset 'nope'"),
     ({"_a.yaml": {"presets": "aws"}}, "must be a list"),
     ({"_a.yaml": {"presets": ["aws"]}, "x.yaml": {"name": "lambda-metrics", "kind": "k"}},
-     "declared by a preset and by this config"),
+     "name(s) ['lambda-metrics'] declared more than once"),
+    ({"_a.yaml": {"presets": ["aws", "aws"]}}, "names ['aws'] more than once"),
     # safe_load kept the second `p` and lost the first, check green (#408 review)
     ({"_a.yaml": "pages:\n  p: {title: A}\n  p: {title: B}\n"}, "found duplicate key 'p'"),
     # serve died on int("80a") after check passed (#408 review)
@@ -82,12 +87,18 @@ def test_a_preset_adds_the_packaged_adapters_ahead_of_the_deployments(tmp_path):
     assert names == ["events-metrics", "lambda-metrics", "states-metrics", "own"]
 
 
-def test_a_relative_registry_path_reads_the_copy_beside_the_config(tmp_path, monkeypatch):
+def test_relative_local_paths_read_the_copy_beside_the_config(tmp_path, monkeypatch):
     """A release copies its config tree; a relative path read against the
-    working directory would follow the mutable checkout instead (system-ops#17)."""
-    d = _tree(tmp_path, {"r.yaml": {"name": "r", "kind": "declared-registry",
-                                    "config": {"path": "../registry/r.yaml"}}})
+    working directory would follow the mutable checkout instead (system-ops#17).
+    One rule for every declared path: an adapter's `LOCAL_PATHS`, a registry
+    block's, and `console.repo_root`."""
+    d = _tree(tmp_path, {
+        "_base.yaml": {"console": {"repo_root": ".."},
+                       "registry": {"adapter": "yaml-directory", "path": "registry.d"}},
+        "r.yaml": {"name": "r", "kind": "sql-source", "config": {"database": "../x.db"}}})
     (tmp_path / "elsewhere").mkdir()
     monkeypatch.chdir(tmp_path / "elsewhere")
-    path = load_config(str(d))["adapters"][0]["config"]["path"]
-    assert path == str(tmp_path / "registry" / "r.yaml")
+    config = load_config(str(d))
+    assert config["adapters"][0]["config"]["database"] == str(tmp_path / "x.db")
+    assert config["registry"]["path"] == str(d / "registry.d")
+    assert config["console"]["repo_root"] == str(tmp_path)

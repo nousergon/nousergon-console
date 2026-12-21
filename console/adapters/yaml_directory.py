@@ -33,9 +33,9 @@ from __future__ import annotations
 
 import os
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
-import yaml
+from ..config_dir import load_yaml
 
 from .. import calendar_cadence
 from ..model.entity import Edge, Entity, Provenance
@@ -49,6 +49,11 @@ from ..trading_calendar import TradingDayChecker
 #: its declared lifecycle, owner and authority tier are. It does not say how
 #: anything is doing — that is an observation's job, and _state_rank encodes it.
 CLAIM_CLASS = ClaimClass.DECLARATION
+
+#: Config keys naming a local file or directory this adapter opens, as paths
+#: into its config; `load_config` resolves a relative one against the config's
+#: own directory (`config.resolve_local_paths`).
+LOCAL_PATHS: tuple[tuple[str, ...], ...] = (("path",),)
 
 name = "registry"
 produces = ("component",)
@@ -88,7 +93,7 @@ def fetch(
         if not fname.endswith((".yaml", ".yml")):
             continue
         fpath = os.path.join(path, fname)
-        row = yaml.safe_load(open(fpath)) or {}
+        row = cast("dict[str, Any]", load_yaml(fpath)) or {}  # pyright: ignore[reportExplicitAny, reportUnknownArgumentType] - raw YAML at an untyped path
         cid = row.get(id_field)
         if not cid:
             # A file with no id is a discovery problem, not a component — skip

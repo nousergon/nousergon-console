@@ -120,6 +120,11 @@ from ..trading_calendar import TradingDayChecker, default_trading_day_checker
 #: Object listings are an OBSERVATION (§2.5) — what is there and how fresh.
 CLAIM_CLASS = ClaimClass.OBSERVATION
 
+#: Config keys naming a local file or directory this adapter opens, as paths
+#: into its config; `load_config` resolves a relative one against the config's
+#: own directory (`config.resolve_local_paths`).
+LOCAL_PATHS: tuple[tuple[str, ...], ...] = (("keys_from", "path"),)
+
 name = "checks"
 produces = ("component", "run", "artifact")
 

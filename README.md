@@ -211,7 +211,9 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[test]"
 .venv/bin/python3 -m console               # serves locally against config.example.yaml
 ```
 
-`--config` takes one YAML file or a `config.d/` directory of fragments: `_`-prefixed files hold the non-adapter top-level keys, every other file is one adapter, read in filename order, and a key declared twice (across files or within one) is an error ([`console/config_dir.py`](console/config_dir.py)). A relative registry or database path resolves against the directory holding the config, not the working directory. `python3 -m console config check <file-or-dir>` loads it exactly as `serve` would and exits 1 naming every error.
+`--config` takes one YAML file or a `config.d/` directory of fragments: `_`-prefixed files hold the non-adapter top-level keys, every other file is one adapter, read in filename order, and a key declared twice (across files or within one) is an error ([`console/config_dir.py`](console/config_dir.py)). Top-level keys are a closed set (`TOP_LEVEL_KEYS` in [`console/config.py`](console/config.py)): an unknown one fails the load, and adapter names must be unique. A relative local path (each adapter's `LOCAL_PATHS`, a registry `path`, `console.repo_root`) resolves against the directory holding the config, not the working directory. `python3 -m console config check <file-or-dir>` loads it exactly as `serve` would and exits 1 naming every error.
+
+`console:` settings are parsed strictly, by one function serve and the check share: `port` must be a YAML integer 1-65535 and `refresh_seconds` / `staleness_factor` positive YAML numbers. A quoted number (`port: '5180'`) or `refresh_seconds: 0`, which earlier releases coerced or replaced with the default, is now refused naming the key.
 
 **How to test it.**
 

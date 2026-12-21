@@ -11,6 +11,7 @@ demo page shows are the same evaluation as the operator's page.
 """
 from __future__ import annotations
 
+import html
 import json
 import re
 import threading
@@ -49,6 +50,17 @@ SECRETS = {
     "cloud console link (GovCloud)": "https://console.amazonaws-us-gov.com/ec2/home?region=us-gov-west-1",
     "cloud console link (China)": "https://console.amazonaws.cn/s3/buckets/example-bucket",
     "cloud console link (mixed case)": "https://US-EAST-1.Console.AWS.Amazon.com/lambda/home",
+    # One row per URL SHAPE the canonical view must see through (#411):
+    "cloud console link (no scheme)": "console.aws.amazon.com/s3/buckets/example-bucket",
+    "cloud console link (host form)": "http://console.aws.amazon.com.:443?bucket=example-bucket",
+    "cloud console link (percent-encoded)":
+        "https%3A%2F%2Fconsole.aws.amazon.com%2Fs3%2Fbuckets%2Fexample-bucket",
+    "cloud console link (HTML references)": "https:&#x2F;&#x2F;console.aws.amazon.com&#x2F;s3",
+    "cloud console link (JSON-escaped)": "https:\\/\\/console.aws.amazon.com\\/s3\\/buckets\\/example-bucket",
+    "cloud console link (nested in a portal link)":
+        "https://d-0000000000.awsapps.com/start/#/console?destination="
+        "https%3A%2F%2Fconsole.aws.amazon.com%2Fs3%2Fbuckets%2Fexample-bucket",
+    "cloud console link (account sign-in host)": "https://210987654321.signin.aws.amazon.com/console",
 }
 LEAKY_NOTE = " · ".join(SECRETS.values())
 
@@ -318,16 +330,34 @@ def test_numbers_are_the_same_evaluation_in_both_views():
 def test_every_builtin_class_is_redacted(label):
     d = demo.parse({"enabled": False, "redact": {"prefixes": ["/example-org/"]}})
     out = d.redact(f"<td>before {SECRETS[label]} after</td>")
-    assert SECRETS[label] not in out
-    assert out.startswith("<td>before ") and out.endswith(" after</td>")
+    # The WHOLE sample is replaced: a redaction that kept a tail (a bucket
+    # name after the host) or ate the markup around it fails here.
+    assert re.fullmatch(r"<td>before (?:\[[^\]]+ hidden\])+ after</td>", out), out
 
 
 @pytest.mark.parametrize("text", [
     "2026-11-01T12:05:00Z", "1,234.56 USD", "v2 rank-IC -0.031", "+0.02% vs SPY",
     '<a href="/demo/page/demo-harness">The harness</a>', "4 of 12 challengers",
+    "see the AWS console", "https://docs.aws.amazon.com/console/latest/userguide/",
+    "https://github.com/o/r/issues/1?a=1&amp;b=2",
 ])
 def test_redaction_leaves_ordinary_text_alone(text):
     assert demo.DISABLED.redact(text) == text
+
+
+def test_redaction_keeps_a_chart_payload_parseable():
+    # A chart's `data-chart` attribute is HTML-escaped JSON; a redaction that
+    # ran on past `&quot;` ate the string's closing quote and `/charts.js`
+    # could no longer parse it (#411 review).
+    labels = [SECRETS["cloud console link"], SECRETS["ARN"], SECRETS["storage path"]]
+    attr = render_html._chart_data("k", labels, [{"label": "s", "kind": "bar",
+                                                  "values": [1, 2, 3]}], "n")
+    out = demo.DISABLED.redact(f"<svg{attr}></svg>")
+    match = re.search(r'data-chart="([^"]*)"', out)
+    assert match
+    payload = json.loads(html.unescape(match.group(1)))
+    assert payload["labels"] == ["[cloud console link hidden]", "[ARN hidden]",
+                                 "[storage path hidden]"]
 
 
 def test_declared_patterns_add_to_the_builtin_classes():

@@ -35,8 +35,9 @@ one is not a leak:
 3. *Text.* Every string of every demo response passes a redaction filter for the
    classes that must never reach an audience whatever a source wrote: cloud
    account ids, ARNs, access-key and token shapes, private-key blocks, e-mail
-   addresses, instance ids, storage URIs, IP addresses, and any declared
-   prefix (parameter-store paths). These built-in classes cannot be disabled
+   addresses, instance ids, storage URIs, cloud-console links (any partition,
+   any spelling), IP addresses, and any declared prefix (parameter-store
+   paths). These built-in classes cannot be disabled
    by config; config can only ADD patterns.
 
 The publication test that decides what a deployment hides (cost and spend,
@@ -50,6 +51,7 @@ import dataclasses
 import fnmatch
 import html as _html
 import re
+import unicodedata
 import urllib.parse
 from dataclasses import dataclass
 from typing import Any, Iterator, Mapping
@@ -65,10 +67,108 @@ _HIDE_KEYS = {"kinds", "facets", "fields"}
 _REDACT_KEYS = {"prefixes", "patterns"}
 _LINKS_KEYS = {"external"}
 
+#: One character of a redactable token, as it appears in a rendered page or a
+#: JSON string: anything but whitespace, the HTML metacharacters `<>"'` and a
+#: backslash, and not an HTML character reference that ESCAPES one of them
+#: (`&quot;`, `&#39;`, `&#x27;`, `&lt;` ...). So a redaction can never split a
+#: tag, an attribute, or the escaped JSON inside one (a chart's `data-chart`
+#: attribute is `{&quot;labels&quot;: ...}`: a pattern that ran on past
+#: `&quot;` ate the string's closing quote and the payload no longer parsed).
+#: A JSON-escaped slash (`\/`) stays inside the token. Every built-in class
+#: that ends at a token boundary uses this one definition.
+_ESCAPED_TERMINATOR = r"&(?i:quot|apos|lt|gt|#0*(?:34|39|60|62)|#x0*(?:22|27|3c|3e));"
+_TOKEN_CHAR = r"(?:\\/|(?!" + _ESCAPED_TERMINATOR + r")&|[^\s<>\"'\\&])"
+
+
+class _ConsoleLinkPattern:
+    """The cloud-console class, judged on a canonical view of each token, the
+    way a URL filter or DLP engine does, not on its raw spelling.
+
+    A link reaches a page in many spellings: with or without a scheme, any
+    letter case, a port, a trailing-dot host, no path, percent-encoded
+    (`https%3A%2F%2F...`, once or more), as HTML character references, with
+    JSON-escaped slashes, or nested as a query value (an IAM Identity Center
+    portal's `destination=`, a sign-in `redirect_uri=`). A raw-text regex has
+    to list every spelling and missed new ones twice. Instead each token is
+    decoded layer by layer -- JSON `\\/`, percent-decoding, HTML unescaping,
+    Unicode NFKC with the IDNA dot equivalents, lower case -- until it stops
+    changing, and the WHOLE original token is replaced when any layer names a
+    console host. A token still changing after `_MAX_LAYERS` decodings cannot
+    be judged and is replaced too (fail closed).
+
+    A host is matched as a whole DNS name anywhere in a decoded layer
+    (trailing dots allowed), not only in the authority that
+    `urllib.parse.urlsplit` would return: the leak this class exists for is
+    as often a console URL in a query VALUE or in schemeless text, where no
+    URL parser looks for a host. Every `urlsplit(...).hostname` of a URL in
+    the layer is such a name (a port, userinfo and path all end it)."""
+
+    #: Console and sign-in hosts, by partition: a host is one of these or a
+    #: subdomain of one (`us-east-1.console.aws.amazon.com`, the account form
+    #: `111122223333.signin.aws.amazon.com`). Sources: sign-in hosts of all
+    #: eight partitions from botocore's `signin` endpoint rule set
+    #: (`botocore/data/signin/2023-01-01/endpoint-rule-set-1.json`, the
+    #: `{Region}.signin.<domain>` templates); console hosts from AWS docs --
+    #: "AWS Management Console endpoints" (commercial, GovCloud), the China
+    #: regions' console (`console.amazonaws.cn`) and the European Sovereign
+    #: Cloud console guide (`<region>.console.amazonaws-eusc.eu`). The ISO
+    #: partitions publish no console host, so only their sign-in hosts are
+    #: listed. Hard-coded rather than read from botocore at run time: boto3 is
+    #: an optional extra and demo mode must hold without it.
+    HOSTS: tuple[str, ...] = (
+        "console.aws.amazon.com", "signin.aws.amazon.com",
+        "console.amazonaws-us-gov.com", "signin.amazonaws-us-gov.com",
+        "signin-fips.amazonaws-us-gov.com",
+        "console.amazonaws.cn", "signin.amazonaws.cn",
+        "console.amazonaws-eusc.eu", "signin.amazonaws-eusc.eu",
+        "signin.c2shome.ic.gov", "signin.sc2shome.sgov.gov",
+        "signin.csphome.adc-e.uk", "signin.csphome.hci.ic.gov",
+    )
+    _MAX_LAYERS = 6
+    #: A token, or an escaped terminator consumed whole so that no token
+    #: starts inside one (`quot;https://...`).
+    _TOKEN = re.compile("(?P<terminator>" + _ESCAPED_TERMINATOR + ")|" + _TOKEN_CHAR + "+")
+    #: A listed host as a whole DNS name or its subdomain: not preceded by a
+    #: label character, and followed only by trailing dots and then something
+    #: that is not a DNS-name character (a port, path, `?`, `#`, `&`, end).
+    _HOST = re.compile(r"(?<![a-z0-9-])(?:" + "|".join(re.escape(h) for h in HOSTS)
+                       + r")(?=\.*(?:[^a-z0-9.-]|\Z))")
+    _WORTH_DECODING = re.compile(r"(?i)console\.|signin|[%&\\]|[^\x00-\x7f]")
+    #: Characters WHATWG URL host parsing (UTS #46) maps to a dot.
+    _DOTS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
+
+    def _canonical(self, layer: str) -> str:
+        return unicodedata.normalize("NFKC", layer).translate(self._DOTS).lower()
+
+    def _names_console_host(self, layer: str) -> bool:
+        return self._HOST.search(self._canonical(layer)) is not None
+
+    def _console_token(self, token: str) -> bool:
+        if not self._WORTH_DECODING.search(token):
+            # Nothing to decode (ASCII, no `%`, `&` or `\\`): the token is its
+            # own canonical view, and every listed host spells `console.` or
+            # `signin` in it.
+            return False
+        layer = token
+        for _ in range(self._MAX_LAYERS):
+            if self._names_console_host(layer):
+                return True
+            decoded = _html.unescape(urllib.parse.unquote(layer.replace("\\/", "/")))
+            if decoded == layer:
+                return False
+            layer = decoded
+        return True
+
+    def sub(self, repl: str, text: str) -> str:
+        return self._TOKEN.sub(
+            lambda m: repl if m.group("terminator") is None and self._console_token(m.group())
+            else m.group(), text)
+
+
 #: Built-in redaction classes: (label, pattern). Always applied in demo mode;
-#: config can add to them and never remove one. Each pattern excludes the HTML
-#: metacharacters `<>"'` (and a backslash) so a redaction can never split a
-#: tag or an attribute.
+#: config can add to them and never remove one. Each pattern stops at a token
+#: boundary (`_TOKEN_CHAR`) or excludes the HTML metacharacters itself, so a
+#: redaction can never split a tag or an attribute.
 class _EmailPattern:
     """The e-mail class, matched exactly as the regex
     ``[A-Za-z0-9._%+-]+@<domain>`` would be under ``re.sub``, in linear time.
@@ -102,18 +202,18 @@ class _EmailPattern:
         return "".join(out)
 
 
-BUILTIN_REDACTIONS: tuple[tuple[str, re.Pattern[str] | _EmailPattern], ...] = tuple(
+BUILTIN_REDACTIONS: tuple[tuple[str, re.Pattern[str] | _EmailPattern | _ConsoleLinkPattern], ...] = tuple(
     (label, re.compile(pattern) if isinstance(pattern, str) else pattern) for label, pattern in (
         # A cloud-console link names buckets, keys and resources in its path.
-        ("cloud console link", r"(?i)https://[a-z0-9.-]*console\.(?:aws\.amazon\.com|amazonaws-us-gov\.com|amazonaws\.cn)/[^\s<>\"'\\]*"),
+        ("cloud console link", _ConsoleLinkPattern()),
         ("private key", r"-----BEGIN [A-Z ]*PRIVATE KEY-----[^<\"']*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"),
-        ("ARN", r"\barn:aws[a-z-]*:[^\s<>\"'\\]+"),
+        ("ARN", r"\barn:aws[a-z-]*:" + _TOKEN_CHAR + "+"),
         ("access key", r"\b(?:AKIA|ASIA|AGPA|AIDA|AROA)[0-9A-Z]{16}\b"),
         ("token", r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
                   r"|xox[abprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9_-]{20,})"),
-        ("credential", r"(?i)\b(?:password|passwd|secret|api[_-]?key|token)\s*[:=]\s*[^\s<>\"'\\]+"),
+        ("credential", r"(?i)\b(?:password|passwd|secret|api[_-]?key|token)\s*[:=]\s*" + _TOKEN_CHAR + "+"),
         ("e-mail", _EmailPattern()),
-        ("storage path", r"\bs3a?://[^\s<>\"'\\]+"),
+        ("storage path", r"\bs3a?://" + _TOKEN_CHAR + "+"),
         ("instance id", r"\bi-(?:[0-9a-f]{17}|[0-9a-f]{8})\b"),
         ("account id", r"(?<![\w.:/-])(?:\d{12}|\d{4}-\d{4}-\d{4})(?![\w.-])"),
         ("IP address", r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])"),
@@ -237,7 +337,7 @@ class Demo:
         for pattern in self.redact_patterns:
             text = pattern.sub("[hidden]", text)
         for prefix in self.redact_prefixes:
-            text = re.sub(r"(?<![\w/])" + re.escape(prefix) + r"[^\s<>\"'\\]*", "[path hidden]", text)
+            text = re.sub(r"(?<![\w/])" + re.escape(prefix) + _TOKEN_CHAR + "*", "[path hidden]", text)
         return text
 
 

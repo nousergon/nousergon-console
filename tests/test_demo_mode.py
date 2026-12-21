@@ -46,6 +46,9 @@ SECRETS = {
     "private key": "-----BEGIN RSA " + "PRIVATE KEY-----MIIEow-----END RSA " + "PRIVATE KEY-----",
     "declared prefix": "/example-org/telegram/BOT_TOKEN",
     "cloud console link": "https://console.aws.amazon.com/s3/buckets/example-bucket?prefix=private/",
+    "cloud console link (GovCloud)": "https://console.amazonaws-us-gov.com/ec2/home?region=us-gov-west-1",
+    "cloud console link (China)": "https://console.amazonaws.cn/s3/buckets/example-bucket",
+    "cloud console link (mixed case)": "https://US-EAST-1.Console.AWS.Amazon.com/lambda/home",
 }
 LEAKY_NOTE = " · ".join(SECRETS.values())
 

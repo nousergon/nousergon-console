@@ -1,0 +1,27 @@
+name: crucible-trading-orders
+kind: s3-records
+enabled: true
+produces: [decision]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/trader/execution_shortfall/
+  kind: decision
+  question: Which orders did the session send, at what decision price, and what did each fill at?
+  key_pattern: "^crucible/trader/execution_shortfall/(?P<day>\\d{4}-\\d{2}-\\d{2})\\.json$"
+  records_path: orders
+  id_template: "crucible-trading:order@{day}:{order_id}"
+  state_field: side
+  facets:
+    pane: {value: crucible-v2}
+    trading_day: {path: trading_day}
+    crucible_trading: {value: order}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    symbol: {path: symbol, render: text}
+    side: {path: side, render: text}
+    quantity: {path: quantity, render: count, unit: shares, baseline: none}
+    decision_price: {path: decision_price, unit: USD, baseline: none}
+    filled_quantity: {path: filled_quantity, render: count, unit: shares, baseline: none}
+    fill_price: {path: fill_price, unit: USD, baseline: none}
+    shortfall_bps: {path: shortfall_bps, unit: bps, baseline: none}
+    submitted_at_utc: {path: submitted_at_utc, render: text}

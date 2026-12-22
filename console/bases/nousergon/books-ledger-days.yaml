@@ -1,0 +1,28 @@
+name: books-ledger-days
+kind: s3-records
+enabled: true
+produces: [cycle]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/trader/ledger/reconciliation/
+  kind: cycle
+  question: Does the ledger agree with the broker each day, and what is still in suspense?
+  key_pattern: "^crucible/trader/ledger/reconciliation/(?P<tenant>[a-z0-9][a-z0-9-]*)/(?P<day>\\d{4}-\\d{2}-\\d{2})\\.json$"
+  id_template: "books:day@{tenant}:{day}"
+  state_default: filed
+  facets:
+    pane: {value: back-office}
+    books: {value: day}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    tenant: {path: tenant, render: text}
+    clean: {path: clean, render: text}
+    entries_today: {path: entries_today, render: count, unit: entries, baseline: none}
+    trial_balance_usd: {path: trial_balance_cents, format: cents, unit: USD, baseline: 0}
+    ledger_cash_usd: {path: ledger_cash_cents, format: cents, unit: USD, baseline: none}
+    broker_cash_usd: {path: broker_cash_cents, format: cents, unit: USD, baseline: none}
+    suspense_cash_usd: {path: suspense.cash_cents, format: cents, unit: USD, baseline: 0}
+    open_breaks: {path: breaks, render: count, format: length, unit: breaks, baseline: none}
+    cleared_today: {path: cleared_today, render: count, format: length, unit: items, baseline: none}
+    rounded_to_broker_usd: {path: cash_rounded_to_broker_cents, format: cents, unit: USD, baseline: none}
+    rounding_balance_usd: {path: cash_rounding_balance_cents, format: cents, unit: USD, baseline: none}

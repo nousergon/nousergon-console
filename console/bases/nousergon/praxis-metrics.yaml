@@ -1,0 +1,85 @@
+name: praxis-metrics
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/checks/praxis-metrics/
+  kind: signal
+  question: What did Praxis spend, draft and land, and what did each removed check's behaviour do?
+  key_pattern: "^ops/checks/praxis-metrics/latest\\.json$"
+  records_path: rows
+  id_template: "praxis-metrics:{table}:{key}"
+  as_of_field: generated_utc
+  cadence: 2m
+  facets:
+    pane: {value: praxis-metrics}
+    table: {path: table}
+  fields:
+    alert: {path: alert, render: text}
+    basis: {path: basis, render: text}
+    box_green: {path: box_green, render: count, unit: items, baseline: none}
+    box_none: {path: box_none, render: count, unit: items, baseline: none}
+    box_red: {path: box_red, render: count, unit: items, baseline: none}
+    box_seconds: {path: box_seconds, render: value, unit: seconds, baseline: none}
+    box_seconds_max: {path: box_seconds_max, render: value, unit: seconds, baseline: none}
+    box_verdict: {path: box_verdict, render: text}
+    call_count: {path: call_count, render: count, unit: calls, baseline: none}
+    chain_errors: {path: chain_errors, render: count, unit: errors, baseline: none}
+    claim_to_landing_p50_s: {path: claim_to_landing_p50_s, render: value, unit: seconds, baseline: none}
+    claims: {path: claims, render: count, unit: claims, baseline: none}
+    cost_gate_findings: {path: cost_gate_findings, render: count, unit: findings, baseline: none}
+    cost_usd: {path: cost_usd, render: value, unit: usd, baseline: none}
+    credit_former_refusals: {path: credit_former_refusals, render: text}
+    credit_formerly_refused: {path: credit_formerly_refused, render: count, unit: calls, baseline: none}
+    credit_max_request_bytes: {path: credit_max_request_bytes, render: bytes, unit: bytes, baseline: none}
+    day: {path: day, render: text}
+    drafts: {path: drafts, render: count, unit: drafts, baseline: none}
+    ended_at: {path: ended_at, render: text}
+    family: {path: family, render: text}
+    intake_defaults: {path: intake_defaults, render: text}
+    item: {path: item, render: text}
+    key: {path: key, render: text}
+    landed: {path: landed, render: count, unit: items, baseline: none}
+    lane: {path: lane, render: text}
+    line_usd: {path: line_usd, render: value, unit: usd, baseline: none}
+    lint_violations: {path: lint_violations, render: count, unit: violations, baseline: none}
+    max_request_tokens: {path: max_request_tokens, render: count, unit: tokens, baseline: none}
+    max_turn_tokens_out: {path: max_turn_tokens_out, render: count, unit: tokens, baseline: none}
+    message: {path: message, render: text}
+    metrics_at: {path: metrics_at, render: text}
+    models: {path: models, render: text}
+    needs_fix: {path: needs_fix, render: count, unit: items, baseline: none}
+    outcome: {path: outcome, render: text}
+    package_lines: {path: package_lines, render: count, unit: lines, baseline: none}
+    praxis_mtd_usd: {path: praxis_mtd_usd, render: value, unit: usd, baseline: none}
+    reason: {path: reason, render: text}
+    red_line: {path: red_line, render: text}
+    red_line_drafts: {path: red_line_drafts, render: count, unit: drafts, baseline: none}
+    red_line_outcomes: {path: red_line_outcomes, render: text}
+    run_id: {path: run_id, render: text}
+    spent_usd: {path: spent_usd, render: value, unit: usd, baseline: none}
+    started_at: {path: started_at, render: text}
+    tokens_out: {path: tokens_out, render: count, unit: tokens, baseline: none}
+    tokens_out_max_draft: {path: tokens_out_max_draft, render: count, unit: tokens, baseline: none}
+    tokens_out_total: {path: tokens_out_total, render: count, unit: tokens, baseline: none}
+    turns: {path: turns, render: count, unit: turns, baseline: none}
+    turns_max: {path: turns_max, render: count, unit: turns, baseline: none}
+    turns_total: {path: turns_total, render: count, unit: turns, baseline: none}
+    typing_violations: {path: typing_violations, render: count, unit: errors, baseline: none}
+    usd_per_landed: {path: usd_per_landed, render: value, unit: usd, baseline: none}
+    used_pct: {path: used_pct, render: value, unit: pct, baseline: none}
+    model: {path: model, render: text}
+    visibility: {path: visibility, render: text}
+    policy_sha: {path: policy_sha, render: text}
+    drafter: {path: drafter, render: text}
+    reviewer: {path: reviewer, render: text}
+    policy_rule: {path: policy_rule, render: text}
+    updated_at: {path: updated_at, render: text}
+    low_draft: {path: low_draft, render: text}
+    low_review: {path: low_review, render: text}
+    mid_draft: {path: mid_draft, render: text}
+    mid_review: {path: mid_review, render: text}
+    high_draft: {path: high_draft, render: text}
+    high_review: {path: high_review, render: text}
+    no_reviewer_waits: {path: no_reviewer_waits, render: count, unit: waits, baseline: none}

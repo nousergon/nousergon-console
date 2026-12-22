@@ -1,0 +1,39 @@
+name: data-collection-board
+kind: s3-records
+enabled: true
+produces: [decision]
+config:
+  bucket: ${research_bucket}
+  prefix: data_collection/gates/
+  kind: decision
+  question: Which data-collection clauses are red right now?
+  key_pattern: "data_collection/gates/board/latest\\.json$"
+  records_path: rows
+  id_template: "data-collection-board:{clause}"
+  as_of_field: generated_utc
+  state_field: console_state
+  facets:
+    pipeline: {value: data-collection-board}
+    unit: {path: unit_id}
+    connection: {path: connection}
+    pane: {path: unit_id, map: {phase1: data-collector, standing: data-collector}}
+  fields:
+    connection: {path: connection, render: text, baseline: none}
+    consumers: {path: consumers, render: text, baseline: none}
+    retiring_consumers: {path: retiring_consumers, render: text, baseline: none}
+    connection_reason: {path: connection_reason, render: text, baseline: none}
+    connection_decision: {path: connection_decision, render: text, baseline: none}
+    units_connected: {path: connection_counts.connected, render: count, unit: units, baseline: none}
+    units_unconnected: {path: connection_counts.unconnected, render: count, unit: units, baseline: none}
+    units_unconnected_undecided: {path: connection_counts.unconnected_undecided, render: count, unit: units, baseline: none}
+    units_retired: {path: connection_counts.retired, render: count, unit: units, baseline: none}
+    units_total: {path: connection_counts.units_total, render: count, unit: units, baseline: none}
+    clause_state: {path: state}
+    clause: {path: clause}
+    unit_id: {path: unit_id}
+    phase: {path: phase}
+    requirement: {path: requirement}
+    evidence: {path: evidence}
+    detail: {path: detail}
+    as_of: {path: as_of}
+    source: {path: source}

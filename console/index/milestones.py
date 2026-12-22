@@ -52,8 +52,9 @@ accessor pair keeps all milestone knowledge in this one module.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence, cast
 
+from ..refusal import refused
 from ..model.fields import parse as parse_fields
 
 #: The closed comparator vocabulary. Closed for the same reason §5.8's render
@@ -243,46 +244,25 @@ def parse(raw: Any) -> tuple[Milestone, ...]:
     if raw is None:
         return ()
     if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
-        raise MilestoneConfigError(
-            "`milestones:` must be a list of milestone declarations, not "
-            f"{type(raw).__name__}"
-        )
+        raise refused(MilestoneConfigError, "milestones",
+                      "must be a list of milestone declarations", raw)
     out: list[Milestone] = []
-    seen: set[str] = set()
     for ordinal, entry in enumerate(raw, start=1):
         if not isinstance(entry, Mapping):
-            raise MilestoneConfigError(
-                f"milestone #{ordinal}: each entry must be a mapping, not "
-                f"{type(entry).__name__}"
-            )
+            raise refused(MilestoneConfigError, f"milestone #{ordinal}",
+                          "each entry must be a mapping", cast("object", entry))
         mid = str(entry.get("id") or "").strip()
         if not mid:
-            raise MilestoneConfigError(
-                f"milestone #{ordinal}: `id` is required — it is the milestone's "
-                "identity on the surface and in the JSON"
-            )
-        if mid in seen:
-            raise MilestoneConfigError(
-                f"milestone {mid!r}: declared twice — one namespace, one name "
-                "(§3.6)"
-            )
-        seen.add(mid)
+            raise refused(MilestoneConfigError, f'milestone #{ordinal}', "`id` is required — it is the milestone's identity on the surface and in the JSON")
         question = str(entry.get("question") or "").strip()
         if not question:
-            raise MilestoneConfigError(
-                f"milestone {mid!r}: `question` is required — §4.4 requires the "
-                "sentence the pane answers to be RENDERED on the pane, so it "
-                "cannot be left to a reviewer's memory"
-            )
+            raise refused(MilestoneConfigError, f'milestone {mid}', "`question` is required — §4.4 requires the sentence the pane answers to be RENDERED on the pane, so it cannot be left to a reviewer's memory")
         clauses = tuple(
             _clause(mid, ordinal2, c)
             for ordinal2, c in enumerate(entry.get("clauses") or (), start=1)
         )
         if not clauses:
-            raise MilestoneConfigError(
-                f"milestone {mid!r}: declares no clauses — a predicate with no "
-                "terms is answered by nothing and would render as vacuously met"
-            )
+            raise refused(MilestoneConfigError, f'milestone {mid}', 'declares no clauses — a predicate with no terms is answered by nothing and would render as vacuously met')
         tracker = entry.get("tracker")
         out.append(Milestone(
             id=mid, question=question,
@@ -302,27 +282,17 @@ def _journal(milestone_id: str, raw: Any) -> JournalSpec | None:
         return None
     where = f"milestone {milestone_id!r} `journal`"
     if not isinstance(raw, Mapping):
-        raise MilestoneConfigError(
-            f"{where}: must be a mapping, not {type(raw).__name__}"
-        )
+        raise refused(MilestoneConfigError, where, "must be a mapping", raw)
     bucket = str(raw.get("bucket") or "").strip()
     obj = str(raw.get("key") or "").strip()
     if not bucket or not obj:
-        raise MilestoneConfigError(
-            f"{where}: both `bucket` and `key` are required — a journal with "
-            "nowhere to land would silently keep no history while the pane "
-            "rendered a history section"
-        )
+        raise refused(MilestoneConfigError, where, 'both `bucket` and `key` are required — a journal with nowhere to land would silently keep no history while the pane rendered a history section')
     if obj.endswith("/"):
-        raise MilestoneConfigError(
-            f"{where}: `key` is one object, not a prefix — {obj!r} ends in '/'"
-        )
+        raise refused(MilestoneConfigError, f"{where}.key",
+                      "is one object, not a prefix, so it must not end in '/'")
     notify_raw = raw.get("notify") or {}
     if not isinstance(notify_raw, Mapping):
-        raise MilestoneConfigError(
-            f"{where}: `notify` must be a mapping, not "
-            f"{type(notify_raw).__name__}"
-        )
+        raise refused(MilestoneConfigError, f"{where}.notify", "must be a mapping", cast("object", notify_raw))
     sns_topic_arn = _opt_str(notify_raw.get("sns_topic_arn"))
     event_bus = _opt_str(notify_raw.get("event_bus"))
     notify = NotifySpec(
@@ -370,40 +340,28 @@ def _notify_region(where: str, sns_topic_arn: str | None,
             continue
         if not value.startswith("arn:"):
             if leg == "sns_topic_arn":
-                raise MilestoneConfigError(
-                    f"{where}: `notify.sns_topic_arn` must be a topic ARN, "
-                    f"not {value!r} — SNS publishes to an ARN only"
-                )
+                raise refused(MilestoneConfigError, f"{where}.notify.sns_topic_arn",
+                              "must be a topic ARN — SNS publishes to an ARN only")
             continue  # a bare bus name carries no region of its own
         parts = value.split(":")
         if len(parts) < 6 or not parts[3]:
-            raise MilestoneConfigError(
-                f"{where}: `notify.{leg}` {value!r} is not a regional ARN"
-            )
+            raise refused(MilestoneConfigError, f"{where}.notify.{leg}", "is not a regional ARN")
         implied[leg] = parts[3]
     if declared:
         clash = sorted(leg for leg, r in implied.items() if r != declared)
         if clash:
-            raise MilestoneConfigError(
-                f"{where}: `notify.region` {declared!r} contradicts the "
-                f"region in `notify.{clash[0]}` ({implied[clash[0]]!r})"
-            )
+            raise refused(MilestoneConfigError, f"{where}.notify.region",
+                          "contradicts the region in a notify leg's ARN")
         return declared
     regions = sorted(set(implied.values()))
     if len(regions) > 1:
-        raise MilestoneConfigError(
-            f"{where}: the notify legs name different regions {regions} and "
-            "no `notify.region` says which one the clients are built in"
-        )
+        raise refused(MilestoneConfigError, f"{where}.notify",
+                      "the legs name different regions and no `notify.region` "
+                      "says which one the clients are built in")
     if regions:
         return regions[0]
     if sns_topic_arn or event_bus:
-        raise MilestoneConfigError(
-            f"{where}: `notify` declares a leg but no `region`, and no leg is "
-            "an ARN that carries one — every delivery would fail with "
-            "NoRegionError on a host with no default region "
-            "(alpha-engine-config-I12723); declare `notify.region`"
-        )
+        raise refused(MilestoneConfigError, where, '`notify` declares a leg but no `region`, and no leg is an ARN that carries one — every delivery would fail with NoRegionError on a host with no default region (alpha-engine-config-I12723); declare `notify.region`')
     return None
 
 
@@ -417,21 +375,17 @@ def _positive(where: str, field: str, value: Any, default: float) -> float:
         return default
     if not isinstance(value, (int, float)) or isinstance(value, bool) \
             or value <= 0:
-        raise MilestoneConfigError(
-            f"{where}: `{field}` must be a positive number, not {value!r}"
-        )
+        raise refused(MilestoneConfigError, f"{where}.{field}", "must be a positive number", value)
     return float(value)
 
 
 def _clause(milestone_id: str, ordinal: int, raw: Any) -> Clause:
     where = f"milestone {milestone_id!r} clause #{ordinal}"
     if not isinstance(raw, Mapping):
-        raise MilestoneConfigError(
-            f"{where}: each clause must be a mapping, not {type(raw).__name__}"
-        )
+        raise refused(MilestoneConfigError, where, "each clause must be a mapping", raw)
     cid = str(raw.get("id") or "").strip()
     if not cid:
-        raise MilestoneConfigError(f"{where}: `id` is required")
+        raise refused(MilestoneConfigError, where, '`id` is required')
     where = f"milestone {milestone_id!r} clause {cid!r}"
     label = str(raw.get("label") or cid)
 
@@ -442,9 +396,7 @@ def _clause(milestone_id: str, ordinal: int, raw: Any) -> Clause:
         all_of = raw.get("all_of")
         if not isinstance(all_of, Sequence) or isinstance(all_of, (str, bytes)) \
                 or not all_of:
-            raise MilestoneConfigError(
-                f"{where}: `all_of` must be a non-empty list of bindings"
-            )
+            raise refused(MilestoneConfigError, where, '`all_of` must be a non-empty list of bindings')
         terms = tuple(_term(where, t) for t in all_of)
 
     requires = tuple(
@@ -461,10 +413,8 @@ def _as_list(raw: Any) -> list[Any]:
         return [raw]
     if isinstance(raw, Sequence) and not isinstance(raw, (str, bytes)):
         return list(raw)
-    raise MilestoneConfigError(
-        f"`requires` must be a mapping or a list of mappings, not "
-        f"{type(raw).__name__}"
-    )
+    raise refused(MilestoneConfigError, "`requires`",
+                  "must be a mapping or a list of mappings", raw)
 
 
 def _binding_of(where: str, raw: Mapping[str, Any]) -> tuple[str, str, str]:
@@ -477,73 +427,58 @@ def _binding_of(where: str, raw: Mapping[str, Any]) -> tuple[str, str, str]:
     """
     declared = [k for k in BINDINGS if k in raw]
     if len(declared) != 1:
-        raise MilestoneConfigError(
-            f"{where}: exactly one of {sorted(BINDINGS)} must be declared, "
-            f"found {sorted(declared) or 'none'} — an unknown binding kind "
+        raise refused(
+            MilestoneConfigError, where,
+            f"exactly one of {sorted(BINDINGS)} must be declared — an unknown binding kind "
             "cannot be evaluated and must not render as an absence"
         )
     binding = declared[0]
     ref = str(raw[binding] or "").strip()
     if not ref:
-        raise MilestoneConfigError(f"{where}: `{binding}` names nothing")
+        raise refused(MilestoneConfigError, f"{where}.{binding}", "names nothing")
     selector_key = "path" if binding == "number" else "field"
     selector = raw.get(selector_key)
     if selector is None or not str(selector).strip():
-        raise MilestoneConfigError(
-            f"{where}: a `{binding}` binding requires `{selector_key}` — "
-            "which member of it is being compared"
-        )
+        raise refused(MilestoneConfigError, f"{where}.{binding}",
+                      "requires `path` (number) or `field` — which member of it is being compared")
     return binding, ref, str(selector).strip()
 
 
 def _term(where: str, raw: Any) -> Term:
     if not isinstance(raw, Mapping):
-        raise MilestoneConfigError(
-            f"{where}: each binding must be a mapping, not {type(raw).__name__}"
-        )
+        raise refused(MilestoneConfigError, where, "each binding must be a mapping", raw)
     binding, ref, selector = _binding_of(where, raw)
     op = str(raw.get("op") or "").strip()
     if op not in COMPARATORS:
-        raise MilestoneConfigError(
-            f"{where}: comparator {op!r} is outside the closed vocabulary "
-            f"{sorted(COMPARATORS)}"
-        )
+        raise refused(MilestoneConfigError, f"{where}.op",
+                      f"is outside the closed vocabulary {sorted(COMPARATORS)}")
     if "target" not in raw:
-        raise MilestoneConfigError(
-            f"{where}: `target` is required — a value with no target is "
-            "telemetry, never a verdict (§5.4)"
-        )
+        raise refused(MilestoneConfigError, where, '`target` is required — a value with no target is telemetry, never a verdict (§5.4)')
     return Term(binding=binding, ref=ref, selector=selector, op=op,
                 target=raw["target"])
 
 
 def _requirement(where: str, raw: Any, inherit: Term | None) -> Requirement:
     if not isinstance(raw, Mapping):
-        raise MilestoneConfigError(
-            f"{where}: each `requires` entry must be a mapping, not "
-            f"{type(raw).__name__}"
-        )
+        raise refused(MilestoneConfigError, f"{where}.requires",
+                      "each entry must be a mapping", raw)
     if "equals" not in raw:
-        raise MilestoneConfigError(
-            f"{where}: a `requires` entry needs `equals` — the value the "
-            "precondition must hold for the clause to be evaluable"
-        )
+        raise refused(MilestoneConfigError, where, 'a `requires` entry needs `equals` — the value the precondition must hold for the clause to be evaluable')
     if any(k in raw for k in BINDINGS):
         binding, ref, selector = _binding_of(where, raw)
     elif inherit is not None:
         selector_key = "path" if inherit.binding == "number" else "field"
         selector = raw.get(selector_key)
         if selector is None or not str(selector).strip():
-            raise MilestoneConfigError(
-                f"{where}: a `requires` entry inheriting this clause's "
-                f"`{inherit.binding}` binding still needs `{selector_key}`"
-            )
+            raise refused(MilestoneConfigError, f"{where}.requires.{inherit.binding}",
+                          "an entry inheriting this clause's binding still needs its "
+                          "`path` (number) or `field`")
         binding, ref, selector = inherit.binding, inherit.ref, str(selector).strip()
     else:
-        raise MilestoneConfigError(
-            f"{where}: a `requires` entry on an `all_of` clause must name its "
-            f"own binding (one of {sorted(BINDINGS)}) — there is no single "
-            "binding for it to inherit"
+        raise refused(
+            MilestoneConfigError, f"{where}.requires",
+            f"an entry on an `all_of` clause must name its own binding (one of "
+            f"{sorted(BINDINGS)}) — there is no single binding for it to inherit"
         )
     return Requirement(binding=binding, ref=ref, selector=selector,
                        equals=raw["equals"])

@@ -1,0 +1,25 @@
+name: crucible-model-drift-features
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/drift/
+  kind: signal
+  question: How far has each model input feature moved from its trailing reference (PSI)?
+  key_pattern: "^crucible/drift/(?P<day>\\d{4}-\\d{2}-\\d{2})/input_features\\.json$"
+  records_path: "psi_by_feature.*"
+  group_field: feature
+  value_field: psi
+  id_template: "crucible-drift-feature:{day}:{feature}"
+  state_default: measured
+  window_days: 14
+  facets:
+    pane: {value: crucible-v2}
+    crucible_models: {value: drift-feature}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    feature: {path: feature, render: text}
+    psi: {path: psi, unit: psi, baseline: none}
+    feature_version: {path: feature_version, render: text}
+    reference_sessions: {path: reference_sessions, render: count, format: length, unit: sessions, baseline: none}

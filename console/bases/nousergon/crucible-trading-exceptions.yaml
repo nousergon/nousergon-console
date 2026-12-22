@@ -1,0 +1,26 @@
+name: crucible-trading-exceptions
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/trader/exceptions/
+  kind: signal
+  question: Which reconciliation breaks were filed as exception records, and with what amount?
+  key_pattern: "^crucible/trader/exceptions/(?P<day>\\d{4}-\\d{2}-\\d{2})\\.json$"
+  records_path: records
+  id_template: "crucible-trading:exception@{day}:{exception_id}"
+  as_of_field: detected_at
+  state_field: class
+  facets:
+    pane: {value: crucible-v2}
+    crucible_trading: {value: exception}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    exception_class: {path: class, render: text}
+    instrument: {path: instrument, render: text}
+    side: {path: side, render: text}
+    amount: {path: amount, render: text}
+    amount_unit: {path: unit, render: text}
+    from_void_run: {path: detected_by.void, render: text}
+    exception_id: {path: exception_id, render: text}

@@ -1,0 +1,13 @@
+name: fleet-checks
+kind: checks-envelope
+enabled: true
+produces: [component, run, artifact]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/checks/
+  key_pattern: "ops/checks/(?P<component_id>(?!nightly_tests/)[^/]+)/latest\\.json"
+  staleness_factor: 1.5
+  status_aliases:
+    verified_sample: ok
+    unobserved: attention
+    configuration_mismatch: error

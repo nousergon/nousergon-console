@@ -1,0 +1,23 @@
+name: research-news-digest
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: data/news_digest_daily/
+  kind: signal
+  question: Did today's news digest arrive, and how many portfolio, macro and tech headlines does it carry?
+  key_pattern: "^data/news_digest_daily/latest\\.json$"
+  id_template: "research-news:digest"
+  label_template: "News digest"
+  as_of_field: generated_at
+  cadence: 1d
+  facets:
+    pane: {value: research}
+    research: {value: news-digest}
+  fields:
+    digest_date: {path: date, render: text}
+    generated_at: {path: generated_at, render: text}
+    portfolio_headlines: {path: sections.portfolio, format: length, render: count, unit: headlines, baseline: none}
+    macro_headlines: {path: sections.macro, format: length, render: count, unit: headlines, baseline: none}
+    tech_headlines: {path: sections.tech, format: length, render: count, unit: headlines, baseline: none}

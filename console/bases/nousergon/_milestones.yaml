@@ -1,0 +1,45 @@
+milestones:
+  - id: crucible-phase-2-exit
+    question: "Has Crucible phase 2 exited, and which clause is holding it?"
+    tracker: https://github.com/nousergon/alpha-engine-config/issues/6967
+    clauses:
+      - id: c1-scheduled-reliability
+        label: "all three SFs complete on their own scheduled trigger, 4 consecutive weeks, zero reruns"
+        all_of:
+          - {entity: "pipeline-reliability:preopen:scheduled-first-attempt-streak", field: consecutive_weeks, op: ">=", target: 4}
+          - {entity: "pipeline-reliability:postclose:scheduled-first-attempt-streak", field: consecutive_weeks, op: ">=", target: 4}
+          - {entity: "pipeline-reliability:weekly:scheduled-first-attempt-streak", field: consecutive_weeks, op: ">=", target: 4}
+      - id: c2-transparency-gap
+        label: "no component is UNREPORTED (§9.2 transparency gap is zero)"
+        number: transparency_gap
+        path: count
+        op: "=="
+        target: 0
+      - id: c3-unregistered
+        label: "no component on the surface is UNREGISTERED (§9.1)"
+        number: population_completeness
+        path: unregistered
+        op: "=="
+        target: 0
+      - id: c4-staleness-honesty
+        label: "no row renders a value older than its declared cadence with no staleness marker (§9.6)"
+        number: staleness_honesty
+        path: count
+        op: "=="
+        target: 0
+        requires: {path: computable, equals: true}
+      - id: c5-correctness-verdicts
+        label: "the run's correctness verdict and the backtester's own half both PASS (sf-pipeline-policy §2.3a)"
+        all_of:
+          - {entity: "${evaluator_director_lambda}", field: correctness_verdict, op: "==", target: "PASS"}
+          - {entity: "crucible-backtester-attestation", field: verdict, op: "==", target: "PASS"}
+    journal:
+      bucket: ${research_bucket}
+      key: dashboard/console/milestones/crucible-phase-2-exit/journal.json
+      retention_days: 400
+      heartbeat_minutes: 60
+      max_transitions: 500
+      notify:
+        sns_topic_arn: arn:aws:sns:us-east-1:${aws_account_id}:${alerts_topic}
+        event_bus: nousergon-alerts
+        event_source: nousergon.console.milestone-journal

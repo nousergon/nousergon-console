@@ -1,0 +1,30 @@
+name: research-news
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: data/news_digest_daily/
+  kind: signal
+  question: Which headlines did today's news digest carry for the portfolio, markets and tech, from which source, and with what sentiment?
+  key_pattern: "^data/news_digest_daily/latest\\.json$"
+  records_path: "sections.*"
+  group_field: section
+  id_template: "research-news:{section}:{id}"
+  label_template: "{title}"
+  as_of_field: published
+  state_default: listed
+  facets:
+    pane: {value: research}
+    research: {value: headline}
+    section: {path: section}
+  fields:
+    section: {path: section, render: text}
+    ticker: {path: ticker, render: text}
+    headline: {path: title, render: text}
+    source: {path: source, render: text}
+    published: {path: published, render: text}
+    sentiment: {path: sentiment, render: value, unit: score, baseline: 0}
+    excerpt: {path: excerpt, render: text}
+    article: {path: url, render: link}
+    digest_date: {path: date, render: text}

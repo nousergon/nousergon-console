@@ -158,7 +158,6 @@ def test_project_carries_counts_never_one_verdict():
         _ms(["not a ref"])]}]}, "tracker refs"),
     ({"projects": [{"id": "p", "title": "P", "milestones": [
         _ms(["repo-I1"], start="soon")]}]}, "YYYY-MM-DD"),
-    ({"projects": [{"id": "p", "title": "P"}, {"id": "p", "title": "Q"}]}, "twice"),
     ({"thresholds": {"threatened_gap": 0.5, "off_track_gap": 0.4}}, "thresholds"),
 ])
 def test_bad_declarations_fail_by_name(bad, needle):
@@ -439,8 +438,6 @@ def test_alerts_render_on_both_pages_and_in_json():
     ({"sources": [{"name": "x"}]}, "facets"),
     ({"sources": [{"name": "x", "facets": {}}]}, "facets"),
     ({"sources": [{"name": "x", "facets": {"a": "b"}, "kind": "nope"}]}, "kind"),
-    ({"sources": [{"name": "x", "facets": {"a": "b"}},
-                  {"name": "x", "facets": {"a": "c"}}]}, "twice"),
     ({"limit": 0, "sources": [{"name": "x", "facets": {"a": "b"}}]}, "limit"),
     ({"sources": [{"name": "x", "facets": {"a": "b"}, "text": "{oops"}]}, "template"),
     ({"sources": [{"name": "x", "facets": {"a": "b"}, "exclude": ["s"]}]}, "exclude"),

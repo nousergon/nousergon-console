@@ -1,0 +1,37 @@
+name: crucible-arena
+kind: s3-records
+enabled: true
+produces: [decision]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/arena/
+  kind: decision
+  question: For each Crucible v2 slot and weekly cycle, what rule was declared, and did the cycle promote, hold, or decline to call a result?
+  key_pattern: "^crucible/arena/(?P<slot>[umrs])/(?P<day>\\d{4}-\\d{2}-\\d{2})/arena_cycle\\.json$"
+  id_template: "crucible-arena:{slot}:{day}"
+  date_fields:
+    cycle: {path: as_of}
+  label_template: "Crucible v2 arena, slot {slot}, trading day {cycle:%a %-m/%-d/%Y}"
+  as_of_field: as_of
+  state_field: decision.status
+  state_default: no-decision-status
+  window_days: 120
+  facets:
+    pane: {value: crucible-v2}
+    crucible_arena: {value: cycle}
+    slot: {path: slot}
+    week: {path: as_of}
+  fields:
+    trading_day: {path: as_of, render: text}
+    slot: {path: slot, render: text}
+    outcome: {path: decision.status, render: text}
+    pointer_moved: {path: decision.moved, render: text}
+    statistic: {path: config.promote_statistic, render: text}
+    rule: {path: config.promote_evidence, render: text}
+    minimum_weeks: {path: config.promote_min_weeks, render: count, unit: weeks, baseline: none}
+    minimum_active_arms: {path: config.min_active_arms, render: count, unit: arms, baseline: none}
+    active_arms_floor: {path: min_active_arms_finding.status, render: text}
+    promotable_arms: {path: min_active_arms_finding.promotable_arm_count, render: count, unit: arms, baseline: none}
+    reason: {path: decision.reason, render: text}
+    champion: {path: decision.champion, render: text}
+    incumbent: {path: decision.incumbent, render: text}

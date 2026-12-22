@@ -141,6 +141,7 @@ _DEFAULT_RESOLUTION_SECONDS = 300
 _DEFAULT_HISTORY_DAYS = 14
 _DEFAULT_CADENCE_SECONDS = 900
 
+
 #: name → (read_at_epoch_seconds, result). Module-level and deliberately so:
 #: the console rebuilds its index by calling `fetch` again, so an instance the
 #: adapter could hang state off does not exist. Keyed by the adapter's

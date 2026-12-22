@@ -1,0 +1,28 @@
+name: crucible-trading-session
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/trader/execution_shortfall/
+  kind: run
+  question: What did each Crucible v2 trading session decide to trade, under which champion, and how much of it was filled?
+  key_pattern: "^crucible/trader/execution_shortfall/(?P<day>\\d{4}-\\d{2}-\\d{2})\\.json$"
+  id_template: "crucible-trading:session@{day}"
+  job_label: "Crucible v2 trading session"
+  state_default: HEALTHY
+  facets:
+    pane: {value: crucible-v2}
+    crucible_trading: {value: session}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    session_ran_on: {path: calendar_date, render: text}
+    traded_on: {path: [calendar_date, orders], format: day, item: submitted_at_utc, tz: America/New_York, date_format: "%a %m-%d", render: text, overrides: [{path: summary.n_orders, empty: true, text: "held · no orders"}]}
+    predictions_of: {path: trading_day, format: day, date_format: "%a %m-%d", render: text}
+    outcome: {path: outcome, render: text}
+    outcome_reason: {path: outcome_reason, render: text}
+    champion: {path: champion, render: text}
+    orders: {path: summary.n_orders, render: count, unit: orders, baseline: none}
+    orders_filled: {path: summary.n_filled, render: count, unit: orders, baseline: none}
+    notional_usd: {path: summary.notional_usd, unit: USD, baseline: none}
+    shortfall_bps: {path: summary.shortfall_bps_notional_weighted, unit: bps, baseline: none}

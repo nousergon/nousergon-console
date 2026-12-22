@@ -1,0 +1,77 @@
+pages:
+  costs:
+    title: Costs this month
+    section: ops
+    question: Is each service, and the whole fleet, inside its budget this month, and is each model's usage inside its backstop?
+    links:
+      - title: Every cost row (daily charts, CI minutes, Claude plan)
+        url: /run?pane=cost
+      - title: Costs tracker (alpha-engine-config-I11792)
+        url: https://github.com/nousergon/alpha-engine-config/issues/11792
+    sections:
+      - type: table
+        title: "Can this page be trusted? (stale = data over 2 days old; reconciliation fails on a gap over the larger of ${cost_reconcile_floor} and ${cost_reconcile_share})"
+        plain: true
+        empty: "No health line yet: the cost ledger has not published ops/checks/cost_ledger/health.json"
+        select: {kind: run, facets: {pane: cost, meter: ledger-health}}
+        fields:
+          - {field: headline, label: Health}
+          - {field: last_refresh, label: Last refresh}
+          - {field: stale_sources, label: Stale lines}
+          - {field: reconciliation, label: Reconciliation}
+          - {field: last_graded, label: Last graded check}
+          - {field: aws_ledger_usd, label: AWS lines this month}
+          - {field: aws_reference_usd, label: "AWS's own figure"}
+          - {field: aws_gap_usd, label: Gap}
+          - {field: providers_text, label: Other providers}
+      - type: table
+        title: Budget, month to date, trend and forecast for every service
+        plain: true
+        sticky_first_column: true
+        empty: "No cost lines yet: the cost ledger has not published ops/checks/cost_ledger/table.json"
+        select: {kind: run, facets: {pane: cost, meter: budget-line}}
+        fields:
+          - {field: service, label: Service}
+          - {field: verdict, label: Verdict}
+          - {field: budget, label: Budget}
+          - {field: mtd_usd, label: Month to date}
+          - {field: mtd_trend, label: Month-to-date trend (dashed line is the budget)}
+          - {field: day_usd, label: Spent on the newest day}
+          - {field: daily_usd, label: Spent per day}
+          - {field: forecast_usd, label: Forecast end of month}
+          - {field: data_through, label: Data through}
+          - {field: note, label: Why}
+        sort: rank
+        limit: 100
+      - type: chart
+        title: "Claude, weekly usage reached against its backstop (pace = 98% x hours since reset / 153)"
+        empty: "No Claude reading yet: the cost ledger has not recorded the sweep backstop record"
+        select: {kind: signal, facets: {pane: cost, meter: usage-week, model: claude}}
+        fields: [usage_reached, backstop, even_pace]
+      - type: chart
+        title: "Codex, weekly usage reached against its backstop (pace = 98% x hours since reset / 153)"
+        empty: "No Codex reading yet: the cost ledger has not recorded the sweep backstop record"
+        select: {kind: signal, facets: {pane: cost, meter: usage-week, model: codex}}
+        fields: [usage_reached, backstop, even_pace]
+      - type: table
+        title: "Usage now (Claude read every 5 minutes, Codex hourly; this table is rebuilt every 5 minutes)"
+        plain: true
+        empty: "No usage reading yet"
+        select: {kind: signal, facets: {pane: cost, meter: usage-week}}
+        fields:
+          - {field: model, label: Model}
+          - {field: status, label: Status}
+          - {field: last_read, label: Last reading}
+          - {field: meter_pct, label: Used this week}
+          - {field: backstop_now_pct, label: "Backstop (where it can be)"}
+          - {field: pace_now_pct, label: Even pace now}
+          - {field: room_pct, label: Room to backstop}
+          - {field: week_resets, label: Week resets}
+      - type: table
+        title: Closed months
+        plain: true
+        empty: "No closed month yet"
+        select: {kind: run, facets: {pane: cost, meter: monthly-review}}
+        fields: [month, status, actual_usd, budget_usd, over_usd, over_lines]
+        sort: -month
+        limit: 12

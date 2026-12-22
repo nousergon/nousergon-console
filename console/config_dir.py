@@ -31,40 +31,92 @@ The result is a plain dict, the same shape `load_config` returns for a file,
 and from here on both go through the same checks in `console/config.py`: the
 known top-level and adapter keys (`config.unknown_keys`, so a stray key such
 as an adapter's `name:` in a `_`-prefixed file is named instead of vanishing),
-local paths, and adapter-name uniqueness in `validate_config`.
+local paths, and every name and id unique (`config.repeated_names`).
 
-**Presets.** A top-level `presets: [<name>, ...]` adds the adapter fragments
-the package ships under `console/presets/<name>/`, ahead of the deployment's
-own. A preset named twice is an error; an adapter name a preset and the
-deployment both declare fails `validate_config` like any other repeat. A
-preset carries only what any deployment of that platform wants and no
+**Presets and deployment bases.** A top-level `presets: [<name>, ...]` adds
+the fragments the package ships under `console/presets/<name>/`, and
+`bases: [<name>, ...]` those under `console/bases/<name>/`, ahead of the
+deployment's own (presets, then bases, then the deployment), by the same
+rules as one directory: a base key has one owner across all of them,
+`MERGED_KEYS` merge by id, and adapters keep that order. A name given twice
+is an error; an adapter name, page id or base key two of them declare is
+refused like any other repeat. Neither may carry `presets:`, `bases:` or
+`values:`, which only the deployment declares.
+
+A preset carries only what any deployment of that platform wants and no
 deployment fact: `aws` is the Lambda, EventBridge and Step Functions
 CloudWatch instances, in the region the AWS SDK resolves for the process.
+A deployment base is one deployment's public definition, its pages and
+sources, with every private value named as `${name}` for the deployment's
+`values:` to supply: `nousergon` is the Nous Ergon fleet's. Bases ship in the
+wheel for now; nousergon-console#416 moves them out.
 
-**Duplicate keys.** Every fragment, and a single `config.yaml`, is read with
-`load_yaml`, which refuses a mapping that names one key twice. PyYAML's safe
-loader keeps the last value silently, so a page id declared twice in one file
-would vanish before the cross-file checks above could see it. Keys are
-compared by type and value, as YAML does: `1:` and `true:` are two keys, not
-one repeated. A Python dict still cannot hold both (`1 == True`), so such a
-pair is refused too. Both raise `DuplicateKeyError`, reported by type and
-line only (`describe_read_error`), since a parser's text can quote input.
+**Values.** The deployment declares its private values once, as a top-level
+`values:` mapping of name to value, and any config string (a base's or the
+deployment's own) names one as `${name}`: Compose's interpolation syntax in
+the role of a Helm values file, so the public definition ships in the
+package and the private overlay supplies only values. A string that is
+exactly `${name}` becomes the value, whatever its type (a list of prefixes);
+inside longer text the value must be text or an integer. As in Compose, `$$`
+is a literal `$` and an unclosed `${` is an error; only the braced form
+interpolates, so a regex's `$` anchor needs no escape. A reference that is
+not a value name (`${}`, `${a b}`, Compose's `${a:-x}` default form) is
+refused as malformed. Only values
+interpolate, never keys, and a value is never itself read for references. A
+reference `values:` does not declare is an error at its key path; a value no
+string names is reported as unused (`config check` refuses it, serve warns),
+so a value cannot outlive its last use.
 
-**Duplicate keys** in every other YAML document the console reads (registry
-rows, registry documents) are refused by the same loader.
+**No value in a public base.** `config check` refuses a base that restates
+one of the deployment's values (`base_leaks`), naming the base file and the
+value's name, never the value: a private value written into the public base
+is published the moment the package is. Each value (each item of a list
+value) is matched, ignoring case, against the raw text of every base file,
+comments included, and against every key and string the file parses to, so
+another YAML spelling (an escaped double-quoted string, a block scalar, a
+key) is still found. An occurrence wholly inside an `https://github.com/nousergon/`
+URL prefix (text or regex spelling) is exempt: it is the public org path,
+which a namespace value can share. The scheme fixes the host, and a longer
+value or any other occurrence is still a leak.
+
+**Duplicate keys.** Every YAML document the console reads (each fragment, a
+single `config.yaml`, registry rows and registry documents) is read by one
+loader, which refuses a mapping holding two keys that are one key. PyYAML's
+safe loader keeps the last value silently, so a page id declared twice in
+one file would vanish before any later check could see it. Two keys are one
+key when a Python dict cannot hold both (`1` and `true`, `1` and `1.0`) or
+when they are one id (`entry_id`: `1` and `'1'`, since every id-keyed block
+keys, looks up and routes by the id as text). This is the one home of that
+rule for every mapping, so no block parser repeats it. Both raise
+`DuplicateKeyError`, reported by type and line only (`describe_read_error`),
+since a parser's text can quote input.
+
+**No merge keys in config.** A config file may not use YAML's `<<` merge
+key (`load_config_yaml`). A repeated `<<` keeps one mapping and silently
+drops the other (`pages: {<<: *a, <<: *b}` lost page A), and an explicit key
+silently overrides a merged one. YAML 1.2 removed `<<`, and strict loaders
+refuse it. An anchor and an alias (`&a`, `*a`) still work, and the
+deployment's own `x-` keys can hold them.
 """
 from __future__ import annotations
 
+import copy
 import os
-from collections.abc import Hashable
+import re
+from collections.abc import Callable, Hashable, Iterator, Mapping
 from typing import Any, cast
 
 import yaml
 from yaml.constructor import ConstructorError
 from yaml.nodes import MappingNode
 
+from .refusal import refused
+
 #: Where the package's preset fragment directories live.
 PRESETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets")
+
+#: Where the package's deployment base directories live.
+BASES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bases")
 
 #: Filename prefix of a base fragment (non-adapter top-level keys).
 BASE_PREFIX = "_"
@@ -74,8 +126,39 @@ BASE_PREFIX = "_"
 #: once never edit the same file.
 MERGED_KEYS = frozenset({"pages"})
 
+#: Top-level keys only the deployment declares, never a preset or a base.
+DEPLOYMENT_KEYS = frozenset({"presets", "bases", "values"})
+
+#: `$$` (a literal `$`), `${name}`, or a `${` with no closing brace.
+_REFERENCE = re.compile(r"\$(?:(\$)|\{([^}]*)\}|\{)")
+
+#: A value's name: Compose's variable-name rule.
+VALUE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+
+#: The public org URL, in text or regex spelling. The scheme fixes the host as exactly github.com
+#: (no userinfo, no other host's suffix); only a value occurrence that lies wholly inside one of
+#: these spans is exempt, so a longer value or a second occurrence is still a leak.
+_ORG_URL = re.compile(r"https://github(?:\\?\.)com/nousergon/", re.IGNORECASE)
+
 
 _MERGE_TAG = "tag:yaml.org,2002:merge"
+
+
+def entry_id(key: object) -> str:
+    """The id of a declared entry, as text: the form every id-keyed block is
+    keyed, looked up and routed by (a page's `/page/<id>`), and every name
+    compared by. So `1` and `'1'` are one id. Three places compare ids, all in
+    this form: the YAML loader, for every mapping key (`_UniqueKeyLoader`);
+    the cross-fragment merge in `assemble`; and `config.repeated_names`, for
+    every name or id `construct` produces."""
+    return str(key)
+
+
+def entries(raw: Mapping[object, object]) -> list[tuple[str, object]]:
+    """(id, declaration) for every entry of an id-keyed block, in order, its
+    id by `entry_id`. The loader has already refused two keys that are one
+    id."""
+    return [(entry_id(key), value) for key, value in raw.items()]
 
 
 class FragmentError(ValueError):
@@ -97,39 +180,65 @@ def describe_read_error(exc: OSError | yaml.YAMLError) -> str:
     return f"{type(exc).__name__}{where}"
 
 
+class MergeKeyError(ConstructorError):
+    """A config mapping uses YAML's `<<` merge key."""
+
+
 class _UniqueKeyLoader(yaml.SafeLoader):
-    """`yaml.SafeLoader` that refuses a mapping naming one key twice."""
+    """`yaml.SafeLoader` that refuses a mapping holding two keys that are one
+    key: one a Python dict cannot hold apart, or one id (`entry_id`)."""
 
     def construct_mapping(
             self, node: MappingNode, deep: bool = False,
     ) -> dict[Hashable, Any]:  # pyright: ignore[reportExplicitAny] - the stub's own type
-        # Python-equal key -> the first (type, key) seen under it.
+        # Python-equal key -> its (type, key); and each key's id as text.
         seen: dict[object, tuple[type, object]] = {}
+        ids: set[str] = set()
         for key_node, _ in node.value:
             if key_node.tag == _MERGE_TAG:
+                self.merge_key(node, key_node)
                 continue
             key = cast("object", self.construct_object(key_node, deep=deep))  # pyright: ignore[reportUnknownMemberType]
             try:
                 first = seen.get(key)
             except TypeError:  # unhashable: the base class names it
                 continue
-            if first is None:
+            if first is None and entry_id(key) not in ids:
                 seen[key] = (type(key), key)
+                ids.add(entry_id(key))
                 continue
-            # Same type and value: a repeated key. Otherwise two YAML keys one
-            # dict cannot hold apart (`1` and `true`). Both are refused.
             problem = ("found duplicate key" if first == (type(key), key) else
                        "found two keys that are one key in the loaded config")
             raise DuplicateKeyError("while constructing a mapping", node.start_mark,
                                     problem, key_node.start_mark)
         return super().construct_mapping(node, deep)
 
+    def merge_key(self, node: MappingNode, key_node: yaml.Node) -> None:
+        """A merge key in a document that is not config: merged as YAML 1.1
+        reads it (a registry document is another tool's output)."""
+
+
+class _ConfigLoader(_UniqueKeyLoader):
+    """The loader for config: also refuses YAML's `<<` merge key."""
+
+    def merge_key(self, node: MappingNode, key_node: yaml.Node) -> None:
+        raise MergeKeyError("while constructing a mapping", node.start_mark,
+                            "found a `<<` merge key, which config does not take",
+                            key_node.start_mark)
+
 
 def load_yaml(path: str) -> object:
     """The YAML document at `path`; raises `yaml.YAMLError` (naming the file
-    and line) on a duplicate mapping key."""
+    and line) on two keys that are one key."""
     with open(path) as fh:
         return cast("object", yaml.load(fh, Loader=_UniqueKeyLoader))  # noqa: S506 - a SafeLoader
+
+
+def load_config_yaml(path: str) -> object:
+    """A config file at `path`: as `load_yaml`, and a `<<` merge key raises
+    `yaml.YAMLError` too."""
+    with open(path) as fh:
+        return cast("object", yaml.load(fh, Loader=_ConfigLoader))  # noqa: S506 - a SafeLoader
 
 
 def fragment_files(directory: str) -> tuple[list[str], list[str]]:
@@ -145,67 +254,204 @@ def fragment_files(directory: str) -> tuple[list[str], list[str]]:
     return loaded, skipped
 
 
+class _Combined:
+    """Base fragments and adapters combined by the directory rules: a base
+    key has one owner, a `MERGED_KEYS` id one declaration, and adapters keep
+    their order."""
+
+    def __init__(self) -> None:
+        self.base: dict[str, object] = {}
+        self.merged: dict[str, dict[str, object]] = {}
+        self.owners: dict[tuple[str, str], str] = {}
+        self.adapters: list[object] = []
+
+    def add_base(self, label: str, doc: dict[str, object]) -> None:
+        overlap = sorted((set(doc) & set(self.base)) - MERGED_KEYS)
+        if overlap:
+            raise refused(FragmentError, f"{label} {overlap}", "redefined from an earlier base fragment")
+        doc = dict(doc)
+        for key in sorted(MERGED_KEYS & set(doc)):
+            part = doc.pop(key)
+            if not isinstance(part, dict):
+                raise refused(FragmentError, f"{label} {key}", "must be a mapping of id to declaration")
+            found = dict(entries(cast("dict[object, object]", part)))
+            into = self.merged.setdefault(key, {})
+            self.base.setdefault(key, into)
+            twice = sorted(set(found) & set(into))
+            if twice:
+                by = sorted({self.owners[(key, i)] for i in twice})
+                raise refused(FragmentError, f"{label} {key} {twice} (also in {', '.join(by)})",
+                              "already declared")
+            into.update(found)
+            self.owners.update({(key, i): label for i in found})
+        self.base.update(doc)
+
+    def config(self) -> dict[str, object]:
+        return {**self.base, "adapters": self.adapters}
+
+
 def assemble(directory: str) -> dict[str, object]:
     """The config a `config.d/` directory declares. Raises `FragmentError`."""
     names = fragment_files(directory)[0]
     if not names:
-        raise FragmentError(f"{directory} holds no *.yaml fragments")
-    base: dict[str, object] = {}
-    merged: dict[str, dict[object, object]] = {}
-    owners: dict[tuple[str, object], str] = {}
-    adapters: list[dict[str, object]] = []
+        raise refused(FragmentError, directory, "holds no *.yaml fragments")
+    combined = _Combined()
     for fname in names:
-        raw = load_yaml(os.path.join(directory, fname))
+        raw = load_config_yaml(os.path.join(directory, fname))
         if not isinstance(raw, dict):
-            raise FragmentError(f"{fname}: a fragment must be a mapping")
+            raise refused(FragmentError, fname, 'a fragment must be a mapping')
         doc = cast("dict[str, object]", raw)
         if fname.startswith(BASE_PREFIX):
             if "adapters" in doc:
-                raise FragmentError(f"{fname}: a base fragment must not carry `adapters:`; "
-                                    "declare each adapter in its own file")
-            overlap = sorted((set(doc) & set(base)) - MERGED_KEYS)
-            if overlap:
-                raise FragmentError(f"{fname}: redefines {overlap} from an earlier base fragment")
-            for key in sorted(MERGED_KEYS & set(doc)):
-                part = doc.pop(key)
-                if not isinstance(part, dict):
-                    raise FragmentError(f"{fname}: `{key}:` must be a mapping of id to declaration")
-                entries = cast("dict[object, object]", part)
-                into = merged.setdefault(key, {})
-                base.setdefault(key, into)
-                twice = sorted(str(i) for i in set(entries) & set(into))
-                if twice:
-                    by = sorted({owners[(key, i)] for i in entries if i in into})
-                    raise FragmentError(f"{fname}: {key} {twice} already declared by {', '.join(by)}")
-                into.update(entries)
-                owners.update({(key, i): fname for i in entries})
-            base.update(doc)
+                raise refused(FragmentError, fname, 'a base fragment must not carry `adapters:`; declare each adapter in its own file')
+            combined.add_base(fname, doc)
             continue
         name, kind = doc.get("name"), doc.get("kind")
         if not name or not kind:
-            raise FragmentError(f"{fname}: an adapter fragment needs `name` and `kind`")
-        adapters.append(doc)
-    return {**base, "adapters": adapters}
+            raise refused(FragmentError, fname, 'an adapter fragment needs `name` and `kind`')
+        combined.adapters.append(doc)
+    return combined.config()
+
+
+def _names(raw: object, key: str) -> list[str]:
+    if not isinstance(raw, list) or not all(isinstance(n, str) for n in cast("list[object]", raw)):
+        raise refused(FragmentError, key, "must be a list of names")
+    names = cast("list[str]", raw)
+    if len(set(names)) != len(names):
+        if key == "presets":
+            raise refused(FragmentError, key, "names a preset more than once")
+        raise refused(FragmentError, key, "names a base more than once")
+    return names
 
 
 def with_presets(config: dict[str, object]) -> dict[str, object]:
-    """`config` with each named preset's adapters ahead of its own. Raises
-    `FragmentError` on an unknown preset or a preset named twice."""
-    raw = config.pop("presets", None)
-    if raw is None:
+    """`config` with each named preset's, then each named base's, fragments
+    ahead of its own. Raises `FragmentError` on an unknown or repeated name,
+    or a declaration two of them make."""
+    config = dict(config)
+    # The packaged fragment sets, in load order: key, what one is called, directory.
+    named = [("presets", "preset", PRESETS_DIR, config.pop("presets", None)),
+             ("bases", "base", BASES_DIR, config.pop("bases", None))]
+    if all(raw is None for *_, raw in named):
         return config
-    if not isinstance(raw, list) or not all(isinstance(n, str) for n in cast("list[object]", raw)):
-        raise FragmentError("`presets:` must be a list of preset names")
-    names = cast("list[str]", raw)
-    twice = sorted({n for n in names if names.count(n) > 1})
-    if twice:
-        raise FragmentError(f"`presets:` names {twice} more than once")
-    available = sorted(os.listdir(PRESETS_DIR))
-    preset_adapters: list[object] = []
-    for name in names:
-        if name not in available:
-            raise FragmentError(f"unknown preset {name!r}; the package ships {available}")
-        preset = assemble(os.path.join(PRESETS_DIR, name))
-        preset_adapters.extend(cast("list[object]", preset["adapters"]))
-    own = cast("list[object]", config.get("adapters") or [])
-    return {**config, "adapters": [*preset_adapters, *own]}
+    combined = _Combined()
+    for key, what, directory, raw in named:
+        if raw is None:
+            continue
+        available = sorted(os.listdir(directory))
+        for name in _names(raw, key):
+            if name not in available and key == "presets":
+                raise refused(FragmentError, key, "names a preset the package does not ship (see console/presets/)")
+            if name not in available:
+                raise refused(FragmentError, key, "names a base the package does not ship (see console/bases/)")
+            part = assemble(os.path.join(directory, name))
+            held = sorted(DEPLOYMENT_KEYS & set(part))
+            if held:
+                raise refused(FragmentError, f"{what} {name} {held}", "only the deployment declares these")
+            combined.adapters.extend(cast("list[object]", part.pop("adapters")))
+            combined.add_base(f"{what} {name}", part)
+    combined.add_base("the deployment", {k: v for k, v in config.items() if k != "adapters"})
+    combined.adapters.extend(cast("list[object]", config.get("adapters") or []))
+    return combined.config()
+
+
+def interpolate(config: dict[str, object]) -> tuple[dict[str, object], list[str]]:
+    """`config` without its `values:`, each `${name}` in a string replaced by
+    that value, and what `values:` declares that no string names (one line,
+    or none). Raises `FragmentError` on a malformed `values:`, a reference it
+    does not declare, or an embedded value that is not text or an integer."""
+    config = dict(config)
+    raw = config.pop("values", None)
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise refused(FragmentError, "values", "must be a mapping of name to value", raw)
+    values = dict(entries(cast("dict[object, object]", raw)))
+    bad = sorted(n for n in values if not VALUE_NAME.match(n))
+    if bad:
+        raise refused(FragmentError, f"values {bad}", "a name is a letter or _, then letters, digits or _")
+    used: set[str] = set()
+
+    def lookup(name: str, where: str) -> object:
+        if not VALUE_NAME.match(name):
+            raise refused(FragmentError, where, "holds a malformed ${...} reference")
+        if name not in values:
+            raise refused(FragmentError, f"{where} ${{{name}}}", "names a value `values:` does not declare")
+        used.add(name)
+        return values[name]
+
+    def one(where: str) -> Callable[[re.Match[str]], str]:
+        def substitute(match: re.Match[str]) -> str:
+            if match.group(1):
+                return "$"
+            if match.group(2) is None:
+                raise refused(FragmentError, where, "opens a ${ it does not close")
+            got = lookup(match.group(2), where)
+            if isinstance(got, bool) or not isinstance(got, (str, int)):
+                raise refused(FragmentError, f"{where} ${{{match.group(2)}}}",
+                              "embeds a value that is not text or an integer", got)
+            return str(got)
+        return substitute
+
+    def walk(node: object, where: str) -> object:
+        if isinstance(node, dict):
+            return {k: walk(v, f"{where}.{k}" if where else str(k))
+                    for k, v in cast("dict[object, object]", node).items()}
+        if isinstance(node, list):
+            return [walk(v, f"{where}[{i}]") for i, v in enumerate(cast("list[object]", node))]
+        if not isinstance(node, str):
+            return node
+        whole = _REFERENCE.fullmatch(node)
+        if whole and whole.group(2) is not None:
+            return copy.deepcopy(lookup(whole.group(2), where))
+        return _REFERENCE.sub(one(where), node)
+
+    out = cast("dict[str, object]", walk(config, ""))
+    unused = sorted(set(values) - used)
+    return out, [f"values {unused}: declared but never named as ${{name}}"] if unused else []
+
+
+def _strings(node: object) -> Iterator[str]:
+    if isinstance(node, dict):
+        for k, v in cast("dict[object, object]", node).items():
+            yield from _strings(k)
+            yield from _strings(v)
+    elif isinstance(node, list):
+        for v in cast("list[object]", node):
+            yield from _strings(v)
+    elif isinstance(node, str):
+        yield node
+
+
+def base_leaks(bases: list[str], values: Mapping[str, object]) -> list[str]:
+    """One line per base file that restates a value of `values` (each item
+    of a list value), naming the file and the value's name, never the value.
+    `bases` are names `with_presets` already accepted."""
+    literals = [(name, str(item).casefold()) for name, value in values.items()
+                for item in (cast("list[object]", value) if isinstance(value, list) else [value])]
+    found: list[str] = []
+    for base in bases:
+        root = os.path.join(BASES_DIR, base)
+        for directory, subdirs, _ in os.walk(root):
+            subdirs.sort()
+            for fname in fragment_files(directory)[0]:
+                path = os.path.join(directory, fname)
+                with open(path) as fh:
+                    raw = fh.read()
+                texts = [t.casefold() for t in (raw, *_strings(list(yaml.safe_load_all(raw))))]
+                rel = os.path.relpath(path, BASES_DIR)
+                found += sorted({f"bases/{rel}: restates the value of values.{name}"
+                                 for name, lit in literals if any(_restates(t, lit) for t in texts)})
+    return found
+
+
+def _restates(text: str, literal: str) -> bool:
+    """True when `literal` occurs in `text` anywhere but wholly inside a public org URL."""
+    spans = [m.span() for m in _ORG_URL.finditer(text)]
+    start = text.find(literal)
+    while start >= 0 and literal:
+        end = start + len(literal)
+        if not any(a <= start and end <= b for a, b in spans):
+            return True
+        start = text.find(literal, start + 1)
+    return False

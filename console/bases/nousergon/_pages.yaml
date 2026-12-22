@@ -1,0 +1,181 @@
+pages:
+  performance:
+    product: crucible
+    title: Performance
+    section: trading
+    question: How has Crucible done over each window, absolutely and against the S&P 500, Nasdaq Composite, Nasdaq 100, Russell 2000 and ${own_benchmark_name}?
+    links:
+      - title: NAV ledger (trades/eod_pnl.csv, the trades.db eod_pnl export)
+        url: https://us-east-1.console.aws.amazon.com/s3/object/${research_bucket}?region=us-east-1&prefix=trades/eod_pnl.csv
+      - title: Ledger journal (trades/ledger/journal/)
+        url: https://us-east-1.console.aws.amazon.com/s3/buckets/${research_bucket}?region=us-east-1&prefix=trades/ledger/journal/
+      - title: Own benchmark returns (${own_benchmark_key}, from Metron)
+        url: https://us-east-1.console.aws.amazon.com/s3/object/${research_bucket}?region=us-east-1&prefix=${own_benchmark_key}
+      - title: Source artifact (ops/perf/latest.json)
+        url: https://us-east-1.console.aws.amazon.com/s3/object/${research_bucket}?region=us-east-1&prefix=ops/perf/latest.json
+      - title: Definitions and sources (alpha-engine-config-I12798)
+        url: https://github.com/nousergon/alpha-engine-config/issues/12798
+    sections:
+      - type: tiles
+        title: As of
+        empty: "No data yet: ops/perf/latest.json has not been published (its first daily 02:00Z run follows nous-ergon-ops#1905 and nousergon-data#2329)"
+        tiles:
+          - {label: NAV as of, field: as_of, select: {facets: {perf: summary}}}
+          - {label: Inception, field: inception_date, select: {facets: {perf: summary}}}
+          - {label: Days of history, field: days_of_history, select: {facets: {perf: summary}}}
+          - {label: Estimated cells, field: cells_estimated, select: {facets: {perf: summary}}}
+          - {label: Insufficient-history cells, field: cells_insufficient, select: {facets: {perf: summary}}}
+      - type: tiles
+        title: Headline
+        empty: "No data yet: ops/perf/latest.json has not been published"
+        tiles:
+          - {label: Since inception, field: absolute_pct, select: {facets: {perf: window, window: inception}}}
+          - {label: Alpha since inception (vs SPY), field: alpha_pct, select: {facets: {perf: window, window: inception}}}
+          - {label: YTD, field: absolute_pct, select: {facets: {perf: window, window: ytd}}}
+          - {label: Alpha YTD (vs SPY), field: alpha_pct, select: {facets: {perf: window, window: ytd}}}
+          - {label: Own benchmark YTD, field: own_pct, select: {facets: {perf: window, window: ytd}}}
+          - {label: Crucible vs own benchmark YTD, field: vs_own_pct, select: {facets: {perf: window, window: ytd}}}
+      - type: chart
+        title: "Growth since inception: Crucible beside the S&P 500, Nasdaq-100, Nasdaq Composite and Russell 2000 (cumulative %, indexes as total return)"
+        empty: "No data yet: ops/perf/latest.json has not been published"
+        select: {kind: signal, facets: {pane: performance, perf: summary}}
+        fields: [crucible_pct, sp500_spy_pct, nasdaq100_qqq_pct, nasdaq_composite_oneq_pct, russell2000_iwm_pct]
+        annotations:
+          - label: champion promotion
+            select: {kind: signal, facets: {perf: annotation, annotation: promotion}}
+            at: decided_at
+      - type: table
+        title: "Crucible vs the indexes and the own benchmark (index columns are the index's total return; each \"vs\" is Crucible minus it, in points)"
+        empty: "No data yet: ops/perf/latest.json has not been published"
+        select: {kind: signal, facets: {pane: performance, perf: window}}
+        fields: [window, absolute_pct, spy_pct, vs_spy_pct, oneq_pct, vs_oneq_pct, qqq_pct, vs_qqq_pct, iwm_pct, vs_iwm_pct, own_pct, vs_own_pct, own_status, own_reasons]
+        sort: window
+        sort_order: [day, wtd, mtd, ytd, yoy, ltm, inception]
+        limit: 10
+      - type: table
+        title: Returns by window (state = the absolute cell's status)
+        empty: "No data yet: ops/perf/latest.json has not been published"
+        select: {kind: signal, facets: {pane: performance, perf: window}}
+        fields: [window, from, to, trading_days, absolute_pct, spy_pct, vs_spy_pct, qqq_pct, vs_qqq_pct, alpha_pct, beta, beta_adjusted_alpha_pct, status, vs_qqq_status, note, from_inception, estimate_reasons]
+        sort: window
+        sort_order: [day, wtd, mtd, ytd, yoy, ltm, inception]
+        limit: 10
+      - type: tiles
+        title: Risk since inception
+        empty: "No data yet: ops/perf/latest.json carries no risk block until nousergon-data#2409's first run"
+        tiles:
+          - {label: Volatility (annualised), field: volatility_pct, select: {facets: {perf: window, window: inception}}}
+          - {label: Sharpe (no risk-free leg), field: sharpe, select: {facets: {perf: window, window: inception}}}
+          - {label: Sortino, field: sortino, select: {facets: {perf: window, window: inception}}}
+          - {label: Max drawdown, field: max_drawdown_pct, select: {facets: {perf: window, window: inception}}}
+          - {label: Information ratio (vs SPY), field: information_ratio, select: {facets: {perf: window, window: inception}}}
+      - type: table
+        title: Risk by window (annualised metrics need 60 daily observations)
+        empty: "No data yet: ops/perf/latest.json has not been published"
+        select: {kind: signal, facets: {pane: performance, perf: window}}
+        fields: [window, risk_days, volatility_pct, sharpe, sortino, max_drawdown_pct, tracking_error_pct, information_ratio, up_days_pct, days_beating_spy_pct, risk_status, risk_annualised_status, risk_reasons]
+        sort: window
+        sort_order: [day, wtd, mtd, ytd, yoy, ltm, inception]
+        limit: 10
+      - type: chart
+        title: Underwater since inception (% below the running peak)
+        empty: "No data yet: ops/perf/latest.json carries no underwater series until nousergon-data#2409's first run"
+        select: {kind: signal, facets: {pane: performance, perf: summary}}
+        fields: [underwater_pct]
+        annotations:
+          - label: champion promotion
+            select: {kind: signal, facets: {perf: annotation, annotation: promotion}}
+            at: decided_at
+          - label: SEV1 incident
+            select: {kind: incident, facets: {pipeline: incidents, sev: SEV1}}
+            at: occurred
+            text: summary
+  crucible-weekly-run:
+    product: crucible
+    title: Crucible weekly run
+    section: models
+    question: What did the Crucible v2 weekly arc run this week, on which versions, at what cost, and what did it score and decide against the champions?
+    variables: [week]
+    links:
+      - title: Source documents (crucible/report/{trading_day}/weekly_summary.json)
+        url: https://us-east-1.console.aws.amazon.com/s3/buckets/${crucible_bucket}?region=us-east-1&prefix=crucible/report/
+      - title: Producer and schema weekly_summary.v1 (crucible/weekly_summary.py)
+        url: https://github.com/nousergon/crucible/blob/main/crucible/weekly_summary.py
+      - title: Page scope (alpha-engine-config-I12983)
+        url: https://github.com/nousergon/alpha-engine-config/issues/12983
+      - title: Crucible v2 pane
+        url: /cycle?pane=crucible-v2
+    sections:
+      - type: tiles
+        title: Outcome (did the arc succeed; a failed arc names the stage it failed at)
+        empty: "No data yet: no crucible/report/{day}/weekly_summary.json is readable (first live object: the 11-07 weekly; the 10-30 backfill is aec#12950)"
+        tiles:
+          - {label: Arc status, field: arc_status, select: {facets: {crucible_weekly: run}}}
+          - {label: Failed at stage, field: arc_failed_stage, select: {facets: {crucible_weekly: run}}}
+          - {label: Stages completed, field: stages_completed, select: {facets: {crucible_weekly: run}}}
+          - {label: Why it failed, field: arc_reason, select: {facets: {crucible_weekly: run}}}
+      - type: tiles
+        title: Week (the chip is freshness, due every Sunday 12:00 UTC; stale = no newer week by then)
+        empty: "No data yet: no crucible/report/{day}/weekly_summary.json is readable (first live object: the 11-07 weekly; the 10-30 backfill is aec#12950)"
+        tiles:
+          - {label: Trading day, field: trading_day, select: {facets: {crucible_weekly: run}}}
+          - {label: Arc wall time, field: arc_wall_seconds, select: {facets: {crucible_weekly: run}}}
+          - {label: Arc finished, field: arc_finished, select: {facets: {crucible_weekly: run}}}
+          - {label: Backfilled, field: backfilled, select: {facets: {crucible_weekly: run}}}
+      - type: tiles
+        title: Cost (compute is an ESTIMATE, shown beside LLM cost and never added to it)
+        empty: "No data yet: no crucible/report/{day}/weekly_summary.json is readable (first live object: the 11-07 weekly; the 10-30 backfill is aec#12950)"
+        tiles:
+          - {label: Compute cost (estimate), field: compute_cost_usd_estimate, select: {facets: {crucible_weekly: run}}}
+          - {label: Compute is estimated, field: compute_estimated, select: {facets: {crucible_weekly: run}}}
+          - {label: Estimate basis, field: compute_basis, select: {facets: {crucible_weekly: run}}}
+          - {label: Instance hours, field: compute_instance_hours, select: {facets: {crucible_weekly: run}}}
+          - {label: Instance type, field: compute_instance_type, select: {facets: {crucible_weekly: run}}}
+          - {label: List price used, field: compute_price_usd_per_hour, select: {facets: {crucible_weekly: run}}}
+          - {label: LLM cost, field: llm_cost_usd, select: {facets: {crucible_weekly: run}}}
+      - type: tiles
+        title: Versions
+        empty: "No data yet: no crucible/report/{day}/weekly_summary.json is readable (first live object: the 11-07 weekly; the 10-30 backfill is aec#12950)"
+        tiles:
+          - {label: Release, field: release_sha, select: {facets: {crucible_weekly: run}}}
+          - {label: Code, field: code_sha, select: {facets: {crucible_weekly: run}}}
+          - {label: Data snapshot, field: data_snapshot_id, select: {facets: {crucible_weekly: run}}}
+          - {label: Feature version, field: feature_version, select: {facets: {crucible_weekly: run}}}
+          - {label: Data coverage, field: coverage_ratio, select: {facets: {crucible_weekly: run}}}
+      - type: tiles
+        title: Attribution
+        empty: "No data yet: no crucible/report/{day}/weekly_summary.json is readable (first live object: the 11-07 weekly; the 10-30 backfill is aec#12950)"
+        tiles:
+          - {label: Attribution grade, field: attribution_grade, select: {facets: {crucible_weekly: run}}}
+          - {label: Why, field: attribution_grade_reason, select: {facets: {crucible_weekly: run}}}
+      - type: table
+        title: Stages (state = the stage's own status; failed = the stage the arc failed at, not-run = declared but never reached)
+        empty: "No data yet: no crucible/report/{day}/weekly_summary.json is readable (first live object: the 11-07 weekly; the 10-30 backfill is aec#12950)"
+        select: {kind: signal, facets: {crucible_weekly: stage}}
+        fields: [trading_day, job, slot, status, wall_seconds, attempts, llm_cost_usd, started, finished]
+        limit: 60
+      - type: table
+        title: Challengers scored per slot (state = the slot's decision status)
+        empty: "No data yet: no crucible/report/{day}/weekly_summary.json is readable (first live object: the 11-07 weekly; the 10-30 backfill is aec#12950)"
+        select: {kind: signal, facets: {crucible_weekly: slot}}
+        fields: [trading_day, slot, champion, challengers_scored, controls_scored, decision_status, pointer_moved, decision_reason, benchmark, present]
+        limit: 20
+      - type: table
+        title: Each arm beside the champion, over the same dates
+        empty: "No arms scored for this week. Either no crucible/report/{day}/weekly_summary.json is readable yet (first live object: the 11-07 weekly; the 10-30 backfill is aec#12950), or the summary is readable and no slot reached its arena cycle, as when the arc failed first: the Outcome tiles above say whether it failed"
+        select: {kind: signal, facets: {crucible_weekly: arm}}
+        fields: [trading_day, slot, arm_id, is_champion, control, arm_mean_score, champion_mean_score, diff_vs_champion, n_dates, window_start, window_end]
+        limit: 100
+      - type: table
+        title: Decision events (state = the event's own status)
+        empty: "No decision events for this week. Either no crucible/report/{day}/weekly_summary.json is readable yet (first live object: the 11-07 weekly; the 10-30 backfill is aec#12950), or the summary is readable and records none, as a failed arc's does: the Outcome tiles above say whether it failed"
+        select: {kind: signal, facets: {crucible_weekly: decision}}
+        fields: [trading_day, slot, event_kind, status, arm_id, incumbent, reason, mean_diff, ir_diff, n_dates, cs_lower, cs_upper, cs_supported]
+        limit: 100
+      - type: table
+        title: Week over week (the two newest weeks side by side; one row means no prior week)
+        empty: "No data yet: no crucible/report/{day}/weekly_summary.json is readable (first live object: the 11-07 weekly; the 10-30 backfill is aec#12950)"
+        select: {kind: cycle, facets: {crucible_weekly: run}}
+        fields: [trading_day, arc_status, stages_completed, backfilled, arc_wall_seconds, compute_cost_usd_estimate, llm_cost_usd, release_sha, code_sha, data_snapshot_id, feature_version, coverage_ratio, attribution_grade]
+        sort: -trading_day
+        limit: 2

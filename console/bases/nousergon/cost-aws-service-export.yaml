@@ -1,0 +1,31 @@
+name: cost-aws-service-export
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/checks/cost_ledger/table
+  kind: run
+  question: Is each AWS service on track to land inside its own budget line?
+  key_pattern: "ops/checks/cost_ledger/table\\.json$"
+  records_path: services
+  id_template: "cost2-aws-service:{key}"
+  as_of_field: checked_at
+  state_field: pace
+  state_map:
+    under: HEALTHY
+    over: DEGRADED
+    unbudgeted: DEGRADED
+  facets:
+    pane: {value: cost}
+    meter: {value: aws-service}
+    service: {path: key}
+  fields:
+    service: {path: key, render: text}
+    pace: {path: pace, render: text}
+    mtd_usd: {path: mtd_usd, render: value, unit: usd, baseline: none, of: budget_usd}
+    projected_usd: {path: projected_usd, render: value, unit: usd, baseline: none, of: budget_usd}
+    budget_usd: {path: budget_usd, render: value, unit: usd, baseline: none}
+    top_usage_types: {path: top_usage_types, render: text}
+    verdict: {path: verdict, render: text}
+    why: {path: why, render: text}

@@ -28,7 +28,8 @@ is read by `read_rows`, the one reader for the `yaml-directory` adapter, the
 namespace check and §9.8's onboarding census. A row it cannot read (bad YAML,
 a repeated key, not a mapping) comes back as an error naming the file, never
 a raise and never a skip: the adapter fails its own source with it, and
-`config check` (`read_errors`) and `check-namespace` refuse the config.
+`config check` and `check-namespace` refuse the config, through each
+adapter's `registry_errors` (`row_directory_errors` or `document_errors`).
 """
 from __future__ import annotations
 
@@ -61,14 +62,24 @@ def read_rows(directory: str) -> tuple[list[tuple[str, dict[str, object]]], list
     return rows, errors
 
 
-def read_errors(path: str) -> list[str]:
-    """Why the registry at `path` (a row directory or one document) cannot be
-    read, as `serve` reads it; empty when it reads clean or does not exist (a
-    missing source is the serving build's FAILED `all`, a runtime fact)."""
-    if os.path.isdir(path):
-        return [f"{path}/{e}" for e in read_rows(path)[1]]
-    if not os.path.isfile(path):
+def row_directory_errors(path: str) -> list[str]:
+    """Why the row directory at `path` cannot be read as `read_rows` reads
+    it; empty when it reads clean or does not exist (a missing source is the
+    serving build's FAILED `all`, a runtime fact)."""
+    if not os.path.exists(path):
         return []
+    if not os.path.isdir(path):
+        return [f"{path}: is not a directory of registry rows"]
+    return [f"{path}/{e}" for e in read_rows(path)[1]]
+
+
+def document_errors(path: str) -> list[str]:
+    """Why the registry document at `path` cannot be read as `load` reads it;
+    empty when it reads clean or does not exist."""
+    if not os.path.exists(path):
+        return []
+    if not os.path.isfile(path):
+        return [f"{path}: is not a registry document"]
     try:
         _ = load(path)
     except (OSError, yaml.YAMLError) as exc:

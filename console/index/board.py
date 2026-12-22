@@ -52,6 +52,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable, Mapping, TypedDict, cast
 
+from ..refusal import refused
 from ..adapters.git_host import SubIssue
 from ..model.envelope import AdapterResult, AdapterStatus, ClaimClass
 
@@ -208,7 +209,7 @@ def parse(planner_raw: object) -> Declaration | None:
     spec = cast(Mapping[str, object], raw)
     unknown = sorted(set(map(str, spec)) - {"store", "publish"})
     if unknown:
-        raise BoardConfigError(f"planner.board: unknown key(s) {', '.join(unknown)}")
+        raise refused(BoardConfigError, f"planner.board.{{{', '.join(unknown)}}}", "unknown key(s)")
     m = _STORE.match(str(spec.get("store") or ""))
     if m is None:
         raise BoardConfigError("planner.board.store must be s3://<bucket>/<key>.json")

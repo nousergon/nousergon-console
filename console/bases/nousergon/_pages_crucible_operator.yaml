@@ -1,0 +1,72 @@
+pages:
+  crucible-operator:
+    product: crucible
+    title: "Crucible v2 operator page: champions, phases, board, alerts"
+    question: Which arm serves each Crucible v2 slot and on what evidence, which phase is the rebuild on, what is red on the board, and what has v2 paged about?
+    range: 30d
+    links:
+      - title: Source documents (crucible/champions, arena, gates, board, alerts in the Crucible v2 store)
+        url: https://us-east-1.console.aws.amazon.com/s3/buckets/${crucible_bucket}?region=us-east-1&prefix=crucible/
+      - title: The page this replaces (crucible/console/render.py)
+        url: https://github.com/nousergon/crucible/blob/main/crucible/console/render.py
+      - title: "Models: attribution, signals, predictions, drift"
+        url: /page/crucible-models
+      - title: "The weekly run that seats each champion"
+        url: /page/crucible-weekly-run
+      - title: "A trading day, end to end"
+        url: /page/crucible-trading
+    sections:
+      - type: text
+        title: How to read this page
+        body: |
+          Who serves each slot and why, which rebuild phase is open, what is red on the board, and what v2 has paged about. The weekly report card is on Models.
+      - type: table
+        title: 1. Champion per slot
+        empty: "No data yet: no crucible/champions/{slot}/current.json has been written"
+        select: {facets: {crucible_champion: pointer}}
+        fields: [slot, arm_id, decided_for, seated_by, outcome, rule, paired_dates, mean_difference, interval_supports_lead, operator_check_result, code_version]
+        sort: slot
+        sort_order: [u, r, m, s]
+        limit: 4
+      - type: table
+        title: 2. Arena verdicts by slot and week, newest first
+        empty: "No data yet: no crucible/arena/{slot}/{day}/arena_cycle.json has been written"
+        select: {facets: {crucible_arena: cycle}}
+        fields: [trading_day, slot, outcome, pointer_moved, champion, rule, minimum_weeks, promotable_arms, reason]
+        sort: "-trading_day"
+        limit: 24
+      - type: table
+        title: 2. Challenger pool against the incumbent, newest first
+        empty: "No data yet: no arena_cycle.json carries decision.comparisons"
+        select: {facets: {crucible_arena: comparison}}
+        fields: [trading_day, slot, arm_id, incumbent, paired_dates, mean_difference, interval_low, interval_high, interval_supports_lead, unmeasurable_reason]
+        sort: "-trading_day"
+        limit: 60
+      - type: table
+        title: 3. Phases, in order (state = the gate's own verdict)
+        empty: "No data yet: no crucible/gates/ladder.json has been written"
+        select: {facets: {crucible_ladder: phase}}
+        fields: [phase_number, title, ladder_state, clauses_met, clauses_total, detail]
+        sort: phase_number
+        limit: 12
+      - type: table
+        title: 4. Board, row by row (state = the board's own verdict)
+        empty: "No data yet: crucible/board/current.json has not been written"
+        select: {facets: {pipeline: crucible-board}}
+        fields: [section, title, board_state, detail, means_when_red, last_read]
+        sort: section
+        limit: 150
+      - type: table
+        title: 5. Alerts, newest first (synthetic = a drill)
+        empty: "No alerts in the last 14 days: nothing under crucible/alerts/"
+        select: {facets: {pipeline: crucible-alerts}}
+        fields: [trading_day, condition, cause_key, synthetic, sent, destination, observations, last_observed_utc]
+        sort: "-trading_day"
+        limit: 30
+      - type: table
+        title: 5. Morning reports, newest first
+        empty: "No data yet: no crucible/runs/report.morning/{day}/{delivered}/history_row.json in the last 14 days"
+        select: {facets: {pipeline: crucible-morning-report}}
+        fields: [trading_day, delivered_pt, acceptance_met, comment_url]
+        sort: "-trading_day"
+        limit: 14

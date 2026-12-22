@@ -118,8 +118,10 @@ def _rows(path: str, id_field: str, alias_field: str = "alias_ids") -> list[tupl
 
 def unreadable(config: dict[str, Any]) -> list[str]:  # pyright: ignore[reportExplicitAny] - raw YAML
     """Every registry row this check could not read, naming the file."""
+    from ..config import registry_errors
+
     return [error for reg in _registry_entries(config) if reg.get("path")
-            for error in registry_document.read_errors(str(reg["path"]))]
+            for error in registry_errors(str(reg.get("adapter")), str(reg["path"]))]
 
 
 def check(config: dict[str, Any]) -> list[Collision]:

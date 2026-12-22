@@ -301,7 +301,7 @@ def test_the_pane_is_registered_and_the_orphan_count_is_unchanged():
         [{"id": "m", "question": "q?", "clauses": [
             {"id": "c", "number": "transparency_gap", "path": "count",
              "op": "~=", "target": 0}]}],
-        "comparator '~=' is outside the closed vocabulary",
+        ".op: is outside the closed vocabulary",
         id="unknown-comparator",
     ),
     pytest.param(
@@ -349,7 +349,7 @@ def test_a_declaration_this_build_cannot_evaluate_fails_the_build(declaration,
     # Always locatable: the message names the milestone, and the clause where
     # there is one. The assembled config.yaml has no memory of which fragment
     # contributed which block, so the ids are the locator.
-    assert "'m'" in str(excinfo.value)
+    assert re.search(r"milestone '?m'?\b", str(excinfo.value))
 
 
 def test_the_build_itself_refuses_a_bad_declaration():
@@ -357,18 +357,6 @@ def test_the_build_itself_refuses_a_bad_declaration():
         build_index({"milestones": [{"id": "m", "question": "q?", "clauses": [
             {"id": "c", "number": "transparency_gap", "path": "count",
              "op": "≈", "target": 0}]}]})
-
-
-def test_a_milestone_declared_twice_is_a_namespace_collision():
-    with pytest.raises(M.MilestoneConfigError, match="declared twice"):
-        M.parse([
-            {"id": "m", "question": "q?", "clauses": [
-                {"id": "c", "number": "transparency_gap", "path": "count",
-                 "op": "==", "target": 0}]},
-            {"id": "m", "question": "q?", "clauses": [
-                {"id": "c", "number": "transparency_gap", "path": "count",
-                 "op": "==", "target": 0}]},
-        ])
 
 
 def test_a_build_with_no_milestones_attaches_none():
@@ -920,7 +908,7 @@ def test_a_notify_leg_with_no_resolvable_region_fails_the_build(notify,
     with pytest.raises(M.MilestoneConfigError) as excinfo:
         M.parse(_notify_decl(notify))
     assert expected in str(excinfo.value)
-    assert "'m'" in str(excinfo.value)
+    assert re.search(r"milestone '?m'?\b", str(excinfo.value))
     with pytest.raises(M.MilestoneConfigError):
         build_index({"milestones": _notify_decl(notify)})
 

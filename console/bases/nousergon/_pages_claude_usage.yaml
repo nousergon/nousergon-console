@@ -1,0 +1,12 @@
+pages:
+  claude-usage:
+    title: Claude usage by session
+    section: ops
+    question: Which Claude sessions spent the most in the last 14 days?
+    sections:
+      - type: table
+        title: Daily session ledger
+        select: {kind: signal, facets: {pane: claude-usage}}
+        fields: [date, title, kind, cost_usd, weekly_meter_points, cause, ledger_status]
+        sort: -cost_usd
+        limit: 500

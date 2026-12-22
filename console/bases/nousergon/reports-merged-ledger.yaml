@@ -1,0 +1,27 @@
+name: reports-merged-ledger
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${research_bucket}
+  keep_days: 30
+  prefix: ops/daily-summaries/
+  kind: run
+  format: object
+  body: markdown
+  window_days: 7
+  question: What has the Director reported, cycle by cycle (evening plans, nightly runs, morning reports, merged-PR ledgers), and what does each say?
+  key_pattern: "^ops/daily-summaries/merged-(?P<cycle>\\d{4}-\\d{2}-\\d{2})\\.md$"
+  id_template: "report:{cycle}:merged-ledger"
+  date_fields:
+    published: {path: cycle, offset_days: 1}
+    start: {path: cycle}
+  label_template: "{published:%a %-m/%-d} merged-PR ledger (merges {start:%-m/%-d} 12:00Z to {published:%-m/%-d} 12:00Z)"
+  as_of_field: last_modified
+  state_default: HEALTHY
+  facets:
+    pane: {value: reports}
+    report: {value: merged-ledger}
+  fields:
+    cycle: {path: cycle, render: text}
+    published: {path: last_modified, render: text}

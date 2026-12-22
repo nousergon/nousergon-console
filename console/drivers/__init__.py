@@ -38,6 +38,9 @@ DRIVERS: dict[str, Any] = {
 
 KNOWN_DRIVERS = frozenset(DRIVERS)
 
+#: Each driver's folded result is the source `driver:<driver>`.
+SOURCE_PREFIX = "driver:"
+
 __all__ = ["DRIVERS", "KNOWN_DRIVERS", "Cost", "DriverResult",
            "resolve_bindings"]
 
@@ -111,7 +114,7 @@ def _fold(driver: str, results: list[DriverResult]) -> AdapterResult:
         f"{r.binding.component_id}: {r.error}" for r in results if not r.ok
     )
     return AdapterResult(
-        name=f"driver:{driver}",
+        name=f"{SOURCE_PREFIX}{driver}",
         status=AdapterStatus.OK if (ok or not results) else AdapterStatus.FAILED,
         claim_class=ClaimClass.OBSERVATION,
         entities=entities,

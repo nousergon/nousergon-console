@@ -52,6 +52,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Mapping, TypedDict
 
+from ..refusal import refused
 from ..model.entity import DOCUMENT_DETAIL, LABEL_DETAIL
 
 if TYPE_CHECKING:
@@ -140,7 +141,7 @@ class FeedLatest(TypedDict):
 def _text(entry: Mapping[str, Any], key: str, where: str) -> str:
     value = str(entry.get(key) or "").strip()
     if not value:
-        raise ReportsConfigError(f"{where}: `{key}` is required")
+        raise refused(ReportsConfigError, f"{where}.{key}", "is required")
     return value
 
 
@@ -152,7 +153,7 @@ def _kind(entry: Mapping[str, Any], where: str) -> str | None:
         try:
             Kind(kind)
         except ValueError:
-            raise ReportsConfigError(f"{where}: unknown `kind` {kind!r}") from None
+            raise refused(ReportsConfigError, f"{where}.kind", "is not a known kind") from None
     return kind
 
 
@@ -160,8 +161,7 @@ def _facets(entry: Mapping[str, Any], where: str) -> tuple[tuple[str, str], ...]
     facets = entry.get("facets")
     if not isinstance(facets, Mapping) or not facets:
         # A selector with no facet would claim every row in the index.
-        raise ReportsConfigError(
-            f"{where}: `facets` must name at least one facet the report rows carry")
+        raise refused(ReportsConfigError, where, '`facets` must name at least one facet the report rows carry')
     return tuple((str(k), str(v)) for k, v in facets.items())
 
 
@@ -170,20 +170,20 @@ def _lead(raw: Any, where: str) -> Lead | None:
         return None
     where = f"{where} lead"
     if not isinstance(raw, Mapping):
-        raise ReportsConfigError(f"{where}: must be a mapping")
+        raise refused(ReportsConfigError, where, 'must be a mapping')
     pattern = _text(raw, "heading", where)
     try:
         heading = re.compile(pattern, re.IGNORECASE)
-    except re.error as exc:
-        raise ReportsConfigError(f"{where}: `heading` is not a regex ({exc})") from None
+    except re.error:
+        raise refused(ReportsConfigError, f"{where}.heading", "is not a regex") from None
     sources = raw.get("sources") or []
     if not isinstance(sources, list):
-        raise ReportsConfigError(f"{where}: `sources` must be a list of selectors")
+        raise refused(ReportsConfigError, where, '`sources` must be a list of selectors')
     parsed = []
     for ordinal, src in enumerate(sources, start=1):
         at = f"{where} source #{ordinal}"
         if not isinstance(src, Mapping):
-            raise ReportsConfigError(f"{at}: must be a mapping")
+            raise refused(ReportsConfigError, at, 'must be a mapping')
         parsed.append(Selector(facets=_facets(src, at), kind=_kind(src, at)))
     return Lead(title=_text(raw, "title", where), heading=heading, sources=tuple(parsed))
 
@@ -194,30 +194,24 @@ def parse(raw: Any) -> tuple[Feed, ...]:
     if raw is None:
         return EMPTY
     if not isinstance(raw, Mapping):
-        raise ReportsConfigError(
-            f"`reports:` must be a mapping with `feeds:`, not {type(raw).__name__}")
+        raise refused(ReportsConfigError, "reports", "must be a mapping with `feeds:`", raw)
     feeds: list[Feed] = []
-    ids: set[str] = set()
     for ordinal, f in enumerate(raw.get("feeds") or [], start=1):
         where = f"reports feed #{ordinal}"
         if not isinstance(f, Mapping):
-            raise ReportsConfigError(f"{where}: must be a mapping")
+            raise refused(ReportsConfigError, where, 'must be a mapping')
         fid = _text(f, "id", where)
         where = f"reports feed {fid!r}"
         if not _FEED_ID.match(fid):
             # The id is a URL segment (`/reports/<id>`).
-            raise ReportsConfigError(
-                f"{where}: `id` must be lowercase letters, digits and dashes")
-        if fid in ids:
-            raise ReportsConfigError(f"{where}: declared twice")
-        ids.add(fid)
+            raise refused(ReportsConfigError, where, '`id` must be lowercase letters, digits and dashes')
         facets = _facets(f, where)
         kind = _kind(f, where)
         days = f.get("recent_days", DEFAULT_RECENT_DAYS)
         if (isinstance(days, bool) or not isinstance(days, int)
                 or not 1 <= days <= MAX_RECENT_DAYS):
-            raise ReportsConfigError(
-                f"{where}: `recent_days` must be an integer 1..{MAX_RECENT_DAYS}")
+            raise refused(ReportsConfigError, f"{where}.recent_days",
+                          f"must be an integer 1..{MAX_RECENT_DAYS}")
         feeds.append(Feed(
             id=fid, title=_text(f, "title", where),
             facets=facets, kind=kind, recent_days=days,

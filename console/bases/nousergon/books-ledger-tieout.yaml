@@ -1,0 +1,33 @@
+name: books-ledger-tieout
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/trader/ledger/reconciliation/
+  kind: signal
+  question: Does each line of the ledger tie to the broker on the day, and where does each one that does not lead?
+  key_pattern: "^crucible/trader/ledger/reconciliation/(?P<tenant>[a-z0-9][a-z0-9-]*)/views/(?P<day>\\d{4}-\\d{2}-\\d{2})\\.json$"
+  records_path: tieout
+  id_template: "books:tieout@{tenant}:{trading_day}:{item}"
+  state_field: status
+  facets:
+    pane: {value: back-office}
+    books: {value: tieout}
+    books_day: {path: trading_day}
+    books_unit: {path: unit}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    item: {path: item, render: text}
+    status: {path: status, render: text}
+    ledger_usd: {path: ledger_cents, format: cents, unit: USD, baseline: none}
+    broker_usd: {path: broker_cents, format: cents, unit: USD, baseline: none}
+    difference_usd: {path: delta_cents, format: cents, unit: USD, baseline: 0}
+    in_suspense_usd: {path: in_suspense_cents, format: cents, unit: USD, baseline: 0}
+    ledger_shares: {path: ledger_shares, render: count, unit: shares, baseline: none}
+    broker_shares: {path: broker_shares, render: count, unit: shares, baseline: none}
+    difference_shares: {path: delta_shares, render: count, unit: shares, baseline: 0}
+    in_suspense_shares: {path: in_suspense_shares, render: count, unit: shares, baseline: 0}
+    open_since: {path: open_since, render: text}
+    break_card: {path: break_card, render: link}
+    exception_ids: {path: exception_ids, render: text}

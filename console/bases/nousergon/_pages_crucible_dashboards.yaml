@@ -1,0 +1,297 @@
+pages:
+  crucible-overview:
+    product: crucible
+    title: Crucible at a glance
+    section: overview
+    question: What does Crucible do, and how has it done since March?
+    links:
+      - title: "Next: a trading day"
+        url: /page/crucible-trading-day
+    sections:
+      - type: tiles
+        title: Four experiments, every week
+        empty: No weekly cycle has been recorded yet.
+        tiles:
+          - {label: Which stocks are eligible, field: outcome, select: {facets: {crucible_arena: cycle, slot: u}}}
+          - {label: How they are ranked, field: outcome, select: {facets: {crucible_arena: cycle, slot: r}}}
+          - {label: What predicts returns, field: outcome, select: {facets: {crucible_arena: cycle, slot: m}}}
+          - {label: How a ranking becomes positions, field: outcome, select: {facets: {crucible_arena: cycle, slot: s}}}
+      - type: tiles
+        title: Since March
+        empty: The performance record has not been published yet.
+        tiles:
+          - {label: Return since inception, field: absolute_pct, select: {facets: {perf: window, window: inception}}}
+          - {label: Versus the S&P 500, field: alpha_pct, select: {facets: {perf: window, window: inception}}}
+          - {label: Trading days on record, field: days_of_history, select: {facets: {perf: summary}}}
+      - type: chart
+        title: Growth since inception, beside the S&P 500
+        empty: The performance record has not been published yet.
+        select: {kind: signal, facets: {pane: performance, perf: summary}}
+        fields: [crucible_pct, sp500_spy_pct]
+        annotations:
+          - label: a new version put in use
+            select: {kind: signal, facets: {perf: annotation, annotation: promotion}}
+            at: decided_at
+      - type: tiles
+        title: The rebuild
+        empty: The rebuild's phase list has not been published yet.
+        tiles:
+          - {label: Phases complete, field: phases_met, select: {facets: {crucible_ladder: phase}}}
+  crucible-this-week:
+    product: crucible
+    title: This week's experiment
+    section: overview
+    question: What did each of the four experiments decide this week, and on what evidence?
+    links:
+      - title: "Back: the order book"
+        url: /page/order-book
+      - title: "Next: how it's built"
+        url: /page/crucible-how-its-built
+    sections:
+      - type: tiles
+        title: Each experiment's decision
+        empty: No weekly cycle has been recorded yet.
+        tiles:
+          - {label: Which stocks are eligible, field: outcome, select: {facets: {crucible_arena: cycle, slot: u}}, also: [{field: promotable_arms, label: challengers that could be promoted}]}
+          - {label: How they are ranked, field: outcome, select: {facets: {crucible_arena: cycle, slot: r}}, also: [{field: promotable_arms, label: challengers that could be promoted}]}
+          - {label: What predicts returns, field: outcome, select: {facets: {crucible_arena: cycle, slot: m}}, also: [{field: promotable_arms, label: challengers that could be promoted}]}
+          - {label: How a ranking becomes positions, field: outcome, select: {facets: {crucible_arena: cycle, slot: s}}, also: [{field: promotable_arms, label: challengers that could be promoted}]}
+      - type: table
+        title: Each challenger against the version in use
+        empty: No challenger has been compared with the version in use yet.
+        select: {facets: {crucible_arena: comparison}}
+        fields: [trading_day, slot, challenger_information_ratio, incumbent_information_ratio, interval_supports_lead]
+        sort: -trading_day
+        limit: 12
+      - type: text
+        title: How a challenger earns a place
+        body: |
+          The rule is written down before the week's test runs. A challenger
+          replaces the version in use only if it does better on the measured
+          evidence and the margin is large enough to be more than luck.
+          If it does not, the version in use stays. If the evidence cannot
+          support either answer, the experiment says so and declines to
+          choose, rather than guessing.
+  crucible-trading-day:
+    product: crucible
+    title: A trading day
+    section: overview
+    question: How did the latest paper trading day run, and did the books agree with the broker afterwards?
+    links:
+      - title: "Back: Crucible at a glance"
+        url: /page/crucible-overview
+      - title: "Next: the order book"
+        url: /page/order-book
+    sections:
+      - type: tiles
+        title: The session
+        empty: No trading session has been recorded yet.
+        tiles:
+          - {label: Traded, field: traded_on, select: {facets: {crucible_trading: session}}, also: [{field: predictions_of, label: on predictions of}]}
+          - {label: Outcome, field: outcome, select: {facets: {crucible_trading: session}}}
+          - {label: Orders sent, field: orders, select: {facets: {crucible_trading: session}}}
+          - {label: Orders filled, field: orders_filled, select: {facets: {crucible_trading: session}}}
+      - type: tiles
+        title: The check against the broker
+        empty: No reconciliation has been recorded yet.
+        tiles:
+          - {label: Verdict as recorded, field: headline, select: {facets: {crucible_trading: reconciliation}}}
+          - {label: Books agree with the broker (producer's own claim), field: clean, select: {facets: {crucible_trading: reconciliation}}}
+          - {label: Check's control arm passed, field: control_arm_passed, select: {facets: {crucible_trading: reconciliation}}}
+          - {label: Why the day is void, field: void, select: {facets: {crucible_trading: reconciliation}}}
+          - {label: Positions matched, field: positions_matched, select: {facets: {crucible_trading: reconciliation}}, also: [{field: positions_compared, label: compared}]}
+          - {label: Planted test mismatches caught, field: breaks_caught, select: {facets: {crucible_trading: reconciliation}}, also: [{field: breaks_planted, label: planted}]}
+      - type: text
+        title: Reading the verdict, the control arm and voids
+        body: |
+          The first tile is the verdict exactly as it was recorded for the day;
+          it is never derived here.
+          The second is the producer's own "books agree" claim, shown beside the
+          verdict rather than instead of it. The third is the check's control arm: known
+          mismatches are planted on purpose and the check must catch every one.
+          On 2026-12-03 the control caught 3 of 4 planted breaks, so that day's
+          control failed: not a clean reconciliation, whatever "books agree"
+          says. The recorded values stay; the page never re-labels them.
+          A void day records why it has no verdict at all, and that reason is
+          shown as filed.
+      - type: table
+        title: Every check against the broker
+        empty: No reconciliation has been recorded yet.
+        select: {facets: {crucible_trading: reconciliation}}
+        fields: [trading_day, headline, clean, control_arm_passed, void, positions_matched, positions_compared, breaks_caught, breaks_planted]
+        sort: -trading_day
+        limit: 10
+  order-book:
+    product: crucible
+    title: The order book
+    section: trading
+    question: What did the broker report holding, what did the optimizer target, and which orders were submitted and filled?
+    range: all
+    variables: [trading_day]
+    default_newest: [trading_day]
+    links:
+      - title: "Back: a trading day"
+        url: /page/crucible-trading-day
+      - title: "Next: this week's experiment"
+        url: /page/crucible-this-week
+    sections:
+      - type: tiles
+        title: Optimizer targets
+        empty: No order book has been saved for this day.
+        tiles:
+          - {label: Trades on, field: session_date, select: {facets: {crucible_trading: order-book-day}}}
+          - {label: Built, field: built_at_et, select: {facets: {crucible_trading: order-book-day}}}
+          - {label: Signals from the close of, field: trading_day, select: {facets: {crucible_trading: order-book-day}}}
+          - {label: Target positions, field: positions, select: {facets: {crucible_trading: order-book-day}}}
+          - {label: Target cash, field: cash_pct, select: {facets: {crucible_trading: order-book-day}}}
+          - {label: Planned turnover (one way), field: turnover_pct, select: {facets: {crucible_trading: order-book-day}}}
+          - {label: Strategy in use, field: s_champion, select: {facets: {crucible_trading: order-book-day}}}
+      - type: tiles
+        title: The day's planned trades
+        empty: No order book has been saved for this day.
+        tiles:
+          - {label: Account value, field: nav_usd, select: {facets: {crucible_trading: order-book-day}}}
+          - {label: Names by action, field: moves, select: {facets: {crucible_trading: order-book-day}}}
+      - type: table
+        title: Planned buys
+        plain: true
+        empty: No planned buys are available for this signal day.
+        select: {facets: {crucible_trading: order-book, trade: buy}}
+        fields:
+          - {field: ticker, label: Name}
+          - {field: move, label: Move}
+          - {field: trade_shares, label: Shares to buy, signed: true}
+          - {field: trade_notional_usd, label: Dollars, signed: true}
+          - {field: previous_weight_pct, label: Weight before}
+          - {field: target_weight_pct, label: Target weight}
+          - {field: sector, label: Sector}
+        sort: -target_weight_pct
+        limit: 60
+      - type: table
+        title: Planned sells
+        plain: true
+        empty: No planned sells are available for this signal day.
+        select: {facets: {crucible_trading: order-book, trade: sell}}
+        fields:
+          - {field: ticker, label: Name}
+          - {field: move, label: Move}
+          - {field: trade_shares, label: Shares to sell, signed: true}
+          - {field: trade_notional_usd, label: Dollars, signed: true}
+          - {field: previous_weight_pct, label: Weight before}
+          - {field: target_weight_pct, label: Target weight}
+          - {field: sector, label: Sector}
+        sort: -previous_weight_pct
+        limit: 60
+      - type: table
+        title: Post-trade holdings reported by the broker
+        plain: true
+        empty: No broker position rows are available for this trading day; holdings are unknown.
+        select: {facets: {crucible_trading: position}}
+        fields:
+          - {field: trading_day, label: Statement trading day}
+          - {field: symbol, label: Name}
+          - {field: shares, label: Broker shares}
+          - {field: source, label: Broker source}
+        sort: symbol
+        sortable: [symbol, shares, trading_day]
+        limit: 60
+      - type: text
+        title: Reading holdings and outstanding orders
+        body: |
+          Holdings come from dated broker statements. Target weights, values and
+          shares are optimizer plans made before execution, not confirmed holdings.
+          The picker selects the artifact's trading day; the book uses the signal
+          day, which can precede the session date.
+          Orders below are separate from holdings. Compare submitted and filled
+          shares to see quantities unfilled at the execution report snapshot.
+          Live outstanding status is unknown: this source has no order status and
+          cannot distinguish still-open orders from cancelled or rejected orders.
+      - type: table
+        title: Submitted orders and reported fills
+        plain: true
+        empty: No order records are available for this trading day; outstanding orders are unknown.
+        select: {facets: {crucible_trading: order}}
+        fields:
+          - {field: trading_day, label: Report trading day}
+          - {field: submitted_at_utc, label: Submitted at (UTC)}
+          - {field: symbol, label: Name}
+          - {field: side, label: Side}
+          - {field: quantity, label: Submitted shares}
+          - {field: decision_price, label: Price asked}
+          - {field: filled_quantity, label: Filled shares}
+          - {field: fill_price, label: Fill price}
+          - {field: shortfall_bps, label: Slippage}
+        sort: symbol
+        sortable: [symbol, side, shortfall_bps]
+        limit: 60
+      - type: grid
+        title: Where the optimizer is taking the portfolio (target weight by day, %)
+        empty: No order book has been saved yet.
+        select: {facets: {crucible_trading: order-book, book_part: held}}
+        x: trading_day
+        y: ticker
+        fields: [target_weight_pct]
+        columns: 14
+        limit: 40
+      - type: table
+        title: Target holdings, largest target first
+        plain: true
+        empty: No target holdings are available for this signal day.
+        select: {facets: {crucible_trading: order-book, book_part: held}}
+        fields:
+          - {field: ticker, label: Name}
+          - {field: target_weight_pct, label: Target weight}
+          - {field: target_notional_usd, label: Target value}
+          - {field: target_shares, label: Target shares}
+          - {field: move, label: Planned action}
+          - {field: sector, label: Sector}
+          - {field: alpha_rank, label: Forecast rank}
+        sort: book_position
+        sortable: [ticker, target_shares, target_weight_pct, alpha_rank, sector]
+        limit: 60
+      - type: table
+        title: Best-ranked names outside the target portfolio
+        plain: true
+        empty: No passed-over names are available for this signal day.
+        select: {facets: {crucible_trading: order-book, book_part: passed}}
+        fields:
+          - {field: ticker, label: Name}
+          - {field: alpha_rank, label: Forecast rank}
+          - {field: sector, label: Sector}
+          - {field: eligible, label: Eligible}
+        sort: alpha_rank
+        limit: 10
+  crucible-how-its-built:
+    product: crucible
+    title: How it's built
+    section: overview
+    question: How much ships each day, how much of it changes something live, and what only a person may decide?
+    links:
+      - title: "Back: this week's experiment"
+        url: /page/crucible-this-week
+    sections:
+      - type: tiles
+        title: The latest day
+        empty: The merged-PR ledger has not been published yet.
+        tiles:
+          - {label: PRs merged, field: prs_merged, select: {kind: run, facets: {record: merged-counts}}}
+          - {label: Changed something live, field: changed_something_live, select: {kind: run, facets: {record: merged-counts}}}
+      - type: table
+        title: PRs merged per day
+        empty: The merged-PR ledger has not been published yet.
+        select: {kind: run, facets: {record: merged-counts}}
+        fields: [day, prs_merged, changed_something_live]
+        sort: -day
+        limit: 14
+      - type: text
+        title: Five decisions only a person makes
+        body: |
+          Access grants, trading risk limits, weakening a safety check,
+          deleting data for good, and raising a budget. Everything else
+          merges itself once its checks pass.
+      - type: text
+        title: How every change is checked
+        body: |
+          A change merges only after its automated checks pass. The numbers on
+          this page are read from the records the daily and nightly runs
+          publish, not typed in, so they move when the work moves.

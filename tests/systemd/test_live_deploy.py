@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import multiprocessing
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -153,6 +154,7 @@ class Host:
 def live(tmp_path: Path, lock: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[Host]:
     """An empty host: no deploy root and no console units, the legacy unit enabled and serving."""
     reset()
+    shutil.rmtree(ROOT, ignore_errors=True)  # reset keeps the venvs; an empty host has none
     _ = (UNITS / LEGACY).write_text(LEGACY_UNIT)
     DROP_INS.mkdir(parents=True)
     _ = (DROP_INS / "no-fetch.conf").write_text("[Service]\nExecStart=\nExecStart=/usr/bin/true\n")

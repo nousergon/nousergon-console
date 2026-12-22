@@ -16,6 +16,7 @@ import typing
 import logging
 import math
 import os
+import socket
 import time
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -327,11 +328,27 @@ def serve_settings(config: dict[str, Any]) -> ServeSettings:  # pyright: ignore[
     port = cfg.get("port", 5180)
     if isinstance(port, bool) or not isinstance(port, int) or not 0 < port < 65536:
         raise refused(ConfigError, "console.port", "must be an integer port 1-65535", port)
+    _ = listen_family(bind, port)
     return ServeSettings(
         bind=bind, port=port,
         refresh_seconds=interval("refresh_seconds", DEFAULT_REFRESH_SECONDS),
         staleness_factor=number("staleness_factor", 1.5),
         repo_root=text("repo_root"), liveness_watcher=text("liveness_watcher"))
+
+
+def listen_family(bind: str, port: int) -> socket.AddressFamily:
+    """The socket family serve listens with on `bind`: the first result of
+    `getaddrinfo(bind, port, SOCK_STREAM, AI_PASSIVE)`, as a dual-stack server
+    resolves its listen address (RFC 3493 § 6.1). So an IPv6 literal, an IPv4
+    literal and a host name all bind. `config check` (through `serve_settings`)
+    and `serve` (`ConsoleServer`) both call this, so they agree on which binds
+    work; a bind that does not resolve is refused here."""
+    try:
+        found = socket.getaddrinfo(bind, port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE)
+    except (OSError, UnicodeError):
+        raise refused(ConfigError, "console.bind", "does not resolve to a listen address",
+                      bind) from None
+    return found[0][0]
 
 
 class ConfigError(Exception):

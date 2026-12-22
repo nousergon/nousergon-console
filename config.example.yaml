@@ -34,13 +34,6 @@ console:
   # claim about freshness that cannot be checked.
   refresh_seconds: 60
 
-  # §9.8 (onboarding cost) reads THIS repository's own git history to find
-  # when each registry row was added. Defaults to the process's working
-  # directory (the same convention `--config config.yaml` already assumes);
-  # set this only when the console runs from somewhere other than its own
-  # checkout.
-  # repo_root: /path/to/nousergon-console
-
   # §9.7 (surface liveness) — the component id of a watcher that runs OFF this
   # surface and writes somewhere an adapter here reads. A surface cannot notice
   # its own absence, so the console never computes this from its own uptime: it

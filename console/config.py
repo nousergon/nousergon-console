@@ -652,18 +652,13 @@ def build_index(config: dict[str, Any]) -> Index:
             index.add_result(trend_result, elapsed_seconds=trend_elapsed)
         index.set_exceptions_trend(points)
 
-    # §9.8: computed once per build (a git subprocess per registry row is not
-    # something a request handler should pay for). Defaults to the process's
-    # own working directory — the same convention `--config config.yaml`
-    # already uses (config.py carries no filesystem literal of its own, §2.3);
-    # `console.repo_root` overrides it for a deployment that runs elsewhere.
     console_cfg = config.get("console") or {}
     # §9.7: which component watches this surface from outside it. A fleet fact,
     # so it arrives as configuration and never as a literal here (§2.3).
     index.set_liveness_watcher(console_cfg.get("liveness_watcher"))
-    repo_root = console_cfg.get("repo_root") or os.getcwd()
+    # §9.8, over the registry reads this build made.
     _enter("onboarding_cost")
-    index.set_onboarding_cost(compute_onboarding_cost(str(repo_root), registry_reads))  # pyright: ignore[reportUnknownArgumentType]  # raw YAML config
+    index.set_onboarding_cost(compute_onboarding_cost(registry_reads))
     # §9.4: run the standing question set against the index just built.
     _enter("answer_latency")
     index.set_answer_latency(measure_answer_latency(index))

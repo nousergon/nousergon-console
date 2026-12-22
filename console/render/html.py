@@ -21,11 +21,10 @@ from __future__ import annotations
 import hashlib
 import html
 import re
-from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Callable, cast
+from typing import TYPE_CHECKING, cast
 
 from .. import calendar_cadence
 from ..freshness import NO_CADENCE, STALE
@@ -446,26 +445,6 @@ def _num(v: float) -> str:
     return f"{v:.4g}"
 
 
-#: What `_chart_data` passes every producer value through BEFORE it encodes
-#: them (JSON, then HTML) into the `data-chart` attribute: nothing, except
-#: while a demo view renders (`with_values_redacted`), when it is the demo's
-#: redaction. Sanitise the value, then encode it (OWASP's order): redacting
-#: the encoded attribute afterwards met the console's own escaping instead of
-#: the value, and split a link at a doubled backslash (#411 r3).
-_REDACT_VALUE: ContextVar[Callable[[str], str] | None] = ContextVar(
-    "chart_value_redaction", default=None)
-
-
-def with_values_redacted(redact: Callable[[str], str], render: Callable[[], str]) -> str:
-    """`render()`, with every chart value passed through `redact` before it
-    is encoded."""
-    token = _REDACT_VALUE.set(redact)
-    try:
-        return render()
-    finally:
-        _REDACT_VALUE.reset(token)
-
-
 def _chart_data(key: str, labels: list[str], series: list[dict], unit: str) -> str:
     """The `data-chart` attribute an inline chart SVG carries for `/charts.js`
     (alpha-engine-config-I12783, plan §3): the same points the SVG draws, at
@@ -485,20 +464,11 @@ def _chart_data(key: str, labels: list[str], series: list[dict], unit: str) -> s
 
     from . import json as render_json
 
-    redact = _REDACT_VALUE.get()
-
-    def text(v: object) -> object:
-        return redact(v) if redact is not None and isinstance(v, str) else v
-
     def finite(v: object) -> float | None:
-        if not isinstance(v, (int, float)) or not math.isfinite(v):
-            return None
-        # A number the redaction would hide (a 12-digit account id) is a gap.
-        return v if redact is None or redact(str(v)) == str(v) else None
+        return v if isinstance(v, (int, float)) and math.isfinite(v) else None
 
-    payload = {"key": text(key), "unit": text(unit), "labels": [text(v) for v in labels],
-               "series": [{**{k: text(v) for k, v in cast("dict[str, object]", s).items()},
-                           "values": [finite(v) for v in cast("list[object]", s["values"])]}
+    payload = {"key": key, "unit": unit, "labels": labels,
+               "series": [{**s, "values": [finite(v) for v in s["values"]]}
                           for s in series]}
     return f' data-chart="{esc(render_json.dumps(payload))}"'
 

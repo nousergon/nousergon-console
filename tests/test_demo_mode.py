@@ -356,52 +356,66 @@ def test_redaction_leaves_ordinary_text_alone(text):
     assert demo.DISABLED.redact(text) == text
 
 
-def test_redaction_never_runs_past_the_end_of_an_html_escaped_attribute():
-    # `finish` still redacts single-layer HTML attributes (a chart's
-    # aria-label, a row's title); a pattern that ran on past `&quot;` ate the
-    # attribute's closing quote and broke the tag (#411 review).
-    labels = [SECRETS["cloud console link"], SECRETS["ARN"], SECRETS["storage path"]]
-    attr = render_html.esc('"'.join(labels) + '"tail')
-    out = demo.DISABLED.redact(f'<svg aria-label="{attr}"></svg>')
-    match = re.fullmatch(r'<svg aria-label="([^"]*)"></svg>', out)
-    assert match
-    assert html.unescape(match.group(1)) == (
-        '[cloud console link hidden]"[ARN hidden]"[storage path hidden]"tail')
+#: Producer spellings the console's own encoders changed before redaction
+#: saw them (#411 r3, r4): a backslash doubled by `str()` of a list or by
+#: JSON, `\\u002f` escapes and a Go `\\u0026` tail.
+ENCODED = (r"https:\/\/console.aws.amazon.com\/s3\/buckets\/private-bucket?prefix=secretprefix",
+           r"https://console.aws.amazon.com/s3/buckets/b?region=us-east-1\u0026prefix=secretprefix/",
+           r"https:\u002f\u002fconsole.aws.amazon.com\u002fs3\u002fbuckets\u002fprivate-bucket")
+#: What must not reach an audience in any spelling: a fragment of each sample.
+FRAGMENTS = ("example-bucket", "private-bucket", "secretprefix", "prefix=private",
+             "region=us-east-1", "example-role", "123456789012", "210987654321",
+             "ABCDEFGHIJKLMNOP", "abcdefghijklmnopqrstuvwxyz0123456789", "hunter2",
+             "someone@example", "i-0123456789abcdef0", "10.20.30.40", "MIIEow",
+             "BOT_TOKEN", "d-0000000000", "con\u00adsole")
 
 
-def test_producer_text_in_a_chart_attribute_is_redacted_before_it_is_encoded():
-    """A producer's backslash was doubled by the console's own JSON encoder
-    before `finish` redacted the `data-chart` attribute, so the redaction
-    split the link at `\\`: the bucket name and query tail leaked and the
-    payload no longer parsed (#411 r3, B1). Served through the real demo
-    route, with every SECRETS row as a chart-across label."""
+def test_no_field_type_carries_a_hidden_value_into_a_served_demo_page():
+    """Every value the model holds (a str, a list, a dict with the sample as a
+    key and a value, a nested structure, an integer, the row's label and
+    source) is redacted where it enters the demo view, before any formatter
+    or encoder runs. The console's own encoders turned a list-valued field
+    into its `str()` repr and a chart label into JSON first, which doubled a
+    backslash and split the link for redaction (#411 r3, r4). Served through
+    the real HTML and JSON routes, with every SECRETS row; `data-chart` must
+    still parse."""
+    samples = (*SECRETS.values(), *ENCODED)
     rows = tuple(_run(f"row:{n}", {"area": "crucible", "owner": "harness"},
-                      {"where": {"value": sample, "render": "value"},
-                       "n": {"value": n, "render": "value"}}, f"row {n}")
-                 for n, sample in enumerate(SECRETS.values()))
+                      {"s": {"value": v, "render": "value"},
+                       "l": {"value": [v, n], "render": "value"},
+                       "d": {"value": {"k": v, v: n}, "render": "value"},
+                       "nested": {"value": {"a": [{"b": (v,)}]}, "render": "value"},
+                       "acct": {"value": 210987654321, "render": "value"},
+                       "n": {"value": n, "render": "value"}},
+                      v, source=v)
+                 for n, v in enumerate(samples))
     idx = Index()
     idx.add_result(AdapterResult(name="a", status=AdapterStatus.OK, entities=rows))
     idx.build_info = BuildInfo(built_at="2026-11-01T12:05:00Z")
-    declared = pages.parse({"across": {
-        "title": "Across", "question": "Where?",
-        "sections": [{"type": "chart", "title": "c", "select": {"facets": {"area": "crucible"}},
-                      "x": "where", "fields": ["n"], "limit": len(rows)}]}})
+    declared = pages.parse({"all": {
+        "title": "All", "question": "Every type?", "sections": [
+            {"type": "table", "title": "t", "select": {"facets": {"area": "crucible"}},
+             "fields": ["s", "l", "d", "nested", "acct"], "limit": len(rows)},
+            {"type": "chart", "title": "c", "select": {"facets": {"area": "crucible"}},
+             "x": "s", "fields": ["n"], "limit": len(rows)}]}})
     pages.attach(idx, declared)
-    demo.attach(idx, demo.parse({**DEMO, "pages": ["across"]}, page_ids={"across"}))
+    demo.attach(idx, demo.parse({**DEMO, "pages": ["all"]}, page_ids={"all"}))
     server, base = _serve(idx)
     try:
-        status, _, body = _get(base + "/demo/page/across")
+        status, _, body = _get(base + "/demo/page/all")
+        jstatus, _, jbody = _get(base + "/demo/page/all", accept="application/json")
     finally:
         server.shutdown()
         server.server_close()
-    assert status == 200
+    assert (status, jstatus) == (200, 200)
     (attr,) = re.findall(r'data-chart="([^"]*)"', body)
-    payload = json.loads(html.unescape(attr))
-    assert len(payload["labels"]) == len(SECRETS)
-    text = json.dumps(payload)
-    for leak in ("example-bucket", "private-bucket", "prefix=private", "region=us-east-1",
-                 *SECRETS.values()):
-        assert leak not in text, leak
+    chart = json.loads(html.unescape(attr))
+    assert len(chart["labels"]) == len(samples)
+    shown = {"html": html.unescape(body), "json": json.dumps(json.loads(jbody), ensure_ascii=False),
+             "chart": json.dumps(chart, ensure_ascii=False)}
+    for where, text in shown.items():
+        for leak in FRAGMENTS:
+            assert leak not in text, (where, leak)
 
 
 def test_a_token_no_decoding_settles_is_hidden_under_a_neutral_label():
@@ -494,7 +508,7 @@ def test_a_dot_segment_cannot_walk_out_of_the_external_allowlist(url):
 
 def test_a_numeric_account_id_is_redacted_in_json():
     d = demo.parse({"pages": ["demo-harness"]}, {"demo-harness"})
-    out = demo._scrub({"account": 210987654321, "count": 4, "ok": True}, d)
+    out = demo.redacted({"account": 210987654321, "count": 4, "ok": True}, d.redact)
     assert out["account"] == "[account id hidden]"
     assert out["count"] == 4 and out["ok"] is True
 

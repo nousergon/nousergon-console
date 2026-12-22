@@ -32,17 +32,16 @@ one is not a leak:
    read ahead of time) are not shown; a declared ``text`` section is, because
    it is config the demo's author wrote. The index's per-source read list is
    reduced to its build time.
-3. *Text.* Every string of every demo response passes a redaction filter for the
+3. *Text.* Every value a demo response shows passes a redaction filter for the
    classes that must never reach an audience whatever a source wrote: cloud
    account ids, ARNs, access-key and token shapes, private-key blocks, e-mail
    addresses, instance ids, storage URIs, cloud-console links (any partition,
    any spelling), IP addresses, and any declared prefix (parameter-store
    paths). These built-in classes cannot be disabled
-   by config; config can only ADD patterns. A value is redacted before the
-   console encodes it wherever the encoding is more than HTML escaping: the
-   JSON representation value by value (`payload`), a chart's `data-chart`
-   JSON as the renderer builds it (`render_html.with_values_redacted`). The
-   served HTML bytes are redacted last (`finish`).
+   by config; config can only ADD patterns. Redaction happens once, where a
+   value enters the demo (`DemoIndex`: every row and everything else read
+   through the view; `parse`: the declaration's own title and intro), and
+   never after a renderer, formatter or encoder has run.
 
 **Threat model of the text layer.** Redaction protects against ACCIDENTAL
 exposure of private text written by the console's own, trusted producers: a
@@ -64,13 +63,15 @@ mechanism only, so nothing about any deployment lives in it.
 from __future__ import annotations
 
 import dataclasses
+import enum
 import fnmatch
+import functools
 import html as _html
 import re
 import unicodedata
 import urllib.parse
 from dataclasses import dataclass
-from typing import Any, Iterator, Mapping
+from typing import Any, Callable, Iterable, Iterator, Mapping, cast
 
 PREFIX = "/demo"
 _ATTR = "_console_demo"
@@ -83,17 +84,15 @@ _HIDE_KEYS = {"kinds", "facets", "fields"}
 _REDACT_KEYS = {"prefixes", "patterns"}
 _LINKS_KEYS = {"external"}
 
-#: One character of a redactable token, as it appears in a rendered page or a
-#: JSON string: anything but whitespace, the HTML metacharacters `<>"'` and a
-#: backslash, and not an HTML character reference or JSON/JavaScript escape
-#: that ENCODES one of them (`&quot;`, `&#39;`, `&lt;`, `\u0022`, `\u003c`,
-#: `\x27` ...). So a redaction can never split a tag, an attribute, or the
-#: escaped JSON inside one (a chart's `data-chart` attribute is
-#: `{&quot;labels&quot;: ...}`: a pattern that ran on past `&quot;` ate the
-#: string's closing quote and the payload no longer parsed). Any other
-#: escape stays inside the token: `\/`, and a `\uXXXX`/`\xXX` such as Go's
-#: `\u0026`, so a query tail after one is redacted with the link. Every
-#: built-in class that ends at a token boundary uses this one definition.
+#: One character of a redactable token in a producer's value: anything but
+#: whitespace, the HTML metacharacters `<>"'` and a backslash, and not an
+#: HTML character reference or JSON/JavaScript escape that ENCODES one of
+#: them (`&quot;`, `&#39;`, `&lt;`, `\u0022`, `\u003c`, `\x27` ...), since a
+#: producer's text may itself be markup or JSON in those spellings and a
+#: link ends where its quote does. Any other escape stays inside the token:
+#: `\/`, and a `\uXXXX`/`\xXX` such as Go's `\u0026`, so a query tail after
+#: one is redacted with the link. Every built-in class that ends at a token
+#: boundary uses this one definition.
 _ESCAPED_TERMINATOR = (r"(?:&(?i:quot|apos|lt|gt|#0*(?:34|39|60|62)|#x0*(?:22|27|3c|3e));"
                        r"|\\(?i:u00(?:22|27|3c|3e)|x(?:22|27|3c|3e)))")
 _TOKEN_CHAR = (r"(?:(?!" + _ESCAPED_TERMINATOR + r")(?:\\(?:/|u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2})|&)"
@@ -483,7 +482,7 @@ def parse(raw: Any, page_ids: set[str] | None = None) -> Demo:
     title = raw.get("title", "Guided tour")
     if not isinstance(title, str) or not title.strip():
         raise DemoConfigError("demo: `title` must be non-empty text")
-    return Demo(
+    declared = Demo(
         enabled=enabled, title=title.strip(),
         intro=intro.strip() if isinstance(intro, str) else None, pages=pages,
         hide_kinds=frozenset(_strings(hide.get("kinds"), "hide.kinds")),
@@ -493,6 +492,10 @@ def parse(raw: Any, page_ids: set[str] | None = None) -> Demo:
         redact_patterns=tuple(patterns),
         external_links=external_links,
     )
+    # The declaration's own display text, redacted where it enters the demo
+    # like every value the view reads (`DemoIndex`).
+    return dataclasses.replace(declared, title=declared.redact(declared.title),
+                               intro=declared.intro and declared.redact(declared.intro))
 
 
 def attach(index: Any, demo: Demo) -> None:
@@ -506,17 +509,31 @@ def declared(index: Any) -> Demo:
 # ------------------------------------------------------------ the index view --
 
 class DemoIndex:
-    """The built index as an audience sees it: hidden rows do not exist and
-    hidden fields are stripped from the rest. Everything else — the declared
-    pages, citations, build info — is the real index's, read through."""
+    """The built index as an audience sees it: hidden rows do not exist,
+    hidden fields are stripped from the rest, and every value is redacted.
+
+    This is the demo's one taint boundary (sanitise at ingress, encode at
+    egress). Every row, and everything else a demo reads through the view
+    (the declared pages, tick stores, citations, build info, and the result
+    of any index method), passes `redacted` once, here, before any
+    renderer, formatter or encoder sees it. So no rendering path can show a
+    value redaction has not seen, and nothing is redacted after the
+    console's own encoders (`str()` of a list, JSON, HTML escaping) have
+    changed its spelling. The `demo:` declaration itself is the exception:
+    it holds the redaction, and its own display text is redacted when it is
+    parsed (`parse`)."""
 
     def __init__(self, index: Any, demo: Demo) -> None:
         self._index = index
-        self._demo = demo
         self._rows: dict[str, Any] = {}
+        self._read: dict[str, object] = {}
+        # One redaction per distinct string: rows repeat facet values, units,
+        # states and field names across the whole index.
+        self._redact = functools.cache(demo.redact)
         for ent in index.all():
             if not demo.row_hidden(ent):
-                self._rows[ent.id] = _strip(ent, demo.hide_fields)
+                self._rows[str(redacted(ent.id, self._redact))] = redacted(
+                    _strip(ent, demo.hide_fields), self._redact)
 
     def all(self) -> list:
         return list(self._rows.values())
@@ -525,7 +542,54 @@ class DemoIndex:
         return self._rows.get(entity_id)
 
     def __getattr__(self, name: str) -> Any:
-        return getattr(self._index, name)
+        value = getattr(self._index, name)
+        if name in (_ATTR, _VIEW_ATTR):
+            return value
+        if callable(value):
+            method: Callable[..., object] = value
+
+            def read(*args: object, **kwargs: object) -> object:
+                return redacted(method(*args, **kwargs), self._redact)
+            return read
+        if name not in self._read:
+            self._read[name] = redacted(value, self._redact)
+        return self._read[name]
+
+
+def redacted(value: object, redact: Callable[[str], str]) -> object:
+    """`value` with every string in it passed through `redact`, at any depth:
+    a str; every element of a list, tuple or set; every key and value of a
+    mapping; every field of a dataclass (a row, its provenance, a declared
+    page). An integer whose digits a class names (a 12-digit account id)
+    becomes that class's label. Enums, booleans, floats and anything else
+    are kept."""
+    if isinstance(value, (enum.Enum, bool)) or value is None:
+        return value
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, int):
+        text = str(value)
+        hidden = redact(text)
+        return value if hidden == text else hidden
+    if isinstance(value, Mapping):
+        pairs = cast("Mapping[object, object]", value).items()
+        return {redacted(k, redact): redacted(v, redact) for k, v in pairs}
+    if isinstance(value, list):
+        return [redacted(v, redact) for v in cast("list[object]", value)]
+    if isinstance(value, (set, frozenset)):
+        members = {redacted(v, redact) for v in cast("Iterable[object]", value)}
+        return frozenset(members) if isinstance(value, frozenset) else members
+    if isinstance(value, tuple):
+        seq = cast("tuple[object, ...]", value)
+        items = [redacted(v, redact) for v in seq]
+        if hasattr(seq, "_make"):  # a named tuple
+            return cast("Callable[[list[object]], object]", getattr(seq, "_make"))(items)
+        return tuple(items)
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return dataclasses.replace(value, **{
+            f.name: redacted(getattr(value, f.name), redact)
+            for f in dataclasses.fields(value) if f.init})
+    return value
 
 
 def _strip(ent: Any, fields: frozenset[str]) -> Any:
@@ -562,22 +626,23 @@ def resolved(demo: Demo, index: Any, req: Any) -> bool:
 
 def payload(index: Any, demo: Demo, req: Any, schema_version: int) -> dict[str, Any]:
     """The JSON representation of a demo view: the same evaluation the HTML
-    renders, with internal URLs outside the demo nulled and every string
-    redacted. Built as a structure and redacted value by value, so a
-    redaction can never make the document invalid."""
+    renders, over the same redacted view (`DemoIndex`), with internal URLs
+    outside the demo nulled. Built as a structure and encoded once, so
+    nothing is redacted after the encoder has run."""
     from .index import pages
 
+    shown = view(index)
     tour = [{"id": p.id, "title": p.title, "question": p.question, "url": p.url}
-            for p in demo.tour(pages.declared(index))]
+            for p in demo.tour(pages.declared(shown))]
     doc: dict[str, Any] = {
         "schema_version": schema_version, "demo": True,
         "view": "page" if req.view == "page" else "tour",
         "title": demo.title, "intro": demo.intro, "pages": tour,
-        "index": {"built_at": index.build_info.built_at or None},
+        "index": {"built_at": shown.build_info.built_at or None},
     }
     if req.view == "page":
-        found = pages.page(index, req.page_id)
-        doc["page"] = demo.page_doc(pages.evaluate(view(index), found, dict(req.params)))
+        found = cast("pages.Page", pages.page(shown, req.page_id))  # `resolved` checked it
+        doc["page"] = demo.page_doc(pages.evaluate(shown, found, dict(req.params)))
     return _scrub(doc, demo)
 
 
@@ -592,12 +657,6 @@ def _scrub(value: Any, demo: Demo, key: str | None = None) -> Any:
         if key == "url" and _EXTERNAL_HREF.match(value) and not value.startswith("#") \
                 and not demo.external_allowed(value):
             return None
-        return demo.redact(value)
-    if isinstance(value, int) and not isinstance(value, bool):
-        # A JSON number can carry a hidden class too (a 12-digit account id).
-        text = str(value)
-        redacted = demo.redact(text)
-        return value if redacted == text else redacted
     return value
 
 
@@ -669,27 +728,13 @@ def _unlink_anchors(body: str, demo: Demo) -> str:
     return "".join(out)
 
 
-#: A `data-chart` attribute: JSON the renderer built from values it had
-#: already redacted (`render_html.with_values_redacted`), then encoded. Its
-#: value never holds a raw `"` (`esc` encodes it), so this ends where it does.
-_CHART_ATTR = re.compile(r'( data-chart="[^"]*")')
-
-
 def finish(body: str, demo: Demo) -> str:
     """The last step of every demo HTML response: links outside the demo set
-    become plain text, links inside it gain the prefix, then the bytes are
-    redacted. Order matters — an unwrapped link's URL is gone before the
-    redaction runs, so it is never shown even in a form redaction misses.
+    become plain text, and links inside it gain the prefix.
 
-    The redaction here covers what the renderer writes straight from the
-    demo view's rows, once HTML-escaped: element text and the `href`,
-    `title`, `aria-label` and `value` attributes (a row's id, label, fields,
-    provenance). A `data-chart` attribute is skipped: its values were
-    redacted before they were encoded, and redacting the encoded JSON again
-    would meet the console's own escaping (a producer's `\\` doubled), not
-    the value (#411 r3)."""
+    It redacts nothing. Every value a demo response shows was redacted where
+    it entered the demo (`DemoIndex`, `parse`), before any renderer,
+    formatter or encoder saw it."""
     body = _unlink_anchors(body, demo)
-    body = _HREF.sub(lambda m: f'{m.group(1)}="{PREFIX}{m.group(2)}"'
+    return _HREF.sub(lambda m: f'{m.group(1)}="{PREFIX}{m.group(2)}"'
                      if m.group(2) != "/styles.css" else m.group(0), body)
-    return "".join(part if n % 2 else demo.redact(part)
-                   for n, part in enumerate(_CHART_ATTR.split(body)))

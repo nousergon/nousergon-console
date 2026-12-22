@@ -396,21 +396,13 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 index, demo, req, render_json.SCHEMA_VERSION)),
                 "application/json; charset=utf-8")
             return
-        # Every chart value is redacted before the renderer encodes it into
-        # a `data-chart` attribute, which `finish` then leaves alone.
-        body = render_html.with_values_redacted(
-            demo.redact, lambda: self._demo_page(index, demo, req))
-        body = render_html.with_scrolling_tables(render_html.with_demo_nav(body, demo))
-        self._send(200, demo_mode.finish(body, demo), "text/html; charset=utf-8")
-
-    def _demo_page(self, index: Index, demo: "demo_mode.Demo", req: "Resolved") -> str:
-        """A demo HTML view, before its nav, table wrappers and `finish`."""
         if req.view == "landing":
-            body = render_html.demo_tour_page(index, demo)
+            body = render_html.demo_tour_page(cast(Index, demo_mode.view(index)), demo)
         else:
             body = render_html.page_page(demo_mode.view(index), req.page_id or "",
                                          dict(req.params), demo=demo)
-        return body
+        body = render_html.with_scrolling_tables(render_html.with_demo_nav(body, demo))
+        self._send(200, demo_mode.finish(body, demo), "text/html; charset=utf-8")
 
     def _fail(self, status: int, as_json: bool, message: str) -> None:
         """A 404 in the representation that was asked for.

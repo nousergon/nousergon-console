@@ -175,8 +175,9 @@ def fetch(
 
 
 #: Parallel GETs when copying an `s3://` folder: the fleet's registry is
-#: hundreds of small objects, read once a refresh.
-_S3_READERS = 16
+#: hundreds of small objects, read once a refresh. Not above botocore's
+#: default `max_pool_connections` (10), or urllib3 discards connections.
+_S3_READERS = 10
 
 
 def _load(paths: list[str]) -> dict[str, tuple[dict[str, object], str]]:
@@ -184,6 +185,16 @@ def _load(paths: list[str]) -> dict[str, tuple[dict[str, object], str]]:
     alike: `{component_id: (row, source)}`, `source` being the file or the
     `s3://` object the row was read from. Raises `RegistryError` with every
     problem, the loader's and the copy's, naming each source as configured."""
+    if not any(is_s3(folder) for folder in paths):
+        return {cid: (row, str(path)) for cid, (row, path) in load(*(Path(p) for p in paths)).items()}
+    try:
+        return _load_staged(paths)
+    except OSError as error:  # no room to stage the copy: the source fails, it is not empty
+        raise RegistryError([f"registry staging folder: unreadable: {_error_name(error)}"]) from error
+
+
+def _load_staged(paths: list[str]) -> dict[str, tuple[dict[str, object], str]]:
+    """`_load` for a list with at least one `s3://` prefix."""
     with tempfile.TemporaryDirectory(prefix="console-registry-") as staging:
         local: list[Path] = []
         sources: dict[str, str] = {}
@@ -228,6 +239,8 @@ def _copy_s3_folder(uri: str, copy: Path) -> list[str]:
         return [f"{uri}: unreadable: an s3:// registry needs the `aws` extra"]
     try:
         bucket, prefix = split_s3_prefix(uri)
+        if not prefix:
+            return [f"{uri}: refused: a registry folder must name a prefix, not a whole bucket"]
         keys = [key for key, _ in lister(bucket, prefix)]
     except Exception as error:  # noqa: BLE001 - a listing refused, of whatever kind, fails the source
         return [f"{uri}: unreadable: {_error_name(error)}"]

@@ -132,6 +132,27 @@ def test_registry_on_an_empty_s3_prefix_is_failed_like_an_empty_folder(s3: FakeS
     assert result.unavailable == (f"s3://{BUCKET}/ops/registry: no component files",)
 
 
+def test_registry_on_a_whole_bucket_is_refused_not_listed(s3: FakeS3) -> None:
+    s3.objects["arcticdb/huge.bin"] = b"x"
+    result = yaml_directory.fetch({"path": f"s3://{BUCKET}/"})
+    assert result.status is AdapterStatus.FAILED
+    assert result.unavailable == (
+        f"s3://{BUCKET}: refused: a registry folder must name a prefix, not a whole bucket",)
+    assert s3.list_calls == 0
+
+
+def test_registry_on_s3_with_no_room_to_stage_is_failed_not_raised(
+        s3: FakeS3, monkeypatch: pytest.MonkeyPatch) -> None:
+    s3.objects["ops/registry/comp-a.yaml"] = _row("comp-a")
+
+    def no_space(*_a: object, **_k: object) -> object:
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(yaml_directory.tempfile, "TemporaryDirectory", no_space)
+    result = yaml_directory.fetch({"path": f"s3://{BUCKET}/ops/registry/"})
+    assert result.status is AdapterStatus.FAILED
+    assert result.unavailable == ("registry staging folder: unreadable: OSError",)
+
+
 def test_registry_on_s3_with_malformed_yaml_is_failed_naming_the_object(s3: FakeS3) -> None:
     s3.objects["ops/registry/comp-a.yaml"] = b"component_id: [comp-a\n"
     result = yaml_directory.fetch({"path": f"s3://{BUCKET}/ops/registry/"})

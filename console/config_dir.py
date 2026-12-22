@@ -1,0 +1,263 @@
+"""A config directory of fragments, assembled into the one config `serve` loads.
+
+`--config` takes either a single `config.yaml` or a `config.d/` directory,
+the drop-in pattern systemd (`*.conf.d/`) and nginx (`conf.d/`) use: one file
+per adapter, so adding a source is adding a file and removing one is deleting
+it, and two people editing two adapters never touch the same file.
+
+The rules, which every deployment's fragments follow:
+
+- Only `*.yaml` / `*.yml` files count, read in **filename order**, and a
+  dotfile never does (an editor's `.#name.yaml` lock file): the glob rule
+  nginx's `include conf.d/*.conf` and systemd's `*.conf` drop-ins follow.
+  Filename order, not file content, decides adapter order, so the config a
+  reviewer predicts from `ls` is the config that loads. Anything else in the
+  directory is not loaded, and `config check` names each such entry
+  (`fragment_files`), so a `10-a.YAML` cannot pass for a loaded adapter.
+- A file whose name starts with `_` is a **base fragment**: a mapping holding
+  non-adapter top-level keys (`console:`, `registry:`, `pages:`, ...). A
+  top-level key may be set by one base fragment only; a second one is an
+  error naming the file, never a silent override. Keys in `MERGED_KEYS` are
+  the exception: each is a mapping of id to declaration merged by id across
+  fragments, and an id declared twice is an error naming both files.
+- Every other file is **one adapter**: a mapping with at least `name` and
+  `kind`, carrying only the keys an `adapters:` entry may carry
+  (`config.ADAPTER_KEYS`).
+- A directory that declares no adapter (none of its own and none from a
+  preset) is an error: a config with no adapters renders exactly like a
+  healthy, quiet fleet.
+
+The result is a plain dict, the same shape `load_config` returns for a file,
+and from here on both go through the same checks in `console/config.py`: the
+known top-level and adapter keys (`config.unknown_keys`, so a stray key such
+as an adapter's `name:` in a `_`-prefixed file is named instead of vanishing),
+local paths, and every name and id unique (`config.repeated_names`).
+
+**Presets.** A top-level `presets: [<name>, ...]` adds the adapter fragments
+the package ships under `console/presets/<name>/`, ahead of the deployment's
+own. A preset named twice is an error; an adapter name a preset and the
+deployment both declare is refused like any other repeat. A
+preset carries only what any deployment of that platform wants and no
+deployment fact: `aws` is the Lambda, EventBridge and Step Functions
+CloudWatch instances, in the region the AWS SDK resolves for the process.
+
+**Duplicate keys.** Every YAML document the console reads (each fragment, a
+single `config.yaml`, registry rows and registry documents) is read by one
+loader, which refuses a mapping holding two keys that are one key. PyYAML's
+safe loader keeps the last value silently, so a page id declared twice in
+one file would vanish before any later check could see it. Two keys are one
+key when a Python dict cannot hold both (`1` and `true`, `1` and `1.0`) or
+when they are one id (`entry_id`: `1` and `'1'`, since every id-keyed block
+keys, looks up and routes by the id as text). This is the one home of that
+rule for every mapping, so no block parser repeats it. Both raise
+`DuplicateKeyError`, reported by type and line only (`describe_read_error`),
+since a parser's text can quote input.
+
+**No merge keys in config.** A config file may not use YAML's `<<` merge
+key (`load_config_yaml`). A repeated `<<` keeps one mapping and silently
+drops the other (`pages: {<<: *a, <<: *b}` lost page A), and an explicit key
+silently overrides a merged one. YAML 1.2 removed `<<`, and strict loaders
+refuse it. An anchor and an alias (`&a`, `*a`) still work, and the
+deployment's own `x-` keys can hold them.
+"""
+from __future__ import annotations
+
+import os
+from collections.abc import Hashable, Mapping
+from typing import Any, cast
+
+import yaml
+from yaml.constructor import ConstructorError
+from yaml.nodes import MappingNode
+
+from .refusal import refused
+
+#: Where the package's preset fragment directories live.
+PRESETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets")
+
+#: Filename prefix of a base fragment (non-adapter top-level keys).
+BASE_PREFIX = "_"
+
+#: Top-level keys more than one base fragment may carry, merged by id. `pages`
+#: is one so that each page set is its own file and two page sets built at
+#: once never edit the same file.
+MERGED_KEYS = frozenset({"pages"})
+
+
+_MERGE_TAG = "tag:yaml.org,2002:merge"
+
+
+def entry_id(key: object) -> str:
+    """The id of a declared entry, as text: the form every id-keyed block is
+    keyed, looked up and routed by (a page's `/page/<id>`), and every name
+    compared by. So `1` and `'1'` are one id. Three places compare ids, all in
+    this form: the YAML loader, for every mapping key (`_UniqueKeyLoader`);
+    the cross-fragment merge in `assemble`; and `config.repeated_names`, for
+    every name or id `construct` produces."""
+    return str(key)
+
+
+def entries(raw: Mapping[object, object]) -> list[tuple[str, object]]:
+    """(id, declaration) for every entry of an id-keyed block, in order, its
+    id by `entry_id`. The loader has already refused two keys that are one
+    id."""
+    return [(entry_id(key), value) for key, value in raw.items()]
+
+
+class FragmentError(ValueError):
+    """A config directory that cannot be assembled. The message names the file."""
+
+
+class DuplicateKeyError(ConstructorError):
+    """A mapping names one key twice (or two keys one Python dict cannot hold)."""
+
+
+def describe_read_error(exc: OSError | yaml.YAMLError) -> str:
+    """`exc` as its type and location only (file, line, column), never its
+    text: a parser's message can quote the input it rejected."""
+    mark = getattr(exc, "problem_mark", None)
+    where = (f" in {mark.name}, line {mark.line + 1}, column {mark.column + 1}"
+             if isinstance(mark, yaml.Mark) else "")
+    if isinstance(exc, OSError):
+        where = f" ({exc.strerror or 'error'}) on {exc.filename}" if exc.filename else ""
+    return f"{type(exc).__name__}{where}"
+
+
+class MergeKeyError(ConstructorError):
+    """A config mapping uses YAML's `<<` merge key."""
+
+
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """`yaml.SafeLoader` that refuses a mapping holding two keys that are one
+    key: one a Python dict cannot hold apart, or one id (`entry_id`)."""
+
+    def construct_mapping(
+            self, node: MappingNode, deep: bool = False,
+    ) -> dict[Hashable, Any]:  # pyright: ignore[reportExplicitAny] - the stub's own type
+        # Python-equal key -> its (type, key); and each key's id as text.
+        seen: dict[object, tuple[type, object]] = {}
+        ids: set[str] = set()
+        for key_node, _ in node.value:
+            if key_node.tag == _MERGE_TAG:
+                self.merge_key(node, key_node)
+                continue
+            key = cast("object", self.construct_object(key_node, deep=deep))  # pyright: ignore[reportUnknownMemberType]
+            try:
+                first = seen.get(key)
+            except TypeError:  # unhashable: the base class names it
+                continue
+            if first is None and entry_id(key) not in ids:
+                seen[key] = (type(key), key)
+                ids.add(entry_id(key))
+                continue
+            problem = ("found duplicate key" if first == (type(key), key) else
+                       "found two keys that are one key in the loaded config")
+            raise DuplicateKeyError("while constructing a mapping", node.start_mark,
+                                    problem, key_node.start_mark)
+        return super().construct_mapping(node, deep)
+
+    def merge_key(self, node: MappingNode, key_node: yaml.Node) -> None:
+        """A merge key in a document that is not config: merged as YAML 1.1
+        reads it (a registry document is another tool's output)."""
+
+
+class _ConfigLoader(_UniqueKeyLoader):
+    """The loader for config: also refuses YAML's `<<` merge key."""
+
+    def merge_key(self, node: MappingNode, key_node: yaml.Node) -> None:
+        raise MergeKeyError("while constructing a mapping", node.start_mark,
+                            "found a `<<` merge key, which config does not take",
+                            key_node.start_mark)
+
+
+def load_yaml(path: str) -> object:
+    """The YAML document at `path`; raises `yaml.YAMLError` (naming the file
+    and line) on two keys that are one key."""
+    with open(path) as fh:
+        return cast("object", yaml.load(fh, Loader=_UniqueKeyLoader))  # noqa: S506 - a SafeLoader
+
+
+def load_config_yaml(path: str) -> object:
+    """A config file at `path`: as `load_yaml`, and a `<<` merge key raises
+    `yaml.YAMLError` too."""
+    with open(path) as fh:
+        return cast("object", yaml.load(fh, Loader=_ConfigLoader))  # noqa: S506 - a SafeLoader
+
+
+def fragment_files(directory: str) -> tuple[list[str], list[str]]:
+    """(loaded, not loaded): the directory's entry names, each in name order.
+    Loaded is every non-dot `*.yaml`/`*.yml` file; everything else (another
+    suffix, a dotfile, a subdirectory) is not loaded."""
+    loaded: list[str] = []
+    skipped: list[str] = []
+    for name in sorted(os.listdir(directory)):
+        fragment = (not name.startswith(".") and name.endswith((".yaml", ".yml"))
+                    and os.path.isfile(os.path.join(directory, name)))
+        (loaded if fragment else skipped).append(name)
+    return loaded, skipped
+
+
+def assemble(directory: str) -> dict[str, object]:
+    """The config a `config.d/` directory declares. Raises `FragmentError`."""
+    names = fragment_files(directory)[0]
+    if not names:
+        raise refused(FragmentError, directory, "holds no *.yaml fragments")
+    base: dict[str, object] = {}
+    merged: dict[str, dict[str, object]] = {}
+    owners: dict[tuple[str, str], str] = {}
+    adapters: list[dict[str, object]] = []
+    for fname in names:
+        raw = load_config_yaml(os.path.join(directory, fname))
+        if not isinstance(raw, dict):
+            raise refused(FragmentError, fname, 'a fragment must be a mapping')
+        doc = cast("dict[str, object]", raw)
+        if fname.startswith(BASE_PREFIX):
+            if "adapters" in doc:
+                raise refused(FragmentError, fname, 'a base fragment must not carry `adapters:`; declare each adapter in its own file')
+            overlap = sorted((set(doc) & set(base)) - MERGED_KEYS)
+            if overlap:
+                raise refused(FragmentError, f"{fname} {overlap}", "redefined from an earlier base fragment")
+            for key in sorted(MERGED_KEYS & set(doc)):
+                part = doc.pop(key)
+                if not isinstance(part, dict):
+                    raise refused(FragmentError, f"{fname} {key}", "must be a mapping of id to declaration")
+                found = dict(entries(cast("dict[object, object]", part)))
+                into = merged.setdefault(key, {})
+                base.setdefault(key, into)
+                twice = sorted(set(found) & set(into))
+                if twice:
+                    by = sorted({owners[(key, i)] for i in twice})
+                    raise refused(FragmentError, f"{fname} {key} {twice} (also in {', '.join(by)})",
+                                  "already declared")
+                into.update(found)
+                owners.update({(key, i): fname for i in found})
+            base.update(doc)
+            continue
+        name, kind = doc.get("name"), doc.get("kind")
+        if not name or not kind:
+            raise refused(FragmentError, fname, 'an adapter fragment needs `name` and `kind`')
+        adapters.append(doc)
+    return {**base, "adapters": adapters}
+
+
+def with_presets(config: dict[str, object]) -> dict[str, object]:
+    """`config` with each named preset's adapters ahead of its own. Raises
+    `FragmentError` on an unknown preset or a preset named twice."""
+    raw = config.pop("presets", None)
+    if raw is None:
+        return config
+    if not isinstance(raw, list) or not all(isinstance(n, str) for n in cast("list[object]", raw)):
+        raise FragmentError("`presets:` must be a list of preset names")
+    names = cast("list[str]", raw)
+    twice = sorted({n for n in names if names.count(n) > 1})
+    if twice:
+        raise refused(FragmentError, "presets", "names a preset more than once")
+    available = sorted(os.listdir(PRESETS_DIR))
+    preset_adapters: list[object] = []
+    for name in names:
+        if name not in available:
+            raise refused(FragmentError, "presets", "names a preset the package does not ship (see console/presets/)")
+        preset = assemble(os.path.join(PRESETS_DIR, name))
+        preset_adapters.extend(cast("list[object]", preset["adapters"]))
+    own = cast("list[object]", config.get("adapters") or [])
+    return {**config, "adapters": [*preset_adapters, *own]}

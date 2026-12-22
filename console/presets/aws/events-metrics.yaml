@@ -1,0 +1,16 @@
+# EventBridge rule invocations and failed invocations, scoped to registry rows
+# with `substrate: eventbridge`. Same window, history and cadence as Lambda.
+name: events-metrics
+kind: cloudwatch-metrics
+enabled: true
+produces: [component]
+config:
+  namespace: AWS/Events
+  dimension: RuleName
+  invocations_metric: Invocations
+  errors_metric: FailedInvocations
+  window_minutes: 1440
+  history_days: 30
+  cadence_seconds: 3600
+  discovery_facet: substrate
+  discovery_value: eventbridge

@@ -80,7 +80,7 @@ def test_a_bad_ticks_block_fails_by_name(bad, message):
 
 
 def test_a_table_naming_an_undeclared_list_fails_the_build():
-    with pytest.raises(pages.PagesConfigError, match="no `ticks:` list"):
+    with pytest.raises(pages.PagesConfigError, match="names no declared `ticks:` list"):
         pages.parse(PAGE, ticks=set())
 
 

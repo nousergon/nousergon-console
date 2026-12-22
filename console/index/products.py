@@ -26,7 +26,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any, Mapping, cast
+
+from ..config_dir import entries
+from ..refusal import refused
 
 _ATTR = "_console_products"
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
@@ -60,7 +63,7 @@ EMPTY: tuple[Product, ...] = ()
 def _text(entry: Mapping[str, Any], key: str, where: str) -> str:
     value = str(entry.get(key) or "").strip()
     if not value:
-        raise ProductsConfigError(f"{where}: `{key}` is required")
+        raise refused(ProductsConfigError, f"{where}.{key}", "is required")
     return value
 
 
@@ -69,41 +72,40 @@ def parse(raw: Any) -> tuple[Product, ...]:
     if raw is None:
         return EMPTY
     if not isinstance(raw, Mapping):
-        raise ProductsConfigError(
-            f"`products:` must be a mapping of product id to product, not {type(raw).__name__}")
+        raise refused(ProductsConfigError, "products",
+                      "must be a mapping of product id to product", raw)
     out: list[Product] = []
     owner: dict[str, str] = {}
-    for pid, p in raw.items():
-        pid = str(pid)
+    for pid, p in entries(cast("Mapping[object, object]", raw)):
         where = f"product {pid!r}"
         if not _ID.match(pid) or pid == ORG_WIDE_ID:
-            raise ProductsConfigError(
-                f"{where}: id must be lowercase letters, digits and dashes, and not "
-                f"{ORG_WIDE_ID!r} (the group for everything no product claims)")
+            raise refused(ProductsConfigError, where,
+                          f"id must be lowercase letters, digits and dashes, and not "
+                          f"{ORG_WIDE_ID} (the group for everything no product claims)")
         if not isinstance(p, Mapping):
-            raise ProductsConfigError(f"{where}: must be a mapping")
+            raise refused(ProductsConfigError, where, 'must be a mapping')
         panes_raw = p.get("panes") or []
         if not isinstance(panes_raw, list) or not all(
                 isinstance(x, str) and x.strip() for x in panes_raw):
-            raise ProductsConfigError(f"{where}: `panes` must be a list of pane names")
+            raise refused(ProductsConfigError, where, '`panes` must be a list of pane names')
         panes = tuple(x.strip() for x in panes_raw)
         for pane in panes:
             if pane in owner:
                 # One dashboard, one group: listed twice it would read as two.
-                raise ProductsConfigError(
-                    f"{where}: pane {pane!r} is already claimed by product {owner[pane]!r}")
+                raise refused(ProductsConfigError, f"{where}.panes",
+                              "a pane is already claimed by another product")
             owner[pane] = pid
         links_raw = p.get("links") or []
         if not isinstance(links_raw, list):
-            raise ProductsConfigError(f"{where}: `links` must be a list of {{title, url}}")
+            raise refused(ProductsConfigError, where, '`links` must be a list of {title, url}')
         links = []
         for n, entry in enumerate(links_raw, start=1):
             at = f"{where} link #{n}"
             if not isinstance(entry, Mapping):
-                raise ProductsConfigError(f"{at}: must be a mapping with `title` and `url`")
+                raise refused(ProductsConfigError, at, 'must be a mapping with `title` and `url`')
             url = _text(entry, "url", at)
             if not _LINK_URL.match(url):
-                raise ProductsConfigError(f"{at}: `url` must be http(s):// or a /path, not {url!r}")
+                raise refused(ProductsConfigError, f"{at}.url", "must be http(s):// or a /path")
             links.append((_text(entry, "title", at), url))
         out.append(Product(id=pid, title=_text(p, "title", where),
                            about=str(p.get("about") or "").strip(),
@@ -117,9 +119,8 @@ def check_pages(products: tuple[Product, ...], pages: Any) -> None:
     known = {p.id for p in products}
     for page in pages:
         if page.product and page.product not in known:
-            raise ProductsConfigError(
-                f"page {page.id!r}: `product: {page.product}` is not declared under "
-                f"`products:` (declared: {', '.join(sorted(known)) or 'none'})")
+            raise refused(ProductsConfigError, f"page {page.id}.product",
+                          "is not declared under `products:`")
 
 
 def attach(index: Any, products: tuple[Product, ...]) -> None:

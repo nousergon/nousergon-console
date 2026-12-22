@@ -582,14 +582,14 @@ def test_declared_patterns_add_to_the_builtin_classes():
     ({"enabled": "true", "pages": ["demo-harness"]}, "`enabled` must be true or false"),
     ({"enabled": True}, "at least one page"),
     ({"pages": ["no-such-*"]}, "matches no declared page"),
-    ({"hide": {"facet": {"pane": ["cost"]}}}, "unknown key(s) facet"),
-    ({"hidden": {}}, "unknown key(s) hidden"),
+    ({"hide": {"facet": {"pane": ["cost"]}}}, "hide.{facet}: unknown key(s)"),
+    ({"hidden": {}}, "demo.{hidden}: unknown key(s)"),
     ({"redact": {"patterns": ["("]}}, "is not a regex"),
     ({"hide": {"facets": {"pane": "cost"}}}, "must be a list"),
     ({"title": ""}, "`title` must be non-empty"),
     ({"links": {"external": []}}, "must name at least one pattern"),
     ({"links": {"external": ["("]}}, "is not a regex"),
-    ({"links": {"internal": ["x"]}}, "unknown key(s) internal"),
+    ({"links": {"internal": ["x"]}}, "links.{internal}: unknown key(s)"),
     ({"links": "x"}, "`links` must be a mapping"),
 ])
 def test_a_bad_declaration_fails_the_build_by_name(raw, message):

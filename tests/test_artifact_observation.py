@@ -108,7 +108,7 @@ def test_exception_valued_default_state_fails_the_build(value):
     # The message must name the FRAGMENT: the fix is a one-line edit in a file
     # the operator has to be able to find from the error alone.
     assert "artifact-registry" in str(excinfo.value)
-    assert value in str(excinfo.value)
+    assert f"default_state: {value}" not in str(excinfo.value)  # never the value (1e)
 
 
 def test_registry_shaped_entry_is_guarded_too():
@@ -153,7 +153,7 @@ def test_build_index_fails_only_the_offending_source_not_the_whole_build(tmp_pat
     bad = adapters["artifact-registry"]
     assert bad.status == AdapterStatus.FAILED.value
     assert "artifact-registry" in bad.unavailable[0]
-    assert "absent" in bad.unavailable[0]
+    assert "default_state: is an exception state" in bad.unavailable[0]
     good = adapters["decisions"]
     assert good.status == AdapterStatus.OK.value
     assert index.entity("data/x.json") is not None

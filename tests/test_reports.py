@@ -267,13 +267,12 @@ def test_the_pane_registry_carries_the_question():
 # ------------------------------------------------------------- declaration --
 
 @pytest.mark.parametrize("bad, needle", [
-    ([{"title": "t", "facets": {"a": "b"}}], "`id` is required"),
+    ([{"title": "t", "facets": {"a": "b"}}], "id: is required"),
     ([{"id": "Bad Id", "title": "t", "facets": {"a": "b"}}], "lowercase"),
     ([{"id": "a", "title": "t", "facets": {}}], "`facets`"),
-    ([{"id": "a", "title": "t", "facets": {"a": "b"}, "kind": "nope"}], "unknown `kind`"),
+    ([{"id": "a", "title": "t", "facets": {"a": "b"}, "kind": "nope"}], "kind: is not a known kind"),
     ([{"id": "a", "title": "t", "facets": {"a": "b"}, "recent_days": 0}], "recent_days"),
-    ([{"id": "a", "facets": {"a": "b"}}], "`title` is required"),
-    ([{"id": "a", "title": "t", "facets": {"a": "b"}}] * 2, "declared twice"),
+    ([{"id": "a", "facets": {"a": "b"}}], "title: is required"),
 ])
 def test_bad_declarations_fail_by_name(bad, needle):
     with pytest.raises(reports.ReportsConfigError, match=needle):
@@ -409,13 +408,13 @@ def test_json_carries_the_lead_block():
 
 @pytest.mark.parametrize("lead, needle", [
     ("x", "lead: must be a mapping"),
-    ({"heading": "a"}, "`title` is required"),
-    ({"title": "t"}, "`heading` is required"),
+    ({"heading": "a"}, "title: is required"),
+    ({"title": "t"}, "heading: is required"),
     ({"title": "t", "heading": "("}, "not a regex"),
     ({"title": "t", "heading": "a", "sources": "x"}, "list of selectors"),
     ({"title": "t", "heading": "a", "sources": [{"facets": {}}]}, "`facets`"),
     ({"title": "t", "heading": "a", "sources": [{"facets": {"a": "b"}, "kind": "z"}]},
-     "unknown `kind`"),
+     "kind: is not a known kind"),
 ])
 def test_bad_lead_declarations_fail_by_name(lead, needle):
     with pytest.raises(reports.ReportsConfigError, match=needle):

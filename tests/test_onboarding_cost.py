@@ -174,3 +174,14 @@ def test_uncomputable_when_the_registry_rows_are_not_git_tracked(repo):
     assert result["of"] == 0
     assert "none is tracked in the git history" in result["reason"]
     assert "2 registry row(s)" in result["reason"]
+
+
+def test_uncomputable_when_a_registry_row_cannot_be_read(repo):
+    """A repeated key in one row was skipped and the census counted around it
+    (#408 r3): the population is unknown, so the number is too."""
+    _write_component(repo, "comp-ok", NOW - timedelta(days=1))
+    (repo / "example" / "registry.d" / "twice.yaml").write_text(
+        "component_id: a\ncomponent_id: b\n")
+    result = compute_onboarding_cost(str(repo), ["example/registry.d"], now=NOW)
+    assert result["computable"] is False
+    assert "twice.yaml" in result["reason"] and "DuplicateKeyError" in result["reason"]

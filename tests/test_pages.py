@@ -114,16 +114,16 @@ def _page(idx, query=""):
         {"type": "table", "title": "x", "select": {"facets": {}}}]}}, "at least one facet"),
     ({"cost": {"title": "t", "question": "q", "sections": [
         {"type": "table", "title": "x", "select": {"kind": "nope", "facets": {"a": "b"}}}]}},
-     "unknown `kind`"),
+     "kind: is not a known kind"),
     ({"cost": {"title": "t", "question": "q", "sections": [
         {"type": "chart", "title": "x", "select": {"facets": {"a": "b"}}}]}},
      "exactly one timeseries"),
     ({"cost": {"title": "t", "question": "q", "sections": [
-        {"type": "report", "feed": "missing"}]}}, "no `reports:` feed"),
+        {"type": "report", "feed": "missing"}]}}, "names no declared `reports:` feed"),
     ({"cost": {"title": "t", "question": "q", "range": "2w", "sections": [
-        {"type": "report", "feed": "daily"}]}}, "`range` must be"),
+        {"type": "report", "feed": "daily"}]}}, "range: must be"),
     ({"cost": {"title": "t", "sections": [{"type": "report", "feed": "daily"}]}},
-     "`question` is required"),
+     "question: is required"),
 ])
 def test_a_bad_declaration_fails_the_build_by_name(bad, message):
     with pytest.raises(pages.PagesConfigError, match=message):
@@ -425,9 +425,9 @@ def test_a_descending_sort_still_puts_a_row_without_the_value_last():
     # read, so `sortable` and friends were accepted and silently ignored.
     ({"type": "tiles", "sortable": ["mtd"], "tiles": [
         {"label": "AWS", "field": "mtd", "select": {"facets": {"meter": "spend"}}}]},
-     "`sortable` applies to a table"),
-    ({"type": "report", "feed": "daily", "sort": "d"}, "`sort` applies to a table"),
-    ({"type": "text", "body": "hi", "annotations": []}, "`annotations` applies to a table"),
+     "{sortable}: applies to a table"),
+    ({"type": "report", "feed": "daily", "sort": "d"}, "{sort}: applies to a table"),
+    ({"type": "text", "body": "hi", "annotations": []}, "{annotations}: applies to a table"),
 ])
 def test_a_bad_order_or_empty_declaration_fails_by_name(section, message):
     with pytest.raises(pages.PagesConfigError, match=message):
@@ -437,9 +437,9 @@ def test_a_bad_order_or_empty_declaration_fails_by_name(section, message):
 
 @pytest.mark.parametrize("links, message", [
     ("https://x", "must be a list"),
-    ([{"title": "x"}], "`url` is required"),
+    ([{"title": "x"}], "url: is required"),
     ([{"title": "x", "url": "javascript:alert(1)"}], "http"),
-    ([{"url": "https://x"}], "`title` is required"),
+    ([{"url": "https://x"}], "title: is required"),
 ])
 def test_a_bad_link_fails_by_name(links, message):
     with pytest.raises(pages.PagesConfigError, match=message):

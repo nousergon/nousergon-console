@@ -73,6 +73,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from typing import Any, Callable, Mapping, cast
 
+from ..refusal import refused
 from ..model.envelope import AdapterResult, AdapterStatus, ClaimClass
 
 _LOG = logging.getLogger(__name__)
@@ -421,7 +422,7 @@ def _command(raw: Any, key: str) -> tuple[str, ...]:
     if isinstance(raw, str):
         raw = raw.split()
     if not isinstance(raw, list) or not all(isinstance(a, (str, int)) for a in raw):
-        raise ActionsConfigError(f"actions.{key} must be a list of strings")
+        raise refused(ActionsConfigError, f"actions.{key}", "must be a list of strings")
     return tuple(str(a) for a in raw)
 
 
@@ -437,11 +438,11 @@ def parse(raw: Any) -> Declaration | None:
              "api_url"}
     unknown = sorted(set(raw) - known)
     if unknown:
-        raise ActionsConfigError(f"actions: unknown key(s) {', '.join(unknown)}")
+        raise refused(ActionsConfigError, f"actions.{{{', '.join(cast('list[str]', unknown))}}}", "unknown key(s)")
     org, repo = raw.get("org"), raw.get("repo")
     for key, value in (("org", org), ("repo", repo)):
         if not isinstance(value, str) or not _NAME.match(value):
-            raise ActionsConfigError(f"actions.{key} must be a plain name")
+            raise refused(ActionsConfigError, f"actions.{key}", "must be a plain name")
     labels = raw.get("labels")
     if isinstance(labels, str):
         labels = [labels]
@@ -487,7 +488,7 @@ def parse(raw: Any) -> Declaration | None:
     for key in ("title", "done_text", "api_url"):
         if key in raw:
             if not isinstance(raw[key], str) or not raw[key].strip():
-                raise ActionsConfigError(f"actions.{key} must be text")
+                raise refused(ActionsConfigError, f"actions.{key}", "must be text")
             out = replace(out, **{key: raw[key].strip()})
     return out
 

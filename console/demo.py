@@ -38,7 +38,11 @@ one is not a leak:
    addresses, instance ids, storage URIs, cloud-console links (any partition,
    any spelling), IP addresses, and any declared prefix (parameter-store
    paths). These built-in classes cannot be disabled
-   by config; config can only ADD patterns.
+   by config; config can only ADD patterns. A value is redacted before the
+   console encodes it wherever the encoding is more than HTML escaping: the
+   JSON representation value by value (`payload`), a chart's `data-chart`
+   JSON as the renderer builds it (`render_html.with_values_redacted`). The
+   served HTML bytes are redacted last (`finish`).
 
 **Threat model of the text layer.** Redaction protects against ACCIDENTAL
 exposure of private text written by the console's own, trusted producers: a
@@ -171,7 +175,11 @@ class _ConsoleLinkPattern:
     #: that is not a DNS-name character (a port, path, `?`, `#`, `&`, end).
     _HOST = re.compile(r"(?<![a-z0-9-])(?:" + "|".join(re.escape(h) for h in HOSTS)
                        + r")(?=\.*(?:[^a-z0-9.-]|\Z))")
-    _WORTH_DECODING = re.compile(r"(?i)console\.|signin|awsapps|aws\.amazon|[%&\\]|[^\x00-\x7f]")
+    #: Whether a token can name a listed host at all: plain ASCII with no
+    #: `%`, `&` or `\\` is its own canonical view and decodes to itself, so it
+    #: names one only if it spells one (in any case). Derived from `HOSTS`.
+    _WORTH_DECODING = re.compile("(?i)" + "|".join(re.escape(h) for h in HOSTS)
+                                 + r"|[%&\\]|[^\x00-\x7f]")
     #: A JSON/JavaScript escape: `\/`, `\uXXXX`, `\xXX`.
     _ESCAPE = re.compile(r"\\(?:(/)|u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2}))")
     #: Characters UTS #46 maps to a dot.
@@ -661,12 +669,27 @@ def _unlink_anchors(body: str, demo: Demo) -> str:
     return "".join(out)
 
 
+#: A `data-chart` attribute: JSON the renderer built from values it had
+#: already redacted (`render_html.with_values_redacted`), then encoded. Its
+#: value never holds a raw `"` (`esc` encodes it), so this ends where it does.
+_CHART_ATTR = re.compile(r'( data-chart="[^"]*")')
+
+
 def finish(body: str, demo: Demo) -> str:
-    """The last step of every demo response: links outside the demo set
+    """The last step of every demo HTML response: links outside the demo set
     become plain text, links inside it gain the prefix, then the bytes are
     redacted. Order matters — an unwrapped link's URL is gone before the
-    redaction runs, so it is never shown even in a form redaction misses."""
+    redaction runs, so it is never shown even in a form redaction misses.
+
+    The redaction here covers what the renderer writes straight from the
+    demo view's rows, once HTML-escaped: element text and the `href`,
+    `title`, `aria-label` and `value` attributes (a row's id, label, fields,
+    provenance). A `data-chart` attribute is skipped: its values were
+    redacted before they were encoded, and redacting the encoded JSON again
+    would meet the console's own escaping (a producer's `\\` doubled), not
+    the value (#411 r3)."""
     body = _unlink_anchors(body, demo)
     body = _HREF.sub(lambda m: f'{m.group(1)}="{PREFIX}{m.group(2)}"'
                      if m.group(2) != "/styles.css" else m.group(0), body)
-    return demo.redact(body)
+    return "".join(part if n % 2 else demo.redact(part)
+                   for n, part in enumerate(_CHART_ATTR.split(body)))

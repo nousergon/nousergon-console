@@ -356,19 +356,52 @@ def test_redaction_leaves_ordinary_text_alone(text):
     assert demo.DISABLED.redact(text) == text
 
 
-def test_redaction_keeps_a_chart_payload_parseable():
-    # A chart's `data-chart` attribute is HTML-escaped JSON; a redaction that
-    # ran on past `&quot;` ate the string's closing quote and `/charts.js`
-    # could no longer parse it (#411 review).
+def test_redaction_never_runs_past_the_end_of_an_html_escaped_attribute():
+    # `finish` still redacts single-layer HTML attributes (a chart's
+    # aria-label, a row's title); a pattern that ran on past `&quot;` ate the
+    # attribute's closing quote and broke the tag (#411 review).
     labels = [SECRETS["cloud console link"], SECRETS["ARN"], SECRETS["storage path"]]
-    attr = render_html._chart_data("k", labels, [{"label": "s", "kind": "bar",
-                                                  "values": [1, 2, 3]}], "n")
-    out = demo.DISABLED.redact(f"<svg{attr}></svg>")
-    match = re.search(r'data-chart="([^"]*)"', out)
+    attr = render_html.esc('"'.join(labels) + '"tail')
+    out = demo.DISABLED.redact(f'<svg aria-label="{attr}"></svg>')
+    match = re.fullmatch(r'<svg aria-label="([^"]*)"></svg>', out)
     assert match
-    payload = json.loads(html.unescape(match.group(1)))
-    assert payload["labels"] == ["[cloud console link hidden]", "[ARN hidden]",
-                                 "[storage path hidden]"]
+    assert html.unescape(match.group(1)) == (
+        '[cloud console link hidden]"[ARN hidden]"[storage path hidden]"tail')
+
+
+def test_producer_text_in_a_chart_attribute_is_redacted_before_it_is_encoded():
+    """A producer's backslash was doubled by the console's own JSON encoder
+    before `finish` redacted the `data-chart` attribute, so the redaction
+    split the link at `\\`: the bucket name and query tail leaked and the
+    payload no longer parsed (#411 r3, B1). Served through the real demo
+    route, with every SECRETS row as a chart-across label."""
+    rows = tuple(_run(f"row:{n}", {"area": "crucible", "owner": "harness"},
+                      {"where": {"value": sample, "render": "value"},
+                       "n": {"value": n, "render": "value"}}, f"row {n}")
+                 for n, sample in enumerate(SECRETS.values()))
+    idx = Index()
+    idx.add_result(AdapterResult(name="a", status=AdapterStatus.OK, entities=rows))
+    idx.build_info = BuildInfo(built_at="2026-11-01T12:05:00Z")
+    declared = pages.parse({"across": {
+        "title": "Across", "question": "Where?",
+        "sections": [{"type": "chart", "title": "c", "select": {"facets": {"area": "crucible"}},
+                      "x": "where", "fields": ["n"], "limit": len(rows)}]}})
+    pages.attach(idx, declared)
+    demo.attach(idx, demo.parse({**DEMO, "pages": ["across"]}, page_ids={"across"}))
+    server, base = _serve(idx)
+    try:
+        status, _, body = _get(base + "/demo/page/across")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert status == 200
+    (attr,) = re.findall(r'data-chart="([^"]*)"', body)
+    payload = json.loads(html.unescape(attr))
+    assert len(payload["labels"]) == len(SECRETS)
+    text = json.dumps(payload)
+    for leak in ("example-bucket", "private-bucket", "prefix=private", "region=us-east-1",
+                 *SECRETS.values()):
+        assert leak not in text, leak
 
 
 def test_a_token_no_decoding_settles_is_hidden_under_a_neutral_label():

@@ -26,10 +26,6 @@ on:
 
 permissions: {}
 
-env:
-  # TODO(nousergon-lib#656): pin the released nousergon-lib version once it merges.
-  RELEASE_CHANNEL: nousergon-lib @ git+https://github.com/nousergon/nousergon-lib@2e3cfd1b64971ef12c136ebe4647a4a9ca30c4bd
-
 jobs:
   publish:
     if: >-
@@ -57,7 +53,7 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.12"
+          python-version-file: .python-version
       - name: Download the tested candidate and publish or verify its release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -67,8 +63,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SHA"
-          python -m venv "$RUNNER_TEMP/channel"
-          "$RUNNER_TEMP/channel/bin/pip" install --quiet "$RELEASE_CHANNEL"
+          python -m venv --upgrade-deps "$RUNNER_TEMP/channel"
+          "$RUNNER_TEMP/channel/bin/pip" install --quiet --group release
           channel="$RUNNER_TEMP/channel/bin/nousergon-release-channel"
           artifact=$("$channel" metadata | jq -r .ci_artifact)
           gh run download "$CI_RUN" --repo "$GITHUB_REPOSITORY" --name "$artifact-$CI_ATTEMPT" --dir candidate
@@ -86,12 +82,12 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.12"
+          python-version-file: .python-version
       - name: Verify the release of the newest main commit older than 2 h
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          python -m venv "$RUNNER_TEMP/channel"
-          "$RUNNER_TEMP/channel/bin/pip" install --quiet "$RELEASE_CHANNEL"
+          python -m venv --upgrade-deps "$RUNNER_TEMP/channel"
+          "$RUNNER_TEMP/channel/bin/pip" install --quiet --group release
           "$RUNNER_TEMP/channel/bin/nousergon-release-channel" reconcile "$GITHUB_REPOSITORY"

@@ -420,7 +420,7 @@ def _component_state(
     cadence_minutes: Any,
     staleness_factor: float,
     now: datetime,
-    valid_until: Any = None,
+    valid_until: object = None,
 ) -> State:
     """Status first, then staleness. A dying check's last write is almost
     always ``ok`` — ``ran_at`` + ``cadence_minutes`` are what catch it when it
@@ -458,7 +458,7 @@ def _component_state(
     return base
 
 
-def _aware_time(raw: Any) -> datetime | None:
+def _aware_time(raw: object) -> datetime | None:
     """An ISO-8601 time that names its zone, else None (unreadable)."""
     if not isinstance(raw, str):
         return None

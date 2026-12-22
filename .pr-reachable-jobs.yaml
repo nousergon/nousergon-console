@@ -10,6 +10,11 @@ pr_reachable:
     wheel and host lock and installs them hash-checked in a fresh venv. The
     token-using steps (coverage badge, release-candidate upload) are gated to
     push on main.
+  systemd-units.yml:systemd: >-
+    Installs this checkout and runs its systemd injected-failure tests as root,
+    on the runner VM (with an nspawn rootfs from the Ubuntu archive) and in an
+    Amazon Linux 2023 container; no secret, read-only token, credentials not
+    persisted.
   cost-gate.yml:cost-gate: >-
     Grades the diff between base and head with the pinned nousergon-lib cost
     gate; reads only the checkout.

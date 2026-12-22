@@ -291,6 +291,8 @@ def index_freshness(index: Index, now: datetime | None = None) -> dict[str, Any]
         "last_failed_stages": (
             _stage_rows(info.last_failed_stages) if info.last_failed_stages else None),
         "restart_cache": info.restart_cache,
+        "pid": info.pid,
+        "config": info.config,
         "timing_definitions": TIMING_DEFINITIONS,
         "sources": [
             {

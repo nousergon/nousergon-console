@@ -1495,21 +1495,29 @@ DEFAULT_REFRESH_SECONDS = 60.0
 MIN_INTERVAL_SECONDS = 1.0
 
 
-def supervised_index(config: dict[str, Any]) -> Supervisor:
+def supervised_index(config: dict[str, Any], source: str | None = None) -> Supervisor:
     """An index that rebuilds on a cadence and swaps atomically (§5.9).
 
     The whole of "the console renders, it never owns" (§5.6) made operational:
     nothing is owned, so keeping the surface current is re-deriving it. The one
     thing kept across a RESTART is the last good index (`warm_start.py`), served
     marked stale until the first rebuild replaces it.
+
+    Each built index carries this process's PID and `source`, the resolved
+    path the config was loaded from (`BuildInfo.pid`, `.config`).
     """
     refresh = serve_settings(config).refresh_seconds
     # defer_first_build: the caller binds a port right after this returns, and
     # a full pass takes 93.5s on the live box. See Supervisor.__init__.
     from .index import warm_start
 
+    def build() -> Index:
+        index = build_index(config)
+        index.build_info = replace(index.build_info, pid=os.getpid(), config=source)
+        return index
+
     return Supervisor(
-        lambda: build_index(config), refresh_seconds=refresh,
+        build, refresh_seconds=refresh,
         defer_first_build=True,
         warm_start_path=warm_start.default_path(),
     )

@@ -10,6 +10,12 @@ Commands:
 - ``console`` / ``console serve`` — build the index and serve it.
 - ``console index`` — build the index and print a machine-readable JSON dump
   of its entities and edges to stdout (the versioned §5.3 projection).
+- ``console units --config <host config> --out DIR`` — write the systemd units
+  ``nousergon_lib.host_deploy`` installs for this console (``host_units.py``).
+- ``console qualify --release DIR`` — the checks a release passes before
+  ``host_deploy`` activates it (``qualify.py``).
+- ``console probe --config-dir DIR --release-config FILE`` — whether the
+  served index is a finished one built from that release (``probe.py``).
 - ``console config check <path>`` — load a config file or ``config.d/``
   directory exactly as ``serve`` would and exit 1 naming every error.
 
@@ -19,6 +25,8 @@ fragments (``config_dir.py``).
 from __future__ import annotations
 
 import argparse
+import os
+from pathlib import Path
 from typing import Any
 
 from .config import (build_index, check_config, load_config, serve_settings, supervised_index,
@@ -37,7 +45,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--host", default=None, help="override bind host (default from config)")
     ap.add_argument("--port", type=int, default=None, help="override port (default from config)")
     sub = ap.add_subparsers(dest="command",
-                            metavar="{serve,index,check-namespace,doctor,config}")
+                            metavar="{serve,index,check-namespace,doctor,config,units,qualify,probe}")
     # Sub-parser flags use SUPPRESS so a flag given before the subcommand
     # survives (the sub-parser default would otherwise overwrite it).
     serve_p = sub.add_parser("serve", help="build the index and serve it (default)")
@@ -72,8 +80,32 @@ def main(argv: list[str] | None = None) -> int:
     check_p = config_sub.add_parser(
         "check", help="exit 1 unless `serve` would load this config without error")
     check_p.add_argument("path", help="a config.yaml file or a config.d/ directory")
+    # The three entry points nousergon_lib.host_deploy runs, named in the host
+    # configuration's `deploy:` section (`render`, `qualify`, `health.report`).
+    units_p = sub.add_parser("units", help="write the systemd units host_deploy installs")
+    units_p.add_argument("--config", default=argparse.SUPPRESS, required=True,
+                         help="the host configuration: a YAML file with a deploy: section")
+    units_p.add_argument("--out", required=True, help="the directory to write the units into")
+    qualify_p = sub.add_parser("qualify", help="check a staged release before it is activated")
+    qualify_p.add_argument("--release", required=True, help="the release directory")
+    probe_p = sub.add_parser("probe", help="report the ready process and release as JSON, or exit 1")
+    probe_p.add_argument("--config-dir", required=True, help="the release's config.d/ directory")
+    probe_p.add_argument("--release-config", required=True, help="the release's host configuration")
     args = ap.parse_args(argv)
 
+    if args.command == "units":
+        from .host_units import render  # needs the `deploy` extra (nousergon-lib)
+
+        render(Path(args.config), Path(args.out))
+        return 0
+    if args.command == "qualify":
+        from .qualify import main as qualify
+
+        return qualify(Path(args.release))
+    if args.command == "probe":
+        from .probe import main as probe
+
+        return probe(args.config_dir, args.release_config)
     if args.command == "config":
         errors = check_config(args.path)
         for error in errors:
@@ -134,7 +166,7 @@ def main(argv: list[str] | None = None) -> int:
     # supervisor thread. Until it does, the surface serves an empty index
     # marked stale with "first index build has not completed yet" — visibly
     # not-yet-built rather than a refused connection.
-    supervisor = supervised_index(config)
+    supervisor = supervised_index(config, os.path.realpath(args.config))
     server = serve(supervisor, host=host, port=port)
     supervisor.start()
     print(f"nousergon-console serving on http://{host}:{port} — "

@@ -1,0 +1,70 @@
+name: systemd units
+
+# The console's host_deploy units on real systemd: one injected-failure test per named failure of
+# the handoff from the legacy unit (tests/systemd/test_handoff.py), and the real host_deploy deploy
+# on an empty host, killed at every step (tests/systemd/test_live_deploy.py). Two systemd versions:
+# the box's, Amazon Linux 2023's 252, booted in a privileged container on the runner as
+# nousergon-lib's own real-systemd job does; and the runner VM's own 255, where the reboot test
+# boots an Ubuntu rootfs under systemd-nspawn, the only real shutdown path a runner has.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  systemd:
+    name: systemd (${{ matrix.host }})
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [amazonlinux-2023, ubuntu-24.04]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      HOST: ${{ matrix.host }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version-file: .python-version
+      - name: Build this checkout and every dependency as local wheels for the live deploy tests
+        # tests/systemd/test_live_deploy.py hash-locks these and host_deploy installs them with
+        # `pip install --no-deps --require-hashes`, as it installs a release on the box.
+        run: |
+          pip wheel --quiet --wheel-dir "$RUNNER_TEMP/wheels" ".[aws,calendar]"
+          ls "$RUNNER_TEMP/wheels" | wc -l
+      - name: Build a bootable Ubuntu rootfs for the reboot test
+        if: matrix.host == 'ubuntu-24.04'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q systemd-container debootstrap
+          sudo debootstrap --variant=minbase --include=systemd,systemd-sysv,dbus,python3 noble \
+            /var/lib/machines/nousergon-console-test http://archive.ubuntu.com/ubuntu
+      - name: Injected-failure tests on real systemd
+        run: |
+          set -euo pipefail
+          if [ "$HOST" = amazonlinux-2023 ]; then
+            docker run --detach --name host --privileged --env container=docker --tmpfs /run \
+              --volume "$PWD:/src" --volume "$RUNNER_TEMP/wheels:/wheels:ro" --workdir /src \
+              public.ecr.aws/amazonlinux/amazonlinux:2023 \
+              sh -c 'dnf --quiet --assumeyes install systemd git util-linux python3 python3.12 python3.12-pip && exec /usr/lib/systemd/systemd'
+            timeout 180 sh -c 'until docker exec host systemctl list-units >/dev/null 2>&1; do sleep 1; done' \
+              || { docker logs host; exit 1; }
+            on=(docker exec host env NOUSERGON_CONSOLE_WHEELS=/wheels)
+            "${on[@]}" python3.12 -m venv /opt/test-venv
+            python=/opt/test-venv/bin/python
+          else
+            python -m venv "$RUNNER_TEMP/venv"
+            on=(sudo env NOUSERGON_CONSOLE_WHEELS="$RUNNER_TEMP/wheels"
+                NOUSERGON_CONSOLE_ROOTFS=/var/lib/machines/nousergon-console-test)
+            python="$RUNNER_TEMP/venv/bin/python"
+          fi
+          "${on[@]}" systemctl --version
+          "${on[@]}" "$python" -m pip install --quiet -e ".[test]" "moto[s3,cloudwatch]==5.1.18"
+          "${on[@]}" NOUSERGON_CONSOLE_SYSTEMD_TESTS=1 "$python" -m pytest tests/systemd -v \
+            -p no:cacheprovider -rs --durations=5

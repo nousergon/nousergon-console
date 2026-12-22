@@ -1,8 +1,8 @@
 """§9.5 orphan counts and §9.6 staleness honesty.
 
 The two remaining §9 numbers that are pure graph/registry properties, as
-distinct from execution (§9.3, in `reachability.py`), history (§9.8's git
-archaeology, in `onboarding.py`) or a standing question set (§9.4, in
+distinct from execution (§9.3, in `reachability.py`), declared dates (§9.8,
+in `onboarding.py`) or a standing question set (§9.4, in
 `console/qa/questions.py`). Kept together because both are cheap, pure
 functions of an already-built `Index` and are recomputed on every query
 rather than cached (matching `reachability()` and `conflicts()`, not the

@@ -54,9 +54,10 @@ exactly `${name}` becomes the value, whatever its type (a list of prefixes);
 inside longer text the value must be text or an integer. As in Compose, `$$`
 is a literal `$` and an unclosed `${` is an error; only the braced form
 interpolates, so a regex's `$` anchor needs no escape. Only values
-interpolate, never keys, and a value is never itself read for references. A reference `values:` does not declare is an error at its
-key path; a value no string names is reported as unused (`config check`
-refuses it, serve warns), so a value cannot outlive its last use.
+interpolate, never keys, and a value is never itself read for references. A
+reference `values:` does not declare is an error at its key path; a value no
+string names is reported as unused (`config check` refuses it, serve warns),
+so a value cannot outlive its last use.
 
 **Duplicate keys.** Every YAML document the console reads (each fragment, a
 single `config.yaml`, registry rows and registry documents) is read by one

@@ -31,7 +31,7 @@ import yaml
 from nousergon_lib import fleet_check_result, host_deploy, host_release
 
 from tests.systemd.test_handoff import (
-    DROP_INS, LEGACY, LEGACY_UNIT, PORT, ROOT, SERVE, TIMER, UNITS, eventually, reset, sh, state,
+    DROP_INS, LEGACY, LEGACY_UNIT, NOBODY_GROUP, PORT, ROOT, SERVE, TIMER, UNITS, eventually, reset, sh, state,
 )
 
 pytestmark = pytest.mark.skipif(
@@ -84,7 +84,7 @@ class Host:
         _ = (folder / "config.d" / "source.yaml").write_text("{name: source, kind: object-store, enabled: false}\n")
         _ = (folder / "host.lock").write_text(self.lock)
         section = {
-            "product": "nousergon-console", "user": "nobody", "group": "nogroup", "home": "/tmp",
+            "product": "nousergon-console", "user": "nobody", "group": NOBODY_GROUP, "home": "/tmp",
             "root": str(ROOT), "python": sys.executable,
             "release": {"version": f"0.0.{self.version}", "lock_sha256": sh("sha256sum", str(folder / "host.lock"))[:64]},
             "source": {"repository": "example/ops", "config": "console/config.yaml"},

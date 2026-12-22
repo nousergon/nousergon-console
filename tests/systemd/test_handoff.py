@@ -14,7 +14,9 @@ fetched.
 """
 from __future__ import annotations
 
+import grp
 import os
+import pwd
 import shutil
 import subprocess
 import sys
@@ -37,6 +39,8 @@ pytestmark = pytest.mark.skipif(
 
 ROOT = Path("/opt/nousergon-console")
 UNITS = Path("/etc/systemd/system")
+#: nobody's own group: nogroup on Ubuntu, nobody on Amazon Linux.
+NOBODY_GROUP = grp.getgrgid(pwd.getpwnam("nobody").pw_gid).gr_name
 LEGACY = "nousergon-console.service"
 SERVE = "nousergon-console-serve.service"
 HANDOFF = "nousergon-console-handoff.service"
@@ -102,7 +106,7 @@ def build_release(base: Path, port: int) -> Path:
     """A release as host_deploy builds it, under `base`/releases, with stand-in binaries."""
     release = base / "releases" / "r1"
     config = host_config(release / "config" / "config.yaml")
-    text = config.read_text().replace("user: svc", "user: nobody").replace("group: svc", "group: nogroup")
+    text = config.read_text().replace("user: svc", "user: nobody").replace("group: svc", f"group: {NOBODY_GROUP}")
     text = text.replace("staged: true", "staged: false").replace(
         "health: {seconds: 420, report: [\"{release}/venv/bin/nousergon-console\", probe]}",
         'health: {seconds: 1, report: ["{release}/venv/bin/nousergon-console", probe, --config-dir,'
@@ -234,13 +238,14 @@ def test_starting_legacy_under_serve_turns_the_run_red(host: tuple[Deployer, Pat
 
 
 def test_a_failing_handoff_keeps_serve_down_and_the_run_red(host: tuple[Deployer, Path]) -> None:
-    """F6: the handoff cannot disable legacy. A second enablement link in an immutable directory
+    """F6: the handoff cannot disable legacy. A second enablement link in a read-only bind mount
     makes `systemctl disable` fail, as a read-only or damaged unit directory would."""
     deployer, release = host
     wants = UNITS / "console-test-pin.target.wants"
     wants.mkdir()
     (wants / LEGACY).symlink_to(UNITS / LEGACY)
-    _ = sh("chattr", "+i", str(wants))
+    _ = sh("mount", "--bind", str(wants), str(wants))
+    _ = sh("mount", "-o", "remount,ro,bind", str(wants))
     try:
         with pytest.raises(Exception):  # noqa: B017 -- `systemctl restart` of the worker fails
             deployer.converge(release, Displaced())
@@ -248,7 +253,7 @@ def test_a_failing_handoff_keeps_serve_down_and_the_run_red(host: tuple[Deployer
         assert eventually(lambda: state(LEGACY) == ("active", "enabled"))
         assert state(SERVE)[0] != "active"
     finally:
-        _ = sh("chattr", "-i", str(wants))
+        _ = sh("umount", str(wants))
 
 
 def test_a_deploy_that_cannot_complete_publishes_an_error_never_ok(
@@ -287,7 +292,9 @@ def _nspawn_poweroff(booted: subprocess.Popen[bytes]) -> None:
 def test_a_reboot_with_the_handoff_active_keeps_legacy_disabled(tmp_path: Path) -> None:
     """F3: a real shutdown and boot under systemd-nspawn. Were the handoff stopped at shutdown, its
     ExecStopPost would re-enable legacy on disk. The deploy timer must also fire after the boot."""
-    rootfs = Path(os.environ.get("NOUSERGON_CONSOLE_ROOTFS", "/var/lib/machines/nousergon-console-test"))
+    if "NOUSERGON_CONSOLE_ROOTFS" not in os.environ:
+        pytest.skip("no nspawn rootfs on this host: the systemd 252 leg runs inside a container")
+    rootfs = Path(os.environ["NOUSERGON_CONSOLE_ROOTFS"])
     if not (rootfs / "usr/lib/systemd/systemd").exists():
         pytest.fail(f"no bootable rootfs at {rootfs}: the workflow builds it with debootstrap")
     base = rootfs / ROOT.relative_to("/")

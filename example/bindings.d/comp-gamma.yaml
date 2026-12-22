@@ -5,6 +5,10 @@
 # console descriptor, each contributing a disjoint set of declared fields to
 # the same entity (nousergon-console#56's "two deliberately split sources of
 # truth" shape).
+#
+# It lives in its own folder because `metrics` is a console binding key that
+# the shared component schema does not have: CI checks `registry.d/` against
+# that schema and counts this folder only for ids and aliases (`--beside`).
 component_id: comp-gamma
 owning_repo: example-repo
 substrate: batch-job

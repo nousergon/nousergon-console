@@ -133,3 +133,12 @@ jobs:
         # rows and registry names, all knowable from committed files — is
         # unique, and fails the PR that introduces a duplicate.
         run: python -m console check-namespace --config config.example.yaml
+
+      - name: Check the example registry against the shared component schema
+        # The reader (`load`, used by the adapter and check-namespace) accepts
+        # an alias that equals another row's id within one folder. The strict
+        # rule, and the whole row schema, live in the lib's `check`, run here
+        # on the example registry. `bindings.d` holds a row with a console
+        # `metrics` binding the schema does not have, so it counts only for ids
+        # and aliases.
+        run: python -m nousergon_lib.component_registry example/registry.d --beside example/bindings.d

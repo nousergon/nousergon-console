@@ -8,7 +8,8 @@ from console.adapters import yaml_directory
 from console.model.envelope import AdapterStatus
 from console.model.kinds import Kind, State
 
-EXAMPLE_REGISTRY = os.path.join(os.path.dirname(__file__), "..", "example", "registry.d")
+EXAMPLE = os.path.join(os.path.dirname(__file__), "..", "example")
+EXAMPLE_REGISTRY = [os.path.join(EXAMPLE, "registry.d"), os.path.join(EXAMPLE, "bindings.d")]
 
 
 def test_reads_one_component_per_file():
@@ -402,3 +403,21 @@ def test_retired_id_field_is_refused_by_the_preflight_and_ignored_when_serving(t
     index = build_index(config)
     assert index.broken_registries() == []
     assert index.entity("comp-north") is not None
+
+
+def test_strict_registry_check_refuses_an_alias_equal_to_another_rows_id(tmp_path):
+    """`load` accepts this within one folder; the lib's strict check, which CI
+    runs on the example registry, must not. A copy of the example rows with
+    one alias naming the other row's id fails it."""
+    import shutil
+
+    from nousergon_lib.component_registry import check
+
+    folder = tmp_path / "registry.d"
+    shutil.copytree(EXAMPLE_REGISTRY[0], folder)
+    assert check([folder], [Path(EXAMPLE_REGISTRY[1])]) == []
+    alpha = folder / "comp-alpha.yaml"
+    alpha.write_text(alpha.read_text() + "alias_ids: [comp-beta]\n")
+    assert check([folder], [Path(EXAMPLE_REGISTRY[1])]) == [
+        f"{folder / 'comp-beta.yaml'}: its component_id or an alias is also declared by {alpha}"
+    ]

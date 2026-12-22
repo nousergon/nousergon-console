@@ -69,7 +69,7 @@ console:
 # construction. A wired registry is matched by its configured `name`
 # (`registry-<n>` by position when it sets none). `location` is descriptive.
 registry_manifest:
-  - {name: registry-1, location: ./example/registry.d}
+  - {name: registry-1, location: ./example/registry.d and ./example/bindings.d}
   - {name: playbooks, location: ./example/playbooks.d}
 
 registry:
@@ -79,7 +79,9 @@ registry:
   # `component_id`. The folders are read by nousergon-lib's component
   # registry loader: a stray file, or an id or alias declared twice across the
   # folders, fails this source with one line per problem and serves no rows.
-  path: ./example/registry.d
+  # `bindings.d` holds a row with a console `metrics` binding, which the
+  # shared schema does not check (see its header).
+  path: [./example/registry.d, ./example/bindings.d]
   # A row's `alias_ids` (a list or a single string) is the SAME substrate
   # process publishing under a second name, not a second component — each one
   # mints its own declaration carrying the parent row's facets/lifecycle/

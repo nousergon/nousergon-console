@@ -35,7 +35,7 @@ calendar = ["pandas-market-calendars>=4.0"]
 # the host lock can carry it.
 # TODO(nousergon-lib#657): pin the first nousergon-lib release that contains #657 once it
 # merges; required before the box's release is unstaged.
-deploy = ["nousergon-lib @ https://github.com/nousergon/nousergon-lib/archive/830c966647123dc5b46e5c655023fb394216f230.tar.gz#sha256=9541a7a82cce8d62ce920cc286a6d79576fd7af53b661b4b6c99412ad5de50b4"]
+deploy = ["nousergon-lib @ https://github.com/nousergon/nousergon-lib/archive/4ab48dfc6a51c23925a426599e275accbbe96ef7.tar.gz#sha256=0154d254992e9b739bb4b4ad97faecaf1c5fb4695271fbb378fa2c81431fe14f"]
 
 [project.scripts]
 nousergon-console = "console.__main__:main"

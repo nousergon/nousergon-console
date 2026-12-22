@@ -95,9 +95,7 @@ def units(config: Path) -> dict[str, str]:
             "DefaultDependencies=no\nAfter=local-fs.target\n"
             f"ConditionPathExists={UNIT_DIR}/{LEGACY}\n\n"
             "[Service]\nType=oneshot\nRemainAfterExit=yes\n"
-            # With the reload: on systemd 255 (not 252) an unreloaded unit-file change marks every unit
-            # NeedDaemonReload=yes, which host_release.observe reads as the release's file not loaded.
-            f"ExecStart=/usr/bin/systemctl disable {LEGACY}\n"
+            f"ExecStart=/usr/bin/systemctl disable --no-reload {LEGACY}\n"
             f"ExecStopPost=-/usr/bin/systemctl enable --no-reload {LEGACY}\n"
             f"ExecStopPost=-/usr/bin/systemctl start --no-block {LEGACY}\n"
         ),

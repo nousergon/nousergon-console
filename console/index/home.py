@@ -24,9 +24,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Mapping
+from typing import Any, Mapping, cast
 
-from ..refusal import refused
+from ..refusal import finite_number, refused, whole_number
 from . import pages
 from .pages import PagesConfigError, Selector, Tile
 
@@ -144,11 +144,9 @@ def _notes(raw: Any) -> Notes | None:
             fields.append((name, str(f.get("label") or name).strip()))
         else:
             raise refused(HomeConfigError, f'{where} field #{n}', 'a field name or {field, label}')
-    try:
-        limit = int(raw.get("limit", 8))
-        stale = float(raw.get("stale_hours", 30))
-    except (TypeError, ValueError) as exc:
-        raise refused(HomeConfigError, where, '`limit` and `stale_hours` must be numbers') from exc
+    spec = cast("Mapping[str, object]", raw)
+    limit = whole_number(HomeConfigError, f"{where}.limit", spec.get("limit", 8))
+    stale = finite_number(HomeConfigError, f"{where}.stale_hours", spec.get("stale_hours", 30))
     if limit < 1 or stale <= 0:
         raise refused(HomeConfigError, where, '`limit` and `stale_hours` must be positive')
     return Notes(

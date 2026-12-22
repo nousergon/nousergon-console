@@ -26,8 +26,9 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any, Mapping, cast
 
+from ..config_dir import unique_entries
 from ..refusal import refused
 
 _ATTR = "_console_products"
@@ -75,8 +76,8 @@ def parse(raw: Any) -> tuple[Product, ...]:
                       "must be a mapping of product id to product", raw)
     out: list[Product] = []
     owner: dict[str, str] = {}
-    for pid, p in raw.items():
-        pid = str(pid)
+    for pid, p in unique_entries(cast("Mapping[object, object]", raw), ProductsConfigError,
+                                 "products"):
         where = f"product {pid!r}"
         if not _ID.match(pid) or pid == ORG_WIDE_ID:
             raise refused(ProductsConfigError, where,

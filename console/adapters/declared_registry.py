@@ -95,6 +95,9 @@ CLAIM_CLASS = ClaimClass.DECLARATION
 #: config's own directory (`config.resolve_local_paths`), and `config check`
 #: reads it as this adapter does.
 REGISTRY_PATHS: tuple[tuple[str, ...], ...] = (("path",),)
+#: Why a registry at one of `REGISTRY_PATHS` cannot be read, by the reader
+#: `fetch` uses; `config check` calls it (`config.registry_errors`).
+registry_errors = registry_document.document_errors
 
 name = "declared-registry"
 #: Configurable per deployment (`kind:` in config) — every kind is listed

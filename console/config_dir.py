@@ -56,14 +56,14 @@ rows, registry documents) are refused by the same loader.
 from __future__ import annotations
 
 import os
-from collections.abc import Hashable
+from collections.abc import Hashable, Mapping
 from typing import Any, cast
 
 import yaml
 from yaml.constructor import ConstructorError
 from yaml.nodes import MappingNode
 
-from .refusal import refused
+from .refusal import E, refused
 
 #: Where the package's preset fragment directories live.
 PRESETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets")
@@ -81,11 +81,32 @@ _MERGE_TAG = "tag:yaml.org,2002:merge"
 
 
 def entry_id(key: object) -> str:
-    """The id of an entry in a mapping of id to declaration (`pages:`): its key
-    as text, the form a page is keyed and routed by (`/page/<id>`). Every
-    comparison of two ids uses this, so `1` and `'1'`, two YAML keys, are one
-    id and refused as a repeat rather than one silently replacing the other."""
+    """The id of an entry in a mapping of id to declaration: its key as text,
+    the form every id-keyed block is keyed, looked up and routed by (a page's
+    `/page/<id>`). `unique_entries` and the cross-fragment merge in
+    `assemble` compare ids only in this form, so `1` and `'1'`, two YAML
+    keys, are one id and refused as a repeat rather than one silently
+    replacing the other."""
     return str(key)
+
+
+def unique_entries(raw: Mapping[object, object], error: type[E], where: str
+                   ) -> list[tuple[str, object]]:
+    """(id, declaration) for every entry of an id-keyed block, in order, its
+    id by `entry_id`. Two keys that are one id are refused with `error`.
+
+    The one rule for every id-keyed block: `pages:`, `ticks:`, `products:`,
+    `citations.aliases`, `sql_credentials:`, `demo.hide.facets`, and each
+    merged block of a base fragment."""
+    out: list[tuple[str, object]] = []
+    seen: set[str] = set()
+    for key, value in raw.items():
+        eid = entry_id(key)
+        if eid in seen:
+            raise refused(error, f"{where}.{eid}", "declared twice (ids compare as text: 1 and '1' are one id)")
+        seen.add(eid)
+        out.append((eid, value))
+    return out
 
 
 class FragmentError(ValueError):
@@ -179,9 +200,8 @@ def assemble(directory: str) -> dict[str, object]:
                 part = doc.pop(key)
                 if not isinstance(part, dict):
                     raise refused(FragmentError, f"{fname} {key}", "must be a mapping of id to declaration")
-                entries = {entry_id(i): v for i, v in cast("dict[object, object]", part).items()}
-                if len(entries) < len(cast("dict[object, object]", part)):
-                    raise refused(FragmentError, f"{fname} {key}", "declares one id twice (ids compare as text: 1 and '1' are one id)")
+                entries = dict(unique_entries(cast("dict[object, object]", part), FragmentError,
+                                              f"{fname} {key}"))
                 into = merged.setdefault(key, {})
                 base.setdefault(key, into)
                 twice = sorted(set(entries) & set(into))

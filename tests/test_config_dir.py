@@ -78,6 +78,10 @@ def test_directory_loads_as_the_one_file_it_declares(tmp_path):
       "reg/r.yaml": "component_id: a\ncomponent_id: b\n"}, "r.yaml: DuplicateKeyError in "),
     ({"d.yaml": {"name": "d", "kind": "declared-registry", "config": {"path": "docs/r.yaml"}},
       "docs/r.yaml": "rows: {}\nrows: {}\n"}, "r.yaml: DuplicateKeyError in "),
+    # check read a yaml-directory path that is a file as one document; the
+    # adapter reads a directory and failed the source (#408 r5)
+    ({"_a.yaml": {"registry": {"adapter": "yaml-directory", "path": "reg.txt"}}, **SRC,
+      "reg.txt": "component_id: a\n"}, "reg.txt: is not a directory of registry rows"),
     # safe_load kept the second `p` and lost the first, check green (#408 review)
     ({"_a.yaml": "pages:\n  p: {title: A}\n  p: {title: B}\n"}, "DuplicateKeyError in "),
     # two keys to YAML, one to a Python dict: refused by what it is (#408 r3)
@@ -86,7 +90,7 @@ def test_directory_loads_as_the_one_file_it_declares(tmp_path):
     # one of them was silently lost while check passed (#408 r4, B3)
     ({"_a.yaml": {"pages": {1: PAGE}}, "_b.yaml": {"pages": {"1": PAGE}}, **SRC},
      "_b.yaml pages ['1'] (also in _a.yaml): already declared"),
-    ({"_a.yaml": {"pages": {1: PAGE, "1": PAGE}}, **SRC}, "_a.yaml pages: declares one id twice"),
+    ({"_a.yaml": {"pages": {1: PAGE, "1": PAGE}}, **SRC}, "_a.yaml pages.1: declared twice"),
     # serve died on int("80a") after check passed (#408 review)
     ({"_a.yaml": {"console": {"port": "80a"}}, **SRC}, "console.port: must be an integer"),
     ({"_a.yaml": {"console": {"refresh_seconds": "5m"}}, **SRC}, "console.refresh_seconds: must be"),
@@ -123,11 +127,60 @@ def test_check_refuses_what_serve_cannot_build(tmp_path, capsys, config):
     assert [a.status for a in index.finalize().build_info.adapters] == ["failed"]
 
 
-def test_a_page_id_given_as_1_and_as_text_1_in_one_file_is_refused_not_lost(tmp_path):
+@pytest.mark.parametrize("block, where", [
+    ({"pages": {1: PAGE, "1": PAGE}}, "pages.1"),
+    ({"ticks": {1: {"store": {}}, "1": {"store": {}}}}, "ticks.1"),
+    ({"products": {1: {"title": "a"}, "1": {"title": "b"}}}, "products.1"),
+    ({"citations": {"base_url": "https://example.com", "repos": ["r"],
+                    "aliases": {1: "r", "1": "r"}}}, "citations.aliases.1"),
+    ({"sql_credentials": {1: "a", "1": "b"}}, "sql_credentials.1"),
+    ({"demo": {"hide": {"facets": {1: ["a"], "1": ["b"]}}}}, "demo.hide.facets.1"),
+])
+def test_an_id_given_as_1_and_as_text_1_is_refused_in_every_id_keyed_block(tmp_path, block, where):
+    """Each block keys its entries by the id as text, so `1` and `'1'` were
+    one entry and one was silently lost, or two entries shared one id
+    (#408 r4, r5). Every id-keyed block goes through `unique_entries`."""
     path = tmp_path / "config.yaml"
-    path.write_text(yaml.safe_dump({"adapters": [], "pages": {1: PAGE, "1": PAGE}}))
+    path.write_text(yaml.safe_dump({"adapters": [], **block}))
     assert check_config(str(path)) == [
-        "page '1': declared twice (ids compare as text: 1 and '1' are one id)"]
+        f"{where}: declared twice (ids compare as text: 1 and '1' are one id)"]
+
+
+@pytest.mark.parametrize("text, where", [
+    ("console: {refresh_seconds: .nan}", "console.refresh_seconds"),
+    ("console: {refresh_seconds: .inf}", "console.refresh_seconds"),
+    ("console: {staleness_factor: .nan}", "console.staleness_factor"),
+    ("planner: {thresholds: {threatened_gap: .nan}}", "planner.thresholds.threatened_gap"),
+    ("home: {areas: [{stale_hours: .inf}]}", "home.areas[0].stale_hours"),
+    ("adapters: [{name: a, kind: cloudwatch-metrics, enabled: true,"
+     " config: {cadence_seconds: .nan}}]", "adapter a.cadence_seconds"),
+])
+def test_a_non_finite_number_is_refused_wherever_the_config_takes_one(tmp_path, text, where):
+    """YAML reads `.nan` and `.inf` as floats and every comparison with NaN is
+    false: `refresh_seconds: .nan` rebuilt in a tight loop, `.inf` killed the
+    supervisor, a NaN `staleness_factor` read a missed cadence as healthy
+    (#408 r5). Check refuses each, and serve's build refuses or fails the
+    source."""
+    path = tmp_path / "config.yaml"
+    path.write_text(text + "\n")
+    errors = check_config(str(path))
+    assert errors and errors[0].startswith(f"{where}: must be a finite number"), errors
+    try:
+        index = build_index(load_config(str(path)))
+    except ConfigError:
+        return
+    assert [a.status for a in index.finalize().build_info.adapters] == ["failed"]
+
+
+def test_an_unnamed_adapter_is_checked_under_the_name_serve_gives_it(tmp_path):
+    """Serve names an unnamed adapter after its kind; the strict name check
+    used to call it "None", so it passed beside an adapter named after that
+    kind, and the two shared one cache slot and source row (#408 r5)."""
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump({"adapters": [
+        {"name": "object-store", "kind": "object-store"}, {"kind": "object-store"}]}))
+    assert check_config(str(path)) == [
+        "adapters ['object-store']: name(s) declared more than once"]
 
 
 def test_check_fails_on_a_page_serve_would_refuse(tmp_path, capsys):

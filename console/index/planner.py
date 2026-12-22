@@ -67,7 +67,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from typing import Any, Iterable, Mapping, Sequence, cast
 
-from ..refusal import refused
+from ..refusal import finite_number, refused, whole_number
 
 #: The question the planner panes answer, rendered on them (§4.4) and held here
 #: so the pane registry, the HTML heading and the JSON cannot drift apart.
@@ -365,13 +365,20 @@ def parse(raw: Any) -> Plan:
         raise refused(PlannerConfigError, "planner", "must be a mapping with `projects:`", raw)
     from ..adapters.git_host import parse_issue_ref
 
-    t = raw.get("thresholds") or {}
+    t_raw = cast("object", cast("Mapping[str, object]", raw).get("thresholds") or {})
+    if not isinstance(t_raw, Mapping):
+        raise refused(PlannerConfigError, "planner.thresholds", "must be a mapping", t_raw)
+    t = cast("Mapping[str, object]", t_raw)
     thresholds = Thresholds(
-        threatened_gap=float(t.get("threatened_gap", Thresholds.threatened_gap)),
-        off_track_gap=float(t.get("off_track_gap", Thresholds.off_track_gap)),
-        blocker_window_days=int(t.get("blocker_window_days",
-                                      Thresholds.blocker_window_days)),
-        min_pace_items=int(t.get("min_pace_items", Thresholds.min_pace_items)),
+        threatened_gap=finite_number(PlannerConfigError, "planner.thresholds.threatened_gap",
+                                     t.get("threatened_gap", Thresholds.threatened_gap)),
+        off_track_gap=finite_number(PlannerConfigError, "planner.thresholds.off_track_gap",
+                                    t.get("off_track_gap", Thresholds.off_track_gap)),
+        blocker_window_days=whole_number(
+            PlannerConfigError, "planner.thresholds.blocker_window_days",
+            t.get("blocker_window_days", Thresholds.blocker_window_days)),
+        min_pace_items=whole_number(PlannerConfigError, "planner.thresholds.min_pace_items",
+                                    t.get("min_pace_items", Thresholds.min_pace_items)),
     )
     if not 0 <= thresholds.threatened_gap < thresholds.off_track_gap <= 1:
         raise PlannerConfigError(

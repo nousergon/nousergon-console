@@ -16,6 +16,7 @@ reach `config check`'s or `serve`'s output.
 """
 from __future__ import annotations
 
+import math
 import os
 import traceback
 from typing import TypeVar
@@ -32,6 +33,27 @@ def refused(error: type[E], path: str, reason: str, value: object = _NO_VALUE) -
     `reason` is fixed text, or interpolates only module constants."""
     got = "" if value is _NO_VALUE else f" (got {type(value).__name__})"
     return error(f"{path}: {reason}{got}")
+
+
+def finite_number(error: type[E], path: str, value: object) -> float:
+    """`value` as a float when it is a finite int or float, else a refusal.
+
+    The one validator of a numeric setting: YAML reads `.nan` and `.inf` as
+    floats, and every comparison with NaN is false, so a range check alone
+    lets them through (`refresh_seconds: .nan` rebuilt in a tight loop, and a
+    NaN `staleness_factor` read a missed cadence as healthy). Callers check
+    their own range on the result."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise refused(error, path, "must be a finite number", value)
+    return float(value)
+
+
+def whole_number(error: type[E], path: str, value: object) -> int:
+    """`value` when it is an int (not a bool), else a refusal: a whole-number
+    setting never silently truncates `3.7` or meets `.nan`/`.inf`."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise refused(error, path, "must be a whole number", value)
+    return value
 
 
 def is_refusal_name(name: str) -> bool:

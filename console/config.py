@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import math
 import os
 import time
 from contextvars import ContextVar
@@ -20,7 +21,7 @@ from typing import Any, Callable, ParamSpec, TypeVar, cast
 
 import yaml
 
-from .refusal import describe as describe_refusal, refused
+from .refusal import describe as describe_refusal, finite_number, refused
 from .adapters import (
     changelog_events,
     changelog_retro_feed,
@@ -38,9 +39,8 @@ from .adapters import (
     yaml_directory,
 )
 from . import demo as demo_mode
-from . import registry_document
 from .config_dir import (FragmentError, assemble as assemble_fragments, describe_read_error,
-                         fragment_files, load_yaml, with_presets)
+                         fragment_files, load_yaml, unique_entries, with_presets)
 from .drivers import KNOWN_DRIVERS, resolve_bindings
 from .drivers.context import defaults as driver_defaults
 from .index import milestones as milestone_predicates
@@ -185,7 +185,7 @@ def unknown_keys(config: dict[str, object], path: str) -> list[str]:
             found.append(f"adapter {entry.get('name') or ordinal}: unknown key(s) {stray}; "
                          f"an adapter carries {sorted(ADAPTER_KEYS)}, its settings under `config:`")
     if os.path.isdir(path):
-        named = [os.path.abspath(p) for _, p in _local_paths(config)]
+        named = [os.path.abspath(p) for _, _, p in _local_paths(config)]
         for entry_name in fragment_files(path)[1]:
             full = os.path.abspath(os.path.join(path, entry_name))
             if os.path.isdir(full) and any(p == full or p.startswith(full + os.sep) for p in named):
@@ -203,8 +203,9 @@ def _declared_paths(kind: object) -> Iterator[tuple[tuple[str, ...], bool]]:
             yield keys, registry
 
 
-def _local_path_slots(config: dict[str, object]) -> Iterator[tuple[dict[str, object], str, bool]]:
-    """(holder, key, is_registry) for every declared local path the config
+def _local_path_slots(config: dict[str, object]
+                      ) -> Iterator[tuple[dict[str, object], str, str | None, bool]]:
+    """(holder, key, adapter kind, is_registry) for every declared local path the config
     sets: `CONSOLE_LOCAL_PATHS`, and each adapter module's `LOCAL_PATHS` and
     `REGISTRY_PATHS` (paths into its `config:`, or into a registry block,
     which carries its adapter config at its own top level)."""
@@ -217,26 +218,36 @@ def _local_path_slots(config: dict[str, object]) -> Iterator[tuple[dict[str, obj
         value = doc.get(keys[-1])
         return (doc, keys[-1]) if isinstance(value, str) and value else None
 
-    holders: list[tuple[object, list[tuple[tuple[str, ...], bool]]]] = [
-        (config.get("console"), [(keys, False) for keys in CONSOLE_LOCAL_PATHS])]
+    holders: list[tuple[object, str | None, list[tuple[tuple[str, ...], bool]]]] = [
+        (config.get("console"), None, [(keys, False) for keys in CONSOLE_LOCAL_PATHS])]
     for block in [config.get("registry"), *cast("list[object]", config.get("registries") or [])]:
         if isinstance(block, dict):
             doc = cast("dict[str, object]", block)
-            holders.append((doc, list(_declared_paths(doc.get("adapter")))))
+            kind = str(doc.get("adapter"))
+            holders.append((doc, kind, list(_declared_paths(kind))))
     for adapter in cast("list[object]", config.get("adapters") or []):
         if isinstance(adapter, dict):
             doc = cast("dict[str, object]", adapter)
-            holders.append((doc.get("config"), list(_declared_paths(doc.get("kind")))))
-    for holder, paths in holders:
+            kind = str(doc.get("kind"))
+            holders.append((doc.get("config"), kind, list(_declared_paths(kind))))
+    for holder, kind, paths in holders:
         for keys, registry in paths:
             found = slot(holder, keys)
             if found is not None:
-                yield found[0], found[1], registry
+                yield found[0], found[1], kind, registry
 
 
-def _local_paths(config: dict[str, object]) -> list[tuple[bool, str]]:
-    """(is_registry, path) for every declared local path the config sets."""
-    return [(registry, str(doc[key])) for doc, key, registry in _local_path_slots(config)]
+def _local_paths(config: dict[str, object]) -> list[tuple[str | None, bool, str]]:
+    """(adapter kind, is_registry, path) for every declared local path the config sets."""
+    return [(kind, registry, str(doc[key])) for doc, key, kind, registry in _local_path_slots(config)]
+
+
+def registry_errors(kind: str, path: str) -> list[str]:
+    """Why the registry at `path` cannot be read, read by adapter `kind`'s own
+    reader (its `registry_errors`, which calls what its `fetch` calls)."""
+    reader = cast("Callable[[str], list[str]] | None",
+                  getattr(ADAPTERS.get(kind), "registry_errors", None))
+    return reader(path) if reader is not None else []
 
 
 def resolve_local_paths(config: dict[str, object], base: str) -> dict[str, object]:
@@ -247,7 +258,7 @@ def resolve_local_paths(config: dict[str, object], base: str) -> dict[str, objec
     process's working directory holds. Which keys are paths is declared once,
     by their owner (`_local_path_slots`). A `~` path is expanded; an absolute
     one is kept."""
-    for doc, key, _ in _local_path_slots(config):
+    for doc, key, _, _ in _local_path_slots(config):
         doc[key] = os.path.normpath(os.path.join(base, os.path.expanduser(str(doc[key]))))
     return config
 
@@ -287,9 +298,10 @@ def serve_settings(config: dict[str, Any]) -> ServeSettings:  # pyright: ignore[
         value = cfg.get(key)
         if value is None:
             return default
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        found = finite_number(ConfigError, f"console.{key}", value)
+        if found <= 0:
             raise refused(ConfigError, f"console.{key}", "must be a positive number", value)
-        return float(value)
+        return found
 
     bind = cfg.get("bind", "127.0.0.1")
     if not isinstance(bind, str) or not bind:
@@ -408,17 +420,17 @@ def config_errors(config: dict[str, Any]) -> list[str]:  # pyright: ignore[repor
             errors.append(message)
         else:
             print(message)
-    names = [str(cast("dict[str, object]", a).get("name"))
-             for a in cast("list[object]", config.get("adapters") or []) if isinstance(a, dict)]
-    twice = sorted({n for n in names if names.count(n) > 1})
-    if twice:
-        errors.append(str(refused(ConfigError, f"adapters {twice}", "name(s) declared more than once")))
     try:
         plan = construct(config)
     except Exception as exc:  # noqa: BLE001 - whatever construction raises, the build raises
         errors.append(describe_refusal(exc))
-    else:
-        errors.extend(plan.refusals())
+        return errors
+    # Each adapter by the name the build gives it (`_adapter_source`).
+    names = [source.name for source in plan.adapters]
+    twice = sorted({n for n in names if names.count(n) > 1})
+    if twice:
+        errors.append(str(refused(ConfigError, f"adapters {twice}", "name(s) declared more than once")))
+    errors.extend(plan.refusals())
     return errors
 
 
@@ -648,9 +660,9 @@ def check_config(path: str) -> list[str]:
     except Exception as exc:  # noqa: BLE001 - whatever loading raises, serve's load raises
         return [f"{path}: {describe_refusal(exc)}"]
     errors.extend(config_errors(config))
-    for registry, local in _local_paths(config):
-        if registry:
-            errors.extend(registry_document.read_errors(local))
+    for kind, registry, local in _local_paths(config):
+        if registry and kind is not None:
+            errors.extend(registry_errors(kind, local))
     return errors
 
 
@@ -710,6 +722,10 @@ def construct(config: dict[str, Any]) -> BuildPlan:  # pyright: ignore[reportExp
     failed the build; a source that cannot be built is a `SourcePlan`
     carrying its refusal, which serve shows as one FAILED source and check
     reports."""
+    blocks_only = {k: v for k, v in config.items() if k not in _SOURCE_KEYS}
+    where = _non_finite(blocks_only, "")
+    if where is not None:
+        raise refused(ConfigError, where, "must be a finite number")
     declared = parse_declarations(config)
     settings = serve_settings(config)
     try:
@@ -795,12 +811,40 @@ def _source(name: str, where: str, kind_key: str, kind: object, raw_cfg: object,
         if not _path_or_unset(cfg, keys):
             return _refused_source(plan, refused(
                 ConfigError, f"{where}.{'.'.join(keys)}", "must be a local path (a non-empty string)"))
+    bad_number = _non_finite(cfg, where)
+    if bad_number is not None:
+        return _refused_source(plan, refused(ConfigError, bad_number, "must be a finite number"))
     if kind == "declared-registry":
         try:
             _check_declared_registry_default_state(name, cfg)
         except ConfigError as exc:
             return _refused_source(plan, exc)
     return replace(plan, fetch=cast("Callable[[dict[str, object]], AdapterResult]", module.fetch))
+
+
+#: The top-level keys whose entries are sources: `construct` checks each
+#: entry with its source, so one bad entry fails only that source.
+_SOURCE_KEYS = frozenset({"adapters", "registry", "registries"})
+
+
+def _non_finite(value: object, path: str) -> str | None:
+    """The key path of the first non-finite number in `value` (YAML's `.nan`
+    and `.inf` load as floats), or None. No setting the console reads means
+    anything by one, and every comparison with NaN is false, so a range
+    check alone cannot refuse it (`refusal.finite_number`)."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return path or "(top level)"
+    if isinstance(value, dict):
+        for key, sub in cast("dict[object, object]", value).items():
+            found = _non_finite(sub, f"{path}.{key}" if path else str(key))
+            if found is not None:
+                return found
+    elif isinstance(value, list):
+        for n, sub in enumerate(cast("list[object]", value)):
+            found = _non_finite(sub, f"{path}[{n}]")
+            if found is not None:
+                return found
+    return None
 
 
 def _path_or_unset(cfg: dict[str, object], keys: tuple[str, ...]) -> bool:
@@ -1219,10 +1263,10 @@ def _sql_credentials(raw: object) -> dict[str, str]:
         return {}
     if not isinstance(raw, dict):
         raise refused(ConfigError, "sql_credentials", "must be a mapping of reference to target", raw)
-    creds = cast("dict[object, object]", raw)
-    if not all(isinstance(v, str) and v for v in creds.values()):
+    creds = unique_entries(cast("dict[object, object]", raw), ConfigError, "sql_credentials")
+    if not all(isinstance(v, str) and v for _, v in creds):
         raise refused(ConfigError, "sql_credentials", "every target must be a non-empty string")
-    return {str(k): cast("str", v) for k, v in creds.items()}
+    return {k: cast("str", v) for k, v in creds}
 
 
 def _driver_context(config: dict[str, Any]) -> dict[str, Any]:

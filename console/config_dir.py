@@ -33,27 +33,35 @@ known top-level and adapter keys (`config.unknown_keys`, so a stray key such
 as an adapter's `name:` in a `_`-prefixed file is named instead of vanishing),
 local paths, and every name and id unique (`config.repeated_names`).
 
-**Presets.** A top-level `presets: [<name>, ...]` adds the fragments the
-package ships under `console/presets/<name>/`, ahead of the deployment's own,
-by the same rules as one directory: a base key has one owner across every
-preset and the deployment, `MERGED_KEYS` merge by id, and adapters come
-preset by preset, then the deployment's. A preset named twice is an error;
-an adapter name, page id or base key a preset and the deployment both
-declare is refused like any other repeat. A preset holds no private value
-and may not carry `presets:` or `values:`. `aws` is the Lambda, EventBridge
-and Step Functions CloudWatch instances, in the region the AWS SDK resolves
-for the process; `nousergon` is the Nous Ergon fleet's pages and sources,
-each private value named as `${name}`.
+**Presets and deployment bases.** A top-level `presets: [<name>, ...]` adds
+the fragments the package ships under `console/presets/<name>/`, and
+`bases: [<name>, ...]` those under `console/bases/<name>/`, ahead of the
+deployment's own (presets, then bases, then the deployment), by the same
+rules as one directory: a base key has one owner across all of them,
+`MERGED_KEYS` merge by id, and adapters keep that order. A name given twice
+is an error; an adapter name, page id or base key two of them declare is
+refused like any other repeat. Neither may carry `presets:`, `bases:` or
+`values:`, which only the deployment declares.
+
+A preset carries only what any deployment of that platform wants and no
+deployment fact: `aws` is the Lambda, EventBridge and Step Functions
+CloudWatch instances, in the region the AWS SDK resolves for the process.
+A deployment base is one deployment's public definition, its pages and
+sources, with every private value named as `${name}` for the deployment's
+`values:` to supply: `nousergon` is the Nous Ergon fleet's. Bases ship in the
+wheel for now; nousergon-console#416 moves them out.
 
 **Values.** The deployment declares its private values once, as a top-level
-`values:` mapping of name to value, and any config string (a preset's or the
+`values:` mapping of name to value, and any config string (a base's or the
 deployment's own) names one as `${name}`: Compose's interpolation syntax in
 the role of a Helm values file, so the public definition ships in the
 package and the private overlay supplies only values. A string that is
 exactly `${name}` becomes the value, whatever its type (a list of prefixes);
 inside longer text the value must be text or an integer. As in Compose, `$$`
 is a literal `$` and an unclosed `${` is an error; only the braced form
-interpolates, so a regex's `$` anchor needs no escape. Only values
+interpolates, so a regex's `$` anchor needs no escape. A reference that is
+not a value name (`${}`, `${a b}`, Compose's `${a:-x}` default form) is
+refused as malformed. Only values
 interpolate, never keys, and a value is never itself read for references. A
 reference `values:` does not declare is an error at its key path; a value no
 string names is reported as unused (`config check` refuses it, serve warns),
@@ -95,6 +103,9 @@ from .refusal import refused
 #: Where the package's preset fragment directories live.
 PRESETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets")
 
+#: Where the package's deployment base directories live.
+BASES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bases")
+
 #: Filename prefix of a base fragment (non-adapter top-level keys).
 BASE_PREFIX = "_"
 
@@ -103,8 +114,8 @@ BASE_PREFIX = "_"
 #: once never edit the same file.
 MERGED_KEYS = frozenset({"pages"})
 
-#: Top-level keys only the deployment declares, never a preset.
-DEPLOYMENT_KEYS = frozenset({"presets", "values"})
+#: Top-level keys only the deployment declares, never a preset or a base.
+DEPLOYMENT_KEYS = frozenset({"presets", "bases", "values"})
 
 #: `$$` (a literal `$`), `${name}`, or a `${` with no closing brace.
 _REFERENCE = re.compile(r"\$(?:(\$)|\{([^}]*)\}|\{)")
@@ -285,29 +296,43 @@ def assemble(directory: str) -> dict[str, object]:
     return combined.config()
 
 
-def with_presets(config: dict[str, object]) -> dict[str, object]:
-    """`config` with each named preset's adapters ahead of its own. Raises
-    `FragmentError` on an unknown preset or a preset named twice."""
-    raw = config.pop("presets", None)
-    if raw is None:
-        return config
+def _names(raw: object, key: str) -> list[str]:
     if not isinstance(raw, list) or not all(isinstance(n, str) for n in cast("list[object]", raw)):
-        raise FragmentError("`presets:` must be a list of preset names")
+        raise refused(FragmentError, key, "must be a list of names")
     names = cast("list[str]", raw)
-    twice = sorted({n for n in names if names.count(n) > 1})
-    if twice:
-        raise refused(FragmentError, "presets", "names a preset more than once")
-    available = sorted(os.listdir(PRESETS_DIR))
+    if len(set(names)) != len(names):
+        if key == "presets":
+            raise refused(FragmentError, key, "names a preset more than once")
+        raise refused(FragmentError, key, "names a base more than once")
+    return names
+
+
+def with_presets(config: dict[str, object]) -> dict[str, object]:
+    """`config` with each named preset's, then each named base's, fragments
+    ahead of its own. Raises `FragmentError` on an unknown or repeated name,
+    or a declaration two of them make."""
+    config = dict(config)
+    # The packaged fragment sets, in load order: key, what one is called, directory.
+    named = [("presets", "preset", PRESETS_DIR, config.pop("presets", None)),
+             ("bases", "base", BASES_DIR, config.pop("bases", None))]
+    if all(raw is None for *_, raw in named):
+        return config
     combined = _Combined()
-    for name in names:
-        if name not in available:
-            raise refused(FragmentError, "presets", "names a preset the package does not ship (see console/presets/)")
-        preset = assemble(os.path.join(PRESETS_DIR, name))
-        held = sorted(DEPLOYMENT_KEYS & set(preset))
-        if held:
-            raise refused(FragmentError, f"preset {name} {held}", "only the deployment declares these")
-        combined.adapters.extend(cast("list[object]", preset.pop("adapters")))
-        combined.add_base(f"preset {name}", preset)
+    for key, what, directory, raw in named:
+        if raw is None:
+            continue
+        available = sorted(os.listdir(directory))
+        for name in _names(raw, key):
+            if name not in available and key == "presets":
+                raise refused(FragmentError, key, "names a preset the package does not ship (see console/presets/)")
+            if name not in available:
+                raise refused(FragmentError, key, "names a base the package does not ship (see console/bases/)")
+            part = assemble(os.path.join(directory, name))
+            held = sorted(DEPLOYMENT_KEYS & set(part))
+            if held:
+                raise refused(FragmentError, f"{what} {name} {held}", "only the deployment declares these")
+            combined.adapters.extend(cast("list[object]", part.pop("adapters")))
+            combined.add_base(f"{what} {name}", part)
     combined.add_base("the deployment", {k: v for k, v in config.items() if k != "adapters"})
     combined.adapters.extend(cast("list[object]", config.get("adapters") or []))
     return combined.config()
@@ -331,8 +356,10 @@ def interpolate(config: dict[str, object]) -> tuple[dict[str, object], list[str]
     used: set[str] = set()
 
     def lookup(name: str, where: str) -> object:
+        if not VALUE_NAME.match(name):
+            raise refused(FragmentError, where, "holds a malformed ${...} reference")
         if name not in values:
-            raise refused(FragmentError, where, "names a ${value} that `values:` does not declare")
+            raise refused(FragmentError, f"{where} ${{{name}}}", "names a value `values:` does not declare")
         used.add(name)
         return values[name]
 
@@ -344,7 +371,8 @@ def interpolate(config: dict[str, object]) -> tuple[dict[str, object], list[str]
                 raise refused(FragmentError, where, "opens a ${ it does not close")
             got = lookup(match.group(2), where)
             if isinstance(got, bool) or not isinstance(got, (str, int)):
-                raise refused(FragmentError, where, "embeds a ${value} that is not text or an integer", got)
+                raise refused(FragmentError, f"{where} ${{{match.group(2)}}}",
+                              "embeds a value that is not text or an integer", got)
             return str(got)
         return substitute
 

@@ -3,14 +3,14 @@ pages:
     product: crucible
     title: Performance
     section: trading
-    question: How has Crucible done over each window, absolutely and against the S&P 500, Nasdaq Composite, Nasdaq 100, Russell 2000 and Brian's personal portfolio?
+    question: How has Crucible done over each window, absolutely and against the S&P 500, Nasdaq Composite, Nasdaq 100, Russell 2000 and ${own_benchmark_name}?
     links:
       - title: NAV ledger (trades/eod_pnl.csv, the trades.db eod_pnl export)
         url: https://us-east-1.console.aws.amazon.com/s3/object/${research_bucket}?region=us-east-1&prefix=trades/eod_pnl.csv
       - title: Ledger journal (trades/ledger/journal/)
         url: https://us-east-1.console.aws.amazon.com/s3/buckets/${research_bucket}?region=us-east-1&prefix=trades/ledger/journal/
-      - title: Personal portfolio returns (metron/perf/personal_returns.json, from Metron)
-        url: https://us-east-1.console.aws.amazon.com/s3/object/${research_bucket}?region=us-east-1&prefix=metron/perf/personal_returns.json
+      - title: Own benchmark returns (${own_benchmark_key}, from Metron)
+        url: https://us-east-1.console.aws.amazon.com/s3/object/${research_bucket}?region=us-east-1&prefix=${own_benchmark_key}
       - title: Source artifact (ops/perf/latest.json)
         url: https://us-east-1.console.aws.amazon.com/s3/object/${research_bucket}?region=us-east-1&prefix=ops/perf/latest.json
       - title: Definitions and sources (alpha-engine-config-I12798)
@@ -33,8 +33,8 @@ pages:
           - {label: Alpha since inception (vs SPY), field: alpha_pct, select: {facets: {perf: window, window: inception}}}
           - {label: YTD, field: absolute_pct, select: {facets: {perf: window, window: ytd}}}
           - {label: Alpha YTD (vs SPY), field: alpha_pct, select: {facets: {perf: window, window: ytd}}}
-          - {label: Personal portfolio YTD, field: personal_pct, select: {facets: {perf: window, window: ytd}}}
-          - {label: Crucible vs personal YTD, field: vs_personal_pct, select: {facets: {perf: window, window: ytd}}}
+          - {label: Own benchmark YTD, field: own_pct, select: {facets: {perf: window, window: ytd}}}
+          - {label: Crucible vs own benchmark YTD, field: vs_own_pct, select: {facets: {perf: window, window: ytd}}}
       - type: chart
         title: "Growth since inception: Crucible beside the S&P 500, Nasdaq-100, Nasdaq Composite and Russell 2000 (cumulative %, indexes as total return)"
         empty: "No data yet: ops/perf/latest.json has not been published"
@@ -45,10 +45,10 @@ pages:
             select: {kind: signal, facets: {perf: annotation, annotation: promotion}}
             at: decided_at
       - type: table
-        title: "Crucible vs the indexes and your portfolio (index columns are the index's total return; each \"vs\" is Crucible minus it, in points)"
+        title: "Crucible vs the indexes and the own benchmark (index columns are the index's total return; each \"vs\" is Crucible minus it, in points)"
         empty: "No data yet: ops/perf/latest.json has not been published"
         select: {kind: signal, facets: {pane: performance, perf: window}}
-        fields: [window, absolute_pct, spy_pct, vs_spy_pct, oneq_pct, vs_oneq_pct, qqq_pct, vs_qqq_pct, iwm_pct, vs_iwm_pct, personal_pct, vs_personal_pct, personal_status, personal_reasons]
+        fields: [window, absolute_pct, spy_pct, vs_spy_pct, oneq_pct, vs_oneq_pct, qqq_pct, vs_qqq_pct, iwm_pct, vs_iwm_pct, own_pct, vs_own_pct, own_status, own_reasons]
         sort: window
         sort_order: [day, wtd, mtd, ytd, yoy, ltm, inception]
         limit: 10

@@ -26,7 +26,7 @@ demo:
   redact:
     prefixes: ${demo_redact_prefixes}
     patterns:
-      - '\b(?:D[UF]|U)\d{6,9}\b'
+      - ${broker_account_pattern}
       - '\b(?:${research_bucket}|${crucible_bucket})\b'
       - '(?<![\w/.:~-])[A-Za-z0-9_{}~-]+(?:/[A-Za-z0-9_{}.~-]+)+\.(?:jsonl?|parquet|csv|ya?ml|txt|gz)\b'
       - '\b(?:aec|ops)#\d+\b'

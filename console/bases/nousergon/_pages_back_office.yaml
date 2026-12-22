@@ -8,7 +8,7 @@ pages:
         url: https://us-east-1.console.aws.amazon.com/s3/object/${crucible_bucket}?region=us-east-1&prefix=crucible/trader/exception_scores/current.json
       - title: "Decision writer (POST contract): crucible_trader/exception_decision_writer.py"
         url: https://github.com/nousergon/crucible-trader/blob/main/crucible_trader/exception_decision_writer.py
-      - title: "Writer deployment and its grant: nous-ergon-ops-PR2109"
+      - title: "Deployment change (nous-ergon-ops-PR2109)"
         url: https://github.com/nousergon/nous-ergon-ops/pull/2109
       - title: "Record a decision from a terminal (CLI): python -m crucible_trader.exception_decision record --proposal-id <id> --verdict agree|correct|defer --by <name> [--nature N --action A] [--note TEXT]"
         url: https://github.com/nousergon/crucible-trader/blob/main/crucible_trader/exception_decision.py

@@ -91,7 +91,7 @@ ADAPTERS = {
 #: the block's own parser checks its shape). Any other key is unknown
 #: (`unknown_keys`) unless it starts with `EXTENSION_PREFIX`.
 TOP_LEVEL_KEYS: dict[str, type | None] = {
-    "console": dict, "presets": list, "adapters": list, "registry": dict,
+    "console": dict, "presets": list, "bases": list, "adapters": list, "registry": dict,
     "registries": list, "registry_manifest": None, "sql_credentials": None,
     "actions": None, "citations": None, "demo": None, "exceptions_baseline": None,
     "home": None, "milestones": None, "pages": None, "planner": None,

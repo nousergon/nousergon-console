@@ -22,7 +22,7 @@ pages:
       - type: text
         title: The flow on this page
         body: |
-          Top to bottom: orders sent at 10:45 ET to the paper account, what the broker holds, the 16:45 ET check of our books against it (planted mismatches must all be caught), and what happens to each mismatch.
+          Top to bottom: orders sent at ${order_time} to the paper account, what the broker holds, the ${reconcile_time} check of our books against it (planted mismatches must all be caught), and what happens to each mismatch.
       - type: tiles
         title: Latest session
         empty: "No data yet: no crucible/trader/execution_shortfall/{day}.json has been written"
@@ -41,7 +41,7 @@ pages:
         limit: 30
       - type: table
         title: 1. Orders sent, with fill and shortfall against the decision price
-        empty: "Not yet produced: no session has sent an order (the first v2 session scheduled to trade is 2026-11-04 10:45 ET; earlier sessions read no_orders)"
+        empty: "Not yet produced: no session has sent an order (earlier sessions read no_orders)"
         select: {facets: {crucible_trading: order}}
         fields: [trading_day, symbol, side, quantity, decision_price, filled_quantity, fill_price, shortfall_bps, submitted_at_utc]
         limit: 120

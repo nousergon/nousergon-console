@@ -6,7 +6,7 @@ config:
   bucket: ${research_bucket}
   prefix: ci/runner_mode/console/
   kind: signal
-  question: How many GitHub Actions job-minutes did each UTC day use against the 1,150 line, and where did they go?
+  question: How many GitHub Actions job-minutes did each UTC day use against the ${gha_daily_minutes_line} line, and where did they go?
   key_pattern: "^ci/runner_mode/console/gha-daily\\.json$"
   records_path: rows
   id_template: "gha-day:{day}"

@@ -6,7 +6,7 @@ config:
   bucket: ${research_bucket}
   prefix: ops/perf/
   kind: signal
-  question: How has Crucible done over each window, absolutely and against the S&P 500, Nasdaq Composite, Nasdaq 100, Russell 2000 and Brian's personal portfolio, and what is its alpha?
+  question: How has Crucible done over each window, absolutely and against the S&P 500, Nasdaq Composite, Nasdaq 100, Russell 2000 and ${own_benchmark_name}, and what is its alpha?
   key_pattern: "^ops/perf/latest\\.json$"
   records_path: windows
   id_template: "perf:window:{id}"
@@ -31,8 +31,8 @@ config:
     vs_oneq_pct: {path: cells.vs_oneq.excess_pct, unit: "%"}
     iwm_pct: {path: cells.vs_iwm.benchmark_pct, unit: "%"}
     vs_iwm_pct: {path: cells.vs_iwm.excess_pct, unit: "%"}
-    personal_pct: {path: cells.vs_personal.benchmark_pct, unit: "%"}
-    vs_personal_pct: {path: cells.vs_personal.excess_pct, unit: "%"}
+    own_pct: {path: "cells.${own_benchmark_cell}.benchmark_pct", unit: "%"}
+    vs_own_pct: {path: "cells.${own_benchmark_cell}.excess_pct", unit: "%"}
     alpha_pct: {path: cells.alpha.excess_vs_spy_pct, unit: "%"}
     beta: {path: cells.alpha.beta, render: ratio, unit: ratio}
     beta_adjusted_alpha_pct: {path: cells.alpha.beta_adjusted_pct, unit: "%"}
@@ -41,8 +41,8 @@ config:
     note: {path: insufficient_reason, render: text}
     from_inception: {path: partial_from_inception, render: text}
     estimate_reasons: {path: cells.vs_qqq.reasons, render: text}
-    personal_status: {path: cells.vs_personal.status, render: text}
-    personal_reasons: {path: cells.vs_personal.reasons, render: text}
+    own_status: {path: "cells.${own_benchmark_cell}.status", render: text}
+    own_reasons: {path: "cells.${own_benchmark_cell}.reasons", render: text}
     risk_days: {path: risk.observations, render: count, unit: days}
     volatility_pct: {path: risk.volatility_ann_pct, unit: "%"}
     sharpe: {path: risk.sharpe, render: ratio, unit: ratio}

@@ -359,18 +359,6 @@ def test_the_build_itself_refuses_a_bad_declaration():
              "op": "≈", "target": 0}]}]})
 
 
-def test_a_milestone_declared_twice_is_a_namespace_collision():
-    with pytest.raises(M.MilestoneConfigError, match="declared twice"):
-        M.parse([
-            {"id": "m", "question": "q?", "clauses": [
-                {"id": "c", "number": "transparency_gap", "path": "count",
-                 "op": "==", "target": 0}]},
-            {"id": "m", "question": "q?", "clauses": [
-                {"id": "c", "number": "transparency_gap", "path": "count",
-                 "op": "==", "target": 0}]},
-        ])
-
-
 def test_a_build_with_no_milestones_attaches_none():
     assert M.declared(build_index({})) == ()
 

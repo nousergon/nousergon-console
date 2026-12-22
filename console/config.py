@@ -9,7 +9,10 @@ holds no topology of its own.
 """
 from __future__ import annotations
 
+import dataclasses
 import functools
+import types
+import typing
 import logging
 import math
 import os
@@ -21,7 +24,7 @@ from typing import Any, Callable, ParamSpec, TypeVar, cast
 
 import yaml
 
-from .refusal import describe as describe_refusal, finite_number, refused
+from .refusal import describe as describe_refusal, finite_number, refused, whole_number
 from .adapters import (
     changelog_events,
     changelog_retro_feed,
@@ -40,7 +43,7 @@ from .adapters import (
 )
 from . import demo as demo_mode
 from .config_dir import (FragmentError, assemble as assemble_fragments, describe_read_error,
-                         fragment_files, load_yaml, unique_entries, with_presets)
+                         entries, entry_id, fragment_files, load_config_yaml, with_presets)
 from .drivers import KNOWN_DRIVERS, resolve_bindings
 from .drivers.context import defaults as driver_defaults
 from .index import milestones as milestone_predicates
@@ -131,7 +134,7 @@ def _load(path: str) -> tuple[dict[str, Any], list[str]]:  # pyright: ignore[rep
     if os.path.isdir(path):
         config, base = assemble_fragments(path), path
     else:
-        raw: object = load_yaml(path) or {}
+        raw: object = load_config_yaml(path) or {}
         if not isinstance(raw, dict):
             raise refused(FragmentError, path, 'a config must be a mapping')
         config, base = cast("dict[str, object]", raw), os.path.dirname(path)
@@ -303,6 +306,13 @@ def serve_settings(config: dict[str, Any]) -> ServeSettings:  # pyright: ignore[
             raise refused(ConfigError, f"console.{key}", "must be a positive number", value)
         return found
 
+    def interval(key: str, default: float) -> float:
+        # A rebuild interval below a second is a tight loop, not a cadence.
+        found = number(key, default)
+        if found < MIN_INTERVAL_SECONDS:
+            raise refused(ConfigError, f"console.{key}", "must be at least 1 second", found)
+        return found
+
     bind = cfg.get("bind", "127.0.0.1")
     if not isinstance(bind, str) or not bind:
         raise refused(ConfigError, "console.bind", "must be a host name or address", bind)
@@ -311,7 +321,7 @@ def serve_settings(config: dict[str, Any]) -> ServeSettings:  # pyright: ignore[
         raise refused(ConfigError, "console.port", "must be an integer port 1-65535", port)
     return ServeSettings(
         bind=bind, port=port,
-        refresh_seconds=number("refresh_seconds", DEFAULT_REFRESH_SECONDS),
+        refresh_seconds=interval("refresh_seconds", DEFAULT_REFRESH_SECONDS),
         staleness_factor=number("staleness_factor", 1.5),
         repo_root=text("repo_root"), liveness_watcher=text("liveness_watcher"))
 
@@ -401,10 +411,8 @@ def config_errors(config: dict[str, Any]) -> list[str]:  # pyright: ignore[repor
     only), and each source it could not build. That is the `nginx -t` /
     `terraform validate` rule: the check runs the program's own construction
     path, not a second description of it, so a key serve learns to read is
-    checked the day it does. Two rules only the strict gate holds are added:
-    the dated `s3-records` retention rule (`CONSOLE_RETENTION_CHECK`), and
-    adapter names declared once (a repeated name would share one adapter
-    cache slot and one source row, `_name`).
+    checked the day it does. One rule only the strict gate holds is added:
+    the dated `s3-records` retention rule (`CONSOLE_RETENTION_CHECK`).
     """
     errors: list[str] = []
     retention_mode = os.environ.get("CONSOLE_RETENTION_CHECK", "warn")
@@ -425,11 +433,6 @@ def config_errors(config: dict[str, Any]) -> list[str]:  # pyright: ignore[repor
     except Exception as exc:  # noqa: BLE001 - whatever construction raises, the build raises
         errors.append(describe_refusal(exc))
         return errors
-    # Each adapter by the name the build gives it (`_adapter_source`).
-    names = [source.name for source in plan.adapters]
-    twice = sorted({n for n in names if names.count(n) > 1})
-    if twice:
-        errors.append(str(refused(ConfigError, f"adapters {twice}", "name(s) declared more than once")))
     errors.extend(plan.refusals())
     return errors
 
@@ -721,9 +724,10 @@ def construct(config: dict[str, Any]) -> BuildPlan:  # pyright: ignore[reportExp
     setting or `sql_credentials` that cannot be built raises, as it always
     failed the build; a source that cannot be built is a `SourcePlan`
     carrying its refusal, which serve shows as one FAILED source and check
-    reports."""
-    blocks_only = {k: v for k, v in config.items() if k not in _SOURCE_KEYS}
-    where = _non_finite(blocks_only, "")
+    reports. Every name and id the plan holds is then checked once
+    (`repeated_names`)."""
+    read = {k: v for k, v in config.items() if k in TOP_LEVEL_KEYS and k not in _SOURCE_KEYS}
+    where = _non_finite(read, "")
     if where is not None:
         raise refused(ConfigError, where, "must be a finite number")
     declared = parse_declarations(config)
@@ -744,7 +748,7 @@ def construct(config: dict[str, Any]) -> BuildPlan:  # pyright: ignore[reportExp
     # §9.8 dates the rows of the registries the build reads: their paths,
     # which `load_config` already resolved against the config's directory.
     with_path = [r.cfg for r in registries if r.fetch is not None and r.cfg.get("path")]
-    return BuildPlan(
+    plan = BuildPlan(
         declared=declared, settings=settings, manifest=manifest,
         manifest_error=manifest_error, registries=registries, adapters=adapters,
         triage=triage, triage_error=triage_error, baseline=baseline,
@@ -752,6 +756,83 @@ def construct(config: dict[str, Any]) -> BuildPlan:  # pyright: ignore[reportExp
         registry_paths=tuple(str(c["path"]) for c in with_path),
         registry_id_field=str(with_path[0].get("id_field", "component_id"))
         if with_path else "component_id")
+    twice = repeated_names(plan)
+    if twice:
+        raise refused(ConfigError, twice[0], "declared twice (ids compare as text: 1 and '1' are one id)")
+    return plan
+
+
+def named_collections(cls: type = BuildPlan, path: str = "") -> list[tuple[str, str]]:
+    """(path, attribute) for every collection of named things a `BuildPlan`
+    holds, found from its types: a `tuple[X, ...]` field, at any depth,
+    whose element `X` is a dataclass with an `id` or a `name`. `[]` in a path
+    steps into each element. A `SourcePlan` is a leaf: what it holds is the
+    source's own output, not config.
+
+    The one list `repeated_names` checks, so a collection a later change
+    adds is checked the day it is added."""
+    found: list[tuple[str, str]] = []
+    hints = typing.get_type_hints(cls)
+    for f in dataclasses.fields(cls):
+        hint = hints[f.name]
+        options = ([a for a in typing.get_args(hint) if a is not type(None)]
+                   if typing.get_origin(hint) in (typing.Union, types.UnionType) else [hint])
+        for option in options:
+            args = typing.get_args(option)
+            if typing.get_origin(option) is tuple and len(args) == 2 and args[1] is Ellipsis:
+                element = args[0]
+                if not (isinstance(element, type) and dataclasses.is_dataclass(element)):
+                    continue
+                fields = {e.name for e in dataclasses.fields(element)}
+                attr = next((a for a in ("id", "name") if a in fields), None)
+                if attr is not None:
+                    found.append((path + f.name, attr))
+                if element is not SourcePlan:
+                    found.extend(named_collections(element, f"{path}{f.name}[]."))
+            elif isinstance(option, type) and dataclasses.is_dataclass(option):
+                found.extend(named_collections(option, f"{path}{f.name}."))
+    return found
+
+
+def _at(value: object, path: str) -> list[object]:
+    """Every collection at `path` (a `named_collections` path) under `value`."""
+    holders = [value]
+    for step in path.split("."):
+        name, each = step.removesuffix("[]"), step.endswith("[]")
+        nxt: list[object] = []
+        for holder in holders:
+            got = getattr(holder, name, None)
+            if got is None:
+                continue
+            nxt.extend(cast("tuple[object, ...]", got) if each else [got])
+        holders = nxt
+    return holders
+
+
+def repeated_names(plan: BuildPlan) -> list[str]:
+    """Each name or id `plan` holds twice, as `<collection> <id>`, in build
+    order. Ids compare as text (`entry_id`), so `1` and `'1'` are one.
+
+    The one uniqueness check over everything a build constructs: a repeat
+    would share one dict slot, index row or route, and one of the two would
+    silently replace the other (a second registry named `r` overwrote the
+    first's row count, so a failed registry read healthy). Every source,
+    registry or adapter, is one namespace, since the index keys a source by
+    its name."""
+    found: list[str] = []
+    seen: dict[str, set[str]] = {}
+    for path, attr in named_collections():
+        namespace = "sources" if path in ("registries", "adapters") else path
+        for collection in _at(plan, path):
+            if path not in ("registries", "adapters"):
+                seen[namespace] = set()
+            names = seen.setdefault(namespace, set())
+            for item in cast("tuple[object, ...]", collection):
+                eid = entry_id(getattr(item, attr))
+                if eid in names:
+                    found.append(f"{namespace.replace('[]', '')} {eid}")
+                names.add(eid)
+    return found
 
 
 T = TypeVar("T")
@@ -795,7 +876,8 @@ def _adapter_source(entry: dict[str, object], ordinal: int) -> SourcePlan:
 def _source(name: str, where: str, kind_key: str, kind: object, raw_cfg: object,
             enabled: bool) -> SourcePlan:
     """Construct one source: its adapter, its config mapping, each local path
-    its adapter declares (`LOCAL_PATHS`, `REGISTRY_PATHS`), and the
+    its adapter declares (`LOCAL_PATHS`, `REGISTRY_PATHS`), each positive
+    number it declares (`POSITIVE_NUMBERS`: (key, whole)), and the
     `declared-registry` default-state rule."""
     cfg = cast("dict[str, object]", raw_cfg) if isinstance(raw_cfg, dict) else {}
     plan = SourcePlan(name=name, enabled=enabled, fetch=None, cfg=cfg)
@@ -811,9 +893,17 @@ def _source(name: str, where: str, kind_key: str, kind: object, raw_cfg: object,
         if not _path_or_unset(cfg, keys):
             return _refused_source(plan, refused(
                 ConfigError, f"{where}.{'.'.join(keys)}", "must be a local path (a non-empty string)"))
-    bad_number = _non_finite(cfg, where)
-    if bad_number is not None:
-        return _refused_source(plan, refused(ConfigError, bad_number, "must be a finite number"))
+    for key, whole in cast("tuple[tuple[str, bool], ...]", getattr(module, "POSITIVE_NUMBERS", ())):
+        value = cfg.get(key)
+        if value is None:
+            continue
+        here = f"{where}.{key}"
+        try:
+            number = (whole_number if whole else finite_number)(ConfigError, here, value)
+        except ConfigError as exc:
+            return _refused_source(plan, exc)
+        if number <= 0:
+            return _refused_source(plan, refused(ConfigError, here, "must be a positive number", value))
     if kind == "declared-registry":
         try:
             _check_declared_registry_default_state(name, cfg)
@@ -831,11 +921,14 @@ def _non_finite(value: object, path: str) -> str | None:
     """The key path of the first non-finite number in `value` (YAML's `.nan`
     and `.inf` load as floats), or None. No setting the console reads means
     anything by one, and every comparison with NaN is false, so a range
-    check alone cannot refuse it (`refusal.finite_number`)."""
+    check alone cannot refuse it (`refusal.finite_number`). An `x-` key is
+    the deployment's own and is never read, so it is not scanned."""
     if isinstance(value, float) and not math.isfinite(value):
         return path or "(top level)"
     if isinstance(value, dict):
         for key, sub in cast("dict[object, object]", value).items():
+            if str(key).startswith(EXTENSION_PREFIX):
+                continue
             found = _non_finite(sub, f"{path}.{key}" if path else str(key))
             if found is not None:
                 return found
@@ -1263,7 +1356,7 @@ def _sql_credentials(raw: object) -> dict[str, str]:
         return {}
     if not isinstance(raw, dict):
         raise refused(ConfigError, "sql_credentials", "must be a mapping of reference to target", raw)
-    creds = unique_entries(cast("dict[object, object]", raw), ConfigError, "sql_credentials")
+    creds = entries(cast("dict[object, object]", raw))
     if not all(isinstance(v, str) and v for _, v in creds):
         raise refused(ConfigError, "sql_credentials", "every target must be a non-empty string")
     return {k: cast("str", v) for k, v in creds}
@@ -1293,6 +1386,9 @@ def _driver_context(config: dict[str, Any]) -> dict[str, Any]:
 #: is not, and the cost of being wrong in the cheap direction is a few extra
 #: reads of sources the console already reads.
 DEFAULT_REFRESH_SECONDS = 60.0
+
+#: The shortest rebuild interval `console.refresh_seconds` takes.
+MIN_INTERVAL_SECONDS = 1.0
 
 
 def supervised_index(config: dict[str, Any]) -> Supervisor:

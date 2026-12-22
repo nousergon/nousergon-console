@@ -247,7 +247,6 @@ def parse(raw: Any) -> tuple[Milestone, ...]:
         raise refused(MilestoneConfigError, "milestones",
                       "must be a list of milestone declarations", raw)
     out: list[Milestone] = []
-    seen: set[str] = set()
     for ordinal, entry in enumerate(raw, start=1):
         if not isinstance(entry, Mapping):
             raise refused(MilestoneConfigError, f"milestone #{ordinal}",
@@ -255,9 +254,6 @@ def parse(raw: Any) -> tuple[Milestone, ...]:
         mid = str(entry.get("id") or "").strip()
         if not mid:
             raise refused(MilestoneConfigError, f'milestone #{ordinal}', "`id` is required — it is the milestone's identity on the surface and in the JSON")
-        if mid in seen:
-            raise refused(MilestoneConfigError, f'milestone {mid}', 'declared twice — one namespace, one name (§3.6)')
-        seen.add(mid)
         question = str(entry.get("question") or "").strip()
         if not question:
             raise refused(MilestoneConfigError, f'milestone {mid}', "`question` is required — §4.4 requires the sentence the pane answers to be RENDERED on the pane, so it cannot be left to a reviewer's memory")

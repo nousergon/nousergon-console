@@ -196,7 +196,6 @@ def parse(raw: Any) -> tuple[Feed, ...]:
     if not isinstance(raw, Mapping):
         raise refused(ReportsConfigError, "reports", "must be a mapping with `feeds:`", raw)
     feeds: list[Feed] = []
-    ids: set[str] = set()
     for ordinal, f in enumerate(raw.get("feeds") or [], start=1):
         where = f"reports feed #{ordinal}"
         if not isinstance(f, Mapping):
@@ -206,9 +205,6 @@ def parse(raw: Any) -> tuple[Feed, ...]:
         if not _FEED_ID.match(fid):
             # The id is a URL segment (`/reports/<id>`).
             raise refused(ReportsConfigError, where, '`id` must be lowercase letters, digits and dashes')
-        if fid in ids:
-            raise refused(ReportsConfigError, where, 'declared twice')
-        ids.add(fid)
         facets = _facets(f, where)
         kind = _kind(f, where)
         days = f.get("recent_days", DEFAULT_RECENT_DAYS)

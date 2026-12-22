@@ -31,27 +31,34 @@ The result is a plain dict, the same shape `load_config` returns for a file,
 and from here on both go through the same checks in `console/config.py`: the
 known top-level and adapter keys (`config.unknown_keys`, so a stray key such
 as an adapter's `name:` in a `_`-prefixed file is named instead of vanishing),
-local paths, and adapter-name uniqueness in `validate_config`.
+local paths, and every name and id unique (`config.repeated_names`).
 
 **Presets.** A top-level `presets: [<name>, ...]` adds the adapter fragments
 the package ships under `console/presets/<name>/`, ahead of the deployment's
 own. A preset named twice is an error; an adapter name a preset and the
-deployment both declare fails `validate_config` like any other repeat. A
+deployment both declare is refused like any other repeat. A
 preset carries only what any deployment of that platform wants and no
 deployment fact: `aws` is the Lambda, EventBridge and Step Functions
 CloudWatch instances, in the region the AWS SDK resolves for the process.
 
-**Duplicate keys.** Every fragment, and a single `config.yaml`, is read with
-`load_yaml`, which refuses a mapping that names one key twice. PyYAML's safe
-loader keeps the last value silently, so a page id declared twice in one file
-would vanish before the cross-file checks above could see it. Keys are
-compared by type and value, as YAML does: `1:` and `true:` are two keys, not
-one repeated. A Python dict still cannot hold both (`1 == True`), so such a
-pair is refused too. Both raise `DuplicateKeyError`, reported by type and
-line only (`describe_read_error`), since a parser's text can quote input.
+**Duplicate keys.** Every YAML document the console reads (each fragment, a
+single `config.yaml`, registry rows and registry documents) is read by one
+loader, which refuses a mapping holding two keys that are one key. PyYAML's
+safe loader keeps the last value silently, so a page id declared twice in
+one file would vanish before any later check could see it. Two keys are one
+key when a Python dict cannot hold both (`1` and `true`, `1` and `1.0`) or
+when they are one id (`entry_id`: `1` and `'1'`, since every id-keyed block
+keys, looks up and routes by the id as text). This is the one home of that
+rule for every mapping, so no block parser repeats it. Both raise
+`DuplicateKeyError`, reported by type and line only (`describe_read_error`),
+since a parser's text can quote input.
 
-**Duplicate keys** in every other YAML document the console reads (registry
-rows, registry documents) are refused by the same loader.
+**No merge keys in config.** A config file may not use YAML's `<<` merge
+key (`load_config_yaml`). A repeated `<<` keeps one mapping and silently
+drops the other (`pages: {<<: *a, <<: *b}` lost page A), and an explicit key
+silently overrides a merged one. YAML 1.2 removed `<<`, and strict loaders
+refuse it. An anchor and an alias (`&a`, `*a`) still work, and the
+deployment's own `x-` keys can hold them.
 """
 from __future__ import annotations
 
@@ -63,7 +70,7 @@ import yaml
 from yaml.constructor import ConstructorError
 from yaml.nodes import MappingNode
 
-from .refusal import E, refused
+from .refusal import refused
 
 #: Where the package's preset fragment directories live.
 PRESETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets")
@@ -81,32 +88,20 @@ _MERGE_TAG = "tag:yaml.org,2002:merge"
 
 
 def entry_id(key: object) -> str:
-    """The id of an entry in a mapping of id to declaration: its key as text,
-    the form every id-keyed block is keyed, looked up and routed by (a page's
-    `/page/<id>`). `unique_entries` and the cross-fragment merge in
-    `assemble` compare ids only in this form, so `1` and `'1'`, two YAML
-    keys, are one id and refused as a repeat rather than one silently
-    replacing the other."""
+    """The id of a declared entry, as text: the form every id-keyed block is
+    keyed, looked up and routed by (a page's `/page/<id>`), and every name
+    compared by. So `1` and `'1'` are one id. Three places compare ids, all in
+    this form: the YAML loader, for every mapping key (`_UniqueKeyLoader`);
+    the cross-fragment merge in `assemble`; and `config.repeated_names`, for
+    every name or id `construct` produces."""
     return str(key)
 
 
-def unique_entries(raw: Mapping[object, object], error: type[E], where: str
-                   ) -> list[tuple[str, object]]:
+def entries(raw: Mapping[object, object]) -> list[tuple[str, object]]:
     """(id, declaration) for every entry of an id-keyed block, in order, its
-    id by `entry_id`. Two keys that are one id are refused with `error`.
-
-    The one rule for every id-keyed block: `pages:`, `ticks:`, `products:`,
-    `citations.aliases`, `sql_credentials:`, `demo.hide.facets`, and each
-    merged block of a base fragment."""
-    out: list[tuple[str, object]] = []
-    seen: set[str] = set()
-    for key, value in raw.items():
-        eid = entry_id(key)
-        if eid in seen:
-            raise refused(error, f"{where}.{eid}", "declared twice (ids compare as text: 1 and '1' are one id)")
-        seen.add(eid)
-        out.append((eid, value))
-    return out
+    id by `entry_id`. The loader has already refused two keys that are one
+    id."""
+    return [(entry_id(key), value) for key, value in raw.items()]
 
 
 class FragmentError(ValueError):
@@ -128,39 +123,65 @@ def describe_read_error(exc: OSError | yaml.YAMLError) -> str:
     return f"{type(exc).__name__}{where}"
 
 
+class MergeKeyError(ConstructorError):
+    """A config mapping uses YAML's `<<` merge key."""
+
+
 class _UniqueKeyLoader(yaml.SafeLoader):
-    """`yaml.SafeLoader` that refuses a mapping naming one key twice."""
+    """`yaml.SafeLoader` that refuses a mapping holding two keys that are one
+    key: one a Python dict cannot hold apart, or one id (`entry_id`)."""
 
     def construct_mapping(
             self, node: MappingNode, deep: bool = False,
     ) -> dict[Hashable, Any]:  # pyright: ignore[reportExplicitAny] - the stub's own type
-        # Python-equal key -> the first (type, key) seen under it.
+        # Python-equal key -> its (type, key); and each key's id as text.
         seen: dict[object, tuple[type, object]] = {}
+        ids: set[str] = set()
         for key_node, _ in node.value:
             if key_node.tag == _MERGE_TAG:
+                self.merge_key(node, key_node)
                 continue
             key = cast("object", self.construct_object(key_node, deep=deep))  # pyright: ignore[reportUnknownMemberType]
             try:
                 first = seen.get(key)
             except TypeError:  # unhashable: the base class names it
                 continue
-            if first is None:
+            if first is None and entry_id(key) not in ids:
                 seen[key] = (type(key), key)
+                ids.add(entry_id(key))
                 continue
-            # Same type and value: a repeated key. Otherwise two YAML keys one
-            # dict cannot hold apart (`1` and `true`). Both are refused.
             problem = ("found duplicate key" if first == (type(key), key) else
                        "found two keys that are one key in the loaded config")
             raise DuplicateKeyError("while constructing a mapping", node.start_mark,
                                     problem, key_node.start_mark)
         return super().construct_mapping(node, deep)
 
+    def merge_key(self, node: MappingNode, key_node: yaml.Node) -> None:
+        """A merge key in a document that is not config: merged as YAML 1.1
+        reads it (a registry document is another tool's output)."""
+
+
+class _ConfigLoader(_UniqueKeyLoader):
+    """The loader for config: also refuses YAML's `<<` merge key."""
+
+    def merge_key(self, node: MappingNode, key_node: yaml.Node) -> None:
+        raise MergeKeyError("while constructing a mapping", node.start_mark,
+                            "found a `<<` merge key, which config does not take",
+                            key_node.start_mark)
+
 
 def load_yaml(path: str) -> object:
     """The YAML document at `path`; raises `yaml.YAMLError` (naming the file
-    and line) on a duplicate mapping key."""
+    and line) on two keys that are one key."""
     with open(path) as fh:
         return cast("object", yaml.load(fh, Loader=_UniqueKeyLoader))  # noqa: S506 - a SafeLoader
+
+
+def load_config_yaml(path: str) -> object:
+    """A config file at `path`: as `load_yaml`, and a `<<` merge key raises
+    `yaml.YAMLError` too."""
+    with open(path) as fh:
+        return cast("object", yaml.load(fh, Loader=_ConfigLoader))  # noqa: S506 - a SafeLoader
 
 
 def fragment_files(directory: str) -> tuple[list[str], list[str]]:
@@ -186,7 +207,7 @@ def assemble(directory: str) -> dict[str, object]:
     owners: dict[tuple[str, str], str] = {}
     adapters: list[dict[str, object]] = []
     for fname in names:
-        raw = load_yaml(os.path.join(directory, fname))
+        raw = load_config_yaml(os.path.join(directory, fname))
         if not isinstance(raw, dict):
             raise refused(FragmentError, fname, 'a fragment must be a mapping')
         doc = cast("dict[str, object]", raw)
@@ -200,17 +221,16 @@ def assemble(directory: str) -> dict[str, object]:
                 part = doc.pop(key)
                 if not isinstance(part, dict):
                     raise refused(FragmentError, f"{fname} {key}", "must be a mapping of id to declaration")
-                entries = dict(unique_entries(cast("dict[object, object]", part), FragmentError,
-                                              f"{fname} {key}"))
+                found = dict(entries(cast("dict[object, object]", part)))
                 into = merged.setdefault(key, {})
                 base.setdefault(key, into)
-                twice = sorted(set(entries) & set(into))
+                twice = sorted(set(found) & set(into))
                 if twice:
                     by = sorted({owners[(key, i)] for i in twice})
                     raise refused(FragmentError, f"{fname} {key} {twice} (also in {', '.join(by)})",
                                   "already declared")
-                into.update(entries)
-                owners.update({(key, i): fname for i in entries})
+                into.update(found)
+                owners.update({(key, i): fname for i in found})
             base.update(doc)
             continue
         name, kind = doc.get("name"), doc.get("kind")

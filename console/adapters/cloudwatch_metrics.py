@@ -141,6 +141,12 @@ _DEFAULT_RESOLUTION_SECONDS = 300
 _DEFAULT_HISTORY_DAYS = 14
 _DEFAULT_CADENCE_SECONDS = 900
 
+#: (key, whole) for each setting that must be a positive number: `config`
+#: refuses any other value when it constructs the source (`config._source`).
+POSITIVE_NUMBERS: tuple[tuple[str, bool], ...] = (
+    ("window_minutes", True), ("resolution_seconds", True), ("history_days", True),
+    ("cadence_seconds", False), ("discovery_horizon_days", False))
+
 #: name → (read_at_epoch_seconds, result). Module-level and deliberately so:
 #: the console rebuilds its index by calling `fetch` again, so an instance the
 #: adapter could hang state off does not exist. Keyed by the adapter's

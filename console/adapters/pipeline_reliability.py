@@ -155,6 +155,10 @@ from ..sf_execution_cache import EXECUTION_CACHE
 #: when, on which days the schedule should have run at all.
 CLAIM_CLASS = ClaimClass.OBSERVATION
 
+#: (key, whole) for each setting that must be a positive number: `config`
+#: refuses any other value when it constructs the source (`config._source`).
+POSITIVE_NUMBERS: tuple[tuple[str, bool], ...] = (("window_trading_days", True),)
+
 name = "pipeline-reliability"
 produces = ("cycle", "signal")
 

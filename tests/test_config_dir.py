@@ -11,7 +11,8 @@ import yaml
 
 from console.__main__ import main
 from console.adapters import yaml_directory
-from console.config import TOP_LEVEL_KEYS, ConfigError, build_index, check_config, load_config
+from console.config import (TOP_LEVEL_KEYS, ConfigError, build_index, check_config, construct,
+                            load_config, named_collections)
 from console.model.envelope import AdapterStatus
 
 PAGE = {"title": "T", "question": "Q?", "sections": [{"type": "text", "body": "x"}]}
@@ -49,7 +50,7 @@ def test_directory_loads_as_the_one_file_it_declares(tmp_path):
     ({"_a.yaml": {"pages": {"p": PAGE}}, "_b.yaml": {"pages": {"p": PAGE}}},
      "(also in _a.yaml): already declared"),
     ({"x.yaml": {"name": "s", "kind": "k"}, "y.yaml": {"name": "s", "kind": "k"}},
-     "adapters ['s']: name(s) declared more than once"),
+     "sources s: declared twice"),
     # an adapter in a `_` file merged into the top level and vanished (#408 r2)
     ({"_lam.yaml": {"name": "lam", "kind": "cloudwatch-metrics"}},
      "unknown top-level key(s) ['kind', 'name']"),
@@ -62,7 +63,7 @@ def test_directory_loads_as_the_one_file_it_declares(tmp_path):
     ({"_a.yaml": {"presets": ["nope"]}}, "names a preset the package does not ship"),
     ({"_a.yaml": {"presets": "aws"}}, "must be a list"),
     ({"_a.yaml": {"presets": ["aws"]}, "x.yaml": {"name": "lambda-metrics", "kind": "k"}},
-     "adapters ['lambda-metrics']: name(s) declared more than once"),
+     "sources lambda-metrics: declared twice"),
     ({"_a.yaml": {"presets": ["aws", "aws"]}}, "names a preset more than once"),
     # Strict where serve only warns (#408 r3): an unknown top-level key, a key
     # an adapter fragment carries unread, a file the directory does not load.
@@ -90,7 +91,7 @@ def test_directory_loads_as_the_one_file_it_declares(tmp_path):
     # one of them was silently lost while check passed (#408 r4, B3)
     ({"_a.yaml": {"pages": {1: PAGE}}, "_b.yaml": {"pages": {"1": PAGE}}, **SRC},
      "_b.yaml pages ['1'] (also in _a.yaml): already declared"),
-    ({"_a.yaml": {"pages": {1: PAGE, "1": PAGE}}, **SRC}, "_a.yaml pages.1: declared twice"),
+    ({"_a.yaml": {"pages": {1: PAGE, "1": PAGE}}, **SRC}, "DuplicateKeyError in "),
     # serve died on int("80a") after check passed (#408 review)
     ({"_a.yaml": {"console": {"port": "80a"}}, **SRC}, "console.port: must be an integer"),
     ({"_a.yaml": {"console": {"refresh_seconds": "5m"}}, **SRC}, "console.refresh_seconds: must be"),
@@ -127,23 +128,108 @@ def test_check_refuses_what_serve_cannot_build(tmp_path, capsys, config):
     assert [a.status for a in index.finalize().build_info.adapters] == ["failed"]
 
 
-@pytest.mark.parametrize("block, where", [
-    ({"pages": {1: PAGE, "1": PAGE}}, "pages.1"),
-    ({"ticks": {1: {"store": {}}, "1": {"store": {}}}}, "ticks.1"),
-    ({"products": {1: {"title": "a"}, "1": {"title": "b"}}}, "products.1"),
-    ({"citations": {"base_url": "https://example.com", "repos": ["r"],
-                    "aliases": {1: "r", "1": "r"}}}, "citations.aliases.1"),
-    ({"sql_credentials": {1: "a", "1": "b"}}, "sql_credentials.1"),
-    ({"demo": {"hide": {"facets": {1: ["a"], "1": ["b"]}}}}, "demo.hide.facets.1"),
+@pytest.mark.parametrize("block", [
+    {"pages": {1: PAGE, "1": PAGE}},
+    {"ticks": {1: {"store": {}}, "1": {"store": {}}}},
+    {"products": {1: {"title": "a"}, "1": {"title": "b"}}},
+    {"citations": {"base_url": "https://example.com", "repos": ["r"], "aliases": {1: "r", "1": "r"}}},
+    {"sql_credentials": {1: "a", "1": "b"}},
+    {"demo": {"hide": {"facets": {1: ["a"], "1": ["b"]}}}},
 ])
-def test_an_id_given_as_1_and_as_text_1_is_refused_in_every_id_keyed_block(tmp_path, block, where):
+def test_an_id_given_as_1_and_as_text_1_is_refused_wherever_a_mapping_keys_one(tmp_path, block):
     """Each block keys its entries by the id as text, so `1` and `'1'` were
-    one entry and one was silently lost, or two entries shared one id
-    (#408 r4, r5). Every id-keyed block goes through `unique_entries`."""
+    one entry and one was silently lost (#408 r4, r5). The loader refuses two
+    keys that are one id in every mapping, for check and serve alike."""
     path = tmp_path / "config.yaml"
     path.write_text(yaml.safe_dump({"adapters": [], **block}))
-    assert check_config(str(path)) == [
-        f"{where}: declared twice (ids compare as text: 1 and '1' are one id)"]
+    (error,) = check_config(str(path))
+    assert ": DuplicateKeyError in " in error, error
+    with pytest.raises(yaml.YAMLError):
+        load_config(str(path))
+
+
+@pytest.mark.parametrize("text", [
+    "x-a: &a {a: {title: A}}\nx-b: &b {b: {title: B}}\npages: {<<: *a, <<: *b}\n",
+    "x-a: &a {a: {title: A}}\npages: {<<: *a, a: {title: B}}\n",
+])
+def test_a_yaml_merge_key_is_refused_in_config(tmp_path, text):
+    """A repeated `<<` kept one mapping and silently dropped page A, and an
+    explicit key silently overrode a merged one (#408 r5). Config takes no
+    merge key at all, in check and in serve's loader."""
+    path = tmp_path / "config.yaml"
+    path.write_text(text)
+    (error,) = check_config(str(path))
+    assert ": MergeKeyError in " in error, error
+    with pytest.raises(yaml.YAMLError):
+        load_config(str(path))
+
+
+@pytest.mark.parametrize("config", [
+    {"registries": [{"name": "r", "adapter": "yaml-directory", "path": "/nonexistent"},
+                    {"name": "r", "adapter": "yaml-directory", "path": "/elsewhere"}]},
+    {"registries": [{"name": 1, "adapter": "yaml-directory", "path": "/a"},
+                    {"name": "1", "adapter": "yaml-directory", "path": "/b"}]},
+    {"registry": {"adapter": "yaml-directory", "path": "/a"},
+     "registries": [{"name": "registry-1", "adapter": "yaml-directory", "path": "/b"}]},
+    {"registries": [{"name": "s", "adapter": "yaml-directory", "path": "/a"}],
+     "adapters": [{"name": "s", "kind": "object-store"}]},
+])
+def test_a_repeated_registry_name_is_refused_not_overwritten(tmp_path, config):
+    """The second registry overwrote the first's row count in the index, so a
+    registry that could not be read showed healthy (#408 r5). A source,
+    registry or adapter, is one name in one namespace."""
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(config))
+    (error,) = check_config(str(path))
+    assert error.startswith("sources ") and error.endswith(
+        ": declared twice (ids compare as text: 1 and '1' are one id)"), error
+    with pytest.raises(ConfigError):
+        build_index(load_config(str(path)))
+
+
+_FEED = {"title": "t", "facets": {"a": "b"}}
+_CLAUSE = {"number": "transparency_gap", "path": "count", "op": "==", "target": 0}
+_MS = {"title": "M", "start": "2026-10-01", "target": "2026-10-31", "requires": ["repo-I1"]}
+_ALERT = {"facets": {"a": "b"}}
+_AREA = {"title": "A", "link": "/x", "select": {"facets": {"p": "q"}}}
+#: For every collection `config.named_collections` finds in a BuildPlan, a
+#: config that names one entry twice, as 1 and as '1'. Built as a Python dict,
+#: past the loader, so this is the construct-time check alone.
+REPEATS = {
+    "declared.milestones": {"milestones": [
+        {"id": 1, "question": "q?", "clauses": [{"id": "c", **_CLAUSE}]},
+        {"id": "1", "question": "q?", "clauses": [{"id": "c", **_CLAUSE}]}]},
+    "declared.milestones[].clauses": {"milestones": [
+        {"id": "m", "question": "q?", "clauses": [{"id": 1, **_CLAUSE}, {"id": "1", **_CLAUSE}]}]},
+    "declared.plan.projects": {"planner": {"org": "o", "projects": [
+        {"id": 1, "title": "P"}, {"id": "1", "title": "Q"}]}},
+    "declared.plan.projects[].milestones": {"planner": {"org": "o", "projects": [
+        {"id": "p", "title": "P", "milestones": [{"id": 1, **_MS}, {"id": "1", **_MS}]}]}},
+    "declared.plan.projects[].alerts.sources": {"planner": {"org": "o", "projects": [
+        {"id": "p", "title": "P", "alerts": {"sources": [
+            {"name": 1, **_ALERT}, {"name": "1", **_ALERT}]}}]}},
+    "declared.feeds": {"reports": {"feeds": [{"id": "1", **_FEED}, {"id": "1", **_FEED}]}},
+    "declared.layouts": {"pages": {1: PAGE, "1": PAGE}},
+    "declared.products": {"products": {1: {"title": "a"}, "1": {"title": "b"}}},
+    "declared.home.areas": {"home": {"areas": [{"id": 1, **_AREA}, {"id": "1", **_AREA}]}},
+    "registries": {"registries": [{"name": 1, "adapter": "yaml-directory", "path": "/a"},
+                                  {"name": "1", "adapter": "yaml-directory", "path": "/b"}]},
+    "adapters": {"adapters": [{"name": 1, "kind": "object-store"},
+                              {"name": "1", "kind": "object-store"}]},
+}
+
+
+def test_every_named_collection_a_build_holds_refuses_a_repeated_id():
+    """Uniqueness was guarded parser by parser, and each review found a block
+    that was not (#408 r4, r5). `construct` now checks every collection its
+    plan holds, found from the plan's types, so this fails the day a new
+    collection appears until it has a row here, and each row must be refused."""
+    assert sorted(REPEATS) == sorted(path for path, _ in named_collections())
+    for path, config in REPEATS.items():
+        with pytest.raises(ConfigError, match="declared twice") as raised:
+            construct(config)
+        namespace = "sources" if path in ("registries", "adapters") else path.replace("[]", "")
+        assert str(raised.value).startswith(f"{namespace} 1: "), (path, raised.value)
 
 
 @pytest.mark.parametrize("text, where", [
@@ -154,6 +240,8 @@ def test_an_id_given_as_1_and_as_text_1_is_refused_in_every_id_keyed_block(tmp_p
     ("home: {areas: [{stale_hours: .inf}]}", "home.areas[0].stale_hours"),
     ("adapters: [{name: a, kind: cloudwatch-metrics, enabled: true,"
      " config: {cadence_seconds: .nan}}]", "adapter a.cadence_seconds"),
+    ("adapters: [{name: a, kind: cloudwatch-metrics, enabled: true,"
+     " config: {discovery_horizon_days: .inf}}]", "adapter a.discovery_horizon_days"),
 ])
 def test_a_non_finite_number_is_refused_wherever_the_config_takes_one(tmp_path, text, where):
     """YAML reads `.nan` and `.inf` as floats and every comparison with NaN is
@@ -180,7 +268,37 @@ def test_an_unnamed_adapter_is_checked_under_the_name_serve_gives_it(tmp_path):
     path.write_text(yaml.safe_dump({"adapters": [
         {"name": "object-store", "kind": "object-store"}, {"kind": "object-store"}]}))
     assert check_config(str(path)) == [
-        "adapters ['object-store']: name(s) declared more than once"]
+        "sources object-store: declared twice (ids compare as text: 1 and '1' are one id)"]
+
+
+@pytest.mark.parametrize("config, where", [
+    ({"console": {"refresh_seconds": 0.001}}, "console.refresh_seconds: must be at least 1 second"),
+    ({"adapters": [{"name": "a", "kind": "cloudwatch-metrics", "config": {"cadence_seconds": -5}}]},
+     "adapter a.cadence_seconds: must be a positive number"),
+    ({"adapters": [{"name": "a", "kind": "cloudwatch-metrics", "config": {"history_days": 0}}]},
+     "adapter a.history_days: must be a positive number"),
+    ({"adapters": [{"name": "a", "kind": "cloudwatch-metrics", "config": {"history_days": "14"}}]},
+     "adapter a.history_days: must be a whole number"),
+])
+def test_an_interval_or_adapter_number_out_of_range_is_refused_before_a_read(tmp_path, config, where):
+    """`refresh_seconds: 0.001` rebuilt in a tight loop, and an adapter's
+    `cadence_seconds` or `history_days` was first read, as `float()`/`int()`,
+    inside its fetch (#408 r5)."""
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(config))
+    errors = check_config(str(path))
+    assert errors and errors[0].startswith(where), errors
+
+
+def test_a_non_finite_number_serve_never_reads_only_warns(tmp_path, caplog):
+    """A `.nan` under an `x-` key, or under a key serve carries unread, is not
+    a setting: it must not stop a build (#408 r5)."""
+    path = tmp_path / "config.yaml"
+    path.write_text("x-anchors: {a: .nan}\nretired: {b: .inf}\nadapters: []\n")
+    with caplog.at_level("WARNING"):
+        build_index(load_config(str(path)))
+    assert "retired" in caplog.text
+    assert [e for e in check_config(str(path)) if "finite" in e] == []
 
 
 def test_check_fails_on_a_page_serve_would_refuse(tmp_path, capsys):

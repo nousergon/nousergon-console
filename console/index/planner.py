@@ -279,16 +279,12 @@ def _parse_alerts(raw: Any, pid: str) -> Alerts | None:
     from ..model.kinds import Kind
 
     sources: list[AlertSource] = []
-    names: set[str] = set()
     for s_ord, src in enumerate(raw.get("sources") or [], start=1):
         here = f"{where} source #{s_ord}"
         if not isinstance(src, Mapping):
             raise refused(PlannerConfigError, here, 'must be a mapping')
         name = _text(src, "name", here)
         here = f"{where} source {name!r}"
-        if name in names:
-            raise refused(PlannerConfigError, here, 'declared twice')
-        names.add(name)
         facets = src.get("facets")
         if not isinstance(facets, Mapping) or not facets:
             # A selector with no facet would claim every row in the index.
@@ -385,25 +381,17 @@ def parse(raw: Any) -> Plan:
             "planner thresholds: need 0 <= threatened_gap < off_track_gap <= 1")
 
     projects: list[Project] = []
-    project_ids: set[str] = set()
     for p_ord, p in enumerate(raw.get("projects") or [], start=1):
         if not isinstance(p, Mapping):
             raise refused(PlannerConfigError, f'planner project #{p_ord}', 'must be a mapping')
         pid = _text(p, "id", f"planner project #{p_ord}")
-        if pid in project_ids:
-            raise refused(PlannerConfigError, f'planner project {pid}', 'declared twice')
-        project_ids.add(pid)
         milestones: list[Milestone] = []
-        m_ids: set[str] = set()
         for m_ord, m in enumerate(p.get("milestones") or [], start=1):
             where = f"planner project {pid!r} milestone #{m_ord}"
             if not isinstance(m, Mapping):
                 raise refused(PlannerConfigError, where, 'must be a mapping')
             mid = _text(m, "id", where)
             where = f"planner project {pid!r} milestone {mid!r}"
-            if mid in m_ids:
-                raise refused(PlannerConfigError, where, 'declared twice')
-            m_ids.add(mid)
             start = _date(m.get("start"), where, "start")
             target = _date(m.get("target"), where, "target")
             if target <= start:

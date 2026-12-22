@@ -37,7 +37,7 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, cast
 
-from ..config_dir import unique_entries
+from ..config_dir import entries
 from ..refusal import refused
 from ..model.envelope import AdapterResult, AdapterStatus, ClaimClass
 
@@ -94,7 +94,7 @@ def parse(raw: Any) -> dict[str, Declaration]:
     if not isinstance(raw, Mapping):
         raise TicksConfigError("ticks: must be a mapping of list name to {store, label}")
     out: dict[str, Declaration] = {}
-    for name, spec in unique_entries(cast("Mapping[object, object]", raw), TicksConfigError, "ticks"):
+    for name, spec in entries(cast("Mapping[object, object]", raw)):
         where = f"ticks.{name}"
         if not _NAME.match(name):
             raise refused(TicksConfigError, where, 'name must be lowercase letters, digits and dashes')

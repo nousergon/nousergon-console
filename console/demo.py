@@ -54,7 +54,7 @@ import urllib.parse
 from dataclasses import dataclass
 from typing import Any, Iterator, Mapping, cast
 
-from .config_dir import unique_entries
+from .config_dir import entries
 from .refusal import refused
 
 PREFIX = "/demo"
@@ -291,8 +291,8 @@ def parse(raw: Any, page_ids: set[str] | None = None) -> Demo:
         raise DemoConfigError("demo: `hide.facets` must map a facet name to a list of values")
     hide_facets = tuple(
         (name, frozenset(_strings(values, f"hide.facets.{name}")))
-        for name, values in sorted(unique_entries(
-            cast("Mapping[object, object]", facets), DemoConfigError, "demo.hide.facets"),
+        for name, values in sorted(entries(
+            cast("Mapping[object, object]", facets)),
             key=lambda e: e[0]))
     redact = raw.get("redact") or {}
     if not isinstance(redact, Mapping):

@@ -31,7 +31,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Mapping, cast
 
-from ..config_dir import unique_entries
+from ..config_dir import entries
 from ..refusal import refused
 
 _ATTR = "_console_citations"
@@ -112,8 +112,7 @@ def parse(raw: Any) -> Citations | None:
     aliases = raw.get("aliases") or {}
     if not isinstance(aliases, Mapping):
         raise CitationsConfigError("citations: `aliases` must map alias → repository")
-    for alias, repo in unique_entries(cast("Mapping[object, object]", aliases),
-                                      CitationsConfigError, "citations.aliases"):
+    for alias, repo in entries(cast("Mapping[object, object]", aliases)):
         alias, repo = alias.strip(), str(repo).strip()
         if not _NAME.match(alias):
             raise refused(CitationsConfigError, "citations.aliases",

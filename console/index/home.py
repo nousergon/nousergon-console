@@ -88,16 +88,15 @@ def parse(raw: Any) -> Home:
         return EMPTY
     if not isinstance(raw, Mapping):
         raise HomeConfigError("`home:` must be a mapping with `areas:` and `tiles:`")
-    areas, ids = [], set()
+    areas = []
     for n, a in enumerate(raw.get("areas") or [], start=1):
         where = f"home area #{n}"
         if not isinstance(a, Mapping):
             raise refused(HomeConfigError, where, 'must be a mapping')
         aid = pages._text(a, "id", where)
         where = f"home area {aid!r}"
-        if aid in ids or aid == UNASSIGNED:
-            raise refused(HomeConfigError, where, 'declared twice, or uses the reserved id')
-        ids.add(aid)
+        if aid == UNASSIGNED:
+            raise refused(HomeConfigError, where, 'uses the reserved id')
         selects = a.get("select")
         if isinstance(selects, Mapping):
             selects = [selects]

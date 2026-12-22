@@ -273,7 +273,6 @@ def test_the_pane_registry_carries_the_question():
     ([{"id": "a", "title": "t", "facets": {"a": "b"}, "kind": "nope"}], "kind: is not a known kind"),
     ([{"id": "a", "title": "t", "facets": {"a": "b"}, "recent_days": 0}], "recent_days"),
     ([{"id": "a", "facets": {"a": "b"}}], "title: is required"),
-    ([{"id": "a", "title": "t", "facets": {"a": "b"}}] * 2, "declared twice"),
 ])
 def test_bad_declarations_fail_by_name(bad, needle):
     with pytest.raises(reports.ReportsConfigError, match=needle):

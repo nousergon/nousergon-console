@@ -44,7 +44,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping, Sequence, cast
 
-from ..config_dir import unique_entries
+from ..config_dir import entries
 from ..refusal import refused
 from ..model.entity import LABEL_DETAIL, Entity
 from ..model.fields import Field, Render, format_value, parse as parse_fields, series_points
@@ -721,7 +721,7 @@ def parse(raw: Any, feeds: set[str] | None = None,
     if not isinstance(raw, Mapping):
         raise refused(PagesConfigError, "pages", "must be a mapping of page id to page", raw)
     pages = []
-    for pid, p in unique_entries(cast("Mapping[object, object]", raw), PagesConfigError, "pages"):
+    for pid, p in entries(cast("Mapping[object, object]", raw)):
         where = f"page {pid!r}"
         if not _PAGE_ID.match(pid):
             # The id is a URL segment (`/page/<id>`).

@@ -94,27 +94,36 @@ _LINKS_KEYS = {"external"}
 #: 7B-7E), which is exactly `string.punctuation`; a backslash before any of it
 #: is a CommonMark escape.
 _ASCII_PUNCTUATION = string.punctuation
-#: An HTML character reference that encodes a token terminator `"'<>`.
-_HTML_TERMINATOR = r"&(?i:quot|apos|lt|gt|#0*(?:34|39|60|62)|#x0*(?:22|27|3c|3e));"
+#: The characters that end a redactable token: those RFC 3986 (§ 2, App. C)
+#: excludes from a URI and that delimit one in text and markup: `"`, `<`,
+#: `>`, whitespace and controls. `'` is a URI sub-delimiter (an AWS console
+#: fragment carries `query=~'...`), so it stays inside a token; a quote that
+#: closes prose after a link is redacted with it, which over-redacts one
+#: character and never under-redacts. Redaction runs on raw data before any
+#: HTML encoding, so an attribute's own quote never reaches it.
+_TERMINATORS = "\"<>"
+#: An HTML character reference that encodes a token terminator.
+_HTML_TERMINATOR = r"&(?i:quot|lt|gt|#0*(?:34|60|62)|#x0*(?:22|3c|3e));"
 #: One character of a redactable token in a producer's value: anything but
-#: whitespace, the HTML metacharacters `<>"'` and a bare backslash, and not an
-#: escape that ENCODES one of them (`&quot;`, `&#39;`, `&lt;`, `\u0022`,
-#: `\u003c`, `\x27`, `\"`, `\<` ...), since a producer's text may itself be
-#: markup, JSON or markdown in those spellings and a link ends where its quote
-#: does. Any other escape stays inside the token: `\/`, a `\uXXXX`/`\xXX`
-#: such as Go's `\u0026`, and a CommonMark backslash escape of any other ASCII
-#: punctuation (`\.`, `\_`, `\\`, `\&` unless a terminator reference follows
-#: it), so a query tail after one is redacted with the link. A backslash
-#: before anything else (a letter, a digit, whitespace) still ends the token.
-#: Every built-in class that ends at a token boundary uses this one definition.
+#: whitespace, a control, a terminator and a bare backslash, and not an escape
+#: that ENCODES a terminator (`&quot;`, `&lt;`, `\u0022`, `\u003c`, `\x3e`,
+#: `\"`, `\<` ...), since a producer's text may itself be markup, JSON or
+#: markdown in those spellings and a link ends where its quote does. Any
+#: other escape stays inside the token: `\/`, a `\uXXXX`/`\xXX` such as
+#: Go's `\u0026` or `\u0027`, and a CommonMark backslash escape of any other
+#: ASCII punctuation (`\.`, `\_`, `\\`, `\'`, `\&` unless a terminator
+#: reference follows it), so a query tail after one is redacted with the
+#: link. A backslash before anything else (a letter, a digit, whitespace)
+#: still ends the token. Every built-in class that ends at a token boundary
+#: uses this one definition.
 _ESCAPED_TERMINATOR = ("(?:" + _HTML_TERMINATOR
-                       + r"|\\(?i:u00(?:22|27|3c|3e)|x(?:22|27|3c|3e)|[\"'<>]))")
+                       + r"|\\(?i:u00(?:22|3c|3e)|x(?:22|3c|3e)|[\"<>]))")
 _ESCAPED_PUNCTUATION = "[" + "".join(re.escape(c) for c in _ASCII_PUNCTUATION
-                                     if c not in "\"'<>") + "]"
+                                     if c not in _TERMINATORS) + "]"
 _TOKEN_CHAR = (r"(?:(?!" + _ESCAPED_TERMINATOR + r")"
                r"(?:\\(?:u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2}|(?!" + _HTML_TERMINATOR + r")"
                + _ESCAPED_PUNCTUATION + r")|&)"
-               r"|[^\s<>\"'\\&])")
+               r"|[^\s\x00-\x1f\x7f<>\"\\&])")
 #: A CommonMark backslash escape: a backslash before ASCII punctuation.
 _MD_ESCAPE = re.compile(r"\\([" + re.escape(_ASCII_PUNCTUATION) + "])")
 

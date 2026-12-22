@@ -11,6 +11,7 @@ demo page shows are the same evaluation as the operator's page.
 """
 from __future__ import annotations
 
+import dataclasses
 import html
 import json
 import re
@@ -22,6 +23,7 @@ import urllib.request
 import pytest
 
 from console import demo
+from console.adapters import cloudwatch_metrics
 from console.index import pages
 from console.index.build import BuildInfo
 from console.index.graph import Index
@@ -490,6 +492,41 @@ def test_markdown_escapes_cannot_reopen_a_link_on_a_served_posts_page():
     for where, text in shown.items():
         for leak in MARKDOWN_FRAGMENTS:
             assert leak not in text, (where, leak)
+
+
+def test_the_cloudwatch_adapters_own_evidence_link_is_hidden_whole_on_a_served_page():
+    """The adapter writes `query=~'AWS/Lambda*3a...`: the token ended at the
+    apostrophe, so the function name showed on demo pages (#411 r7). RFC 3986
+    allows `'` in a URL, so it no longer ends a token."""
+    cloudwatch_metrics.reset_cache()
+    result = cloudwatch_metrics.fetch(
+        {"_name": "lambda-metrics", "region": "us-east-1", "namespace": "AWS/Lambda",
+         "dimension": "FunctionName", "cadence_seconds": 900},
+        enumerator=lambda ns, metric, dim: ["example-function"],
+        reader=lambda queries, start, end: {q.query_id: [] for q in queries},
+        clock=lambda: 0.0)
+    cloudwatch_metrics.reset_cache()
+    assert "'AWS/Lambda" in (result.entities[0].provenance.evidence or "")
+    # A page selects rows by facet; the facet is the only thing added here.
+    rows = tuple(dataclasses.replace(e, facets={"area": "functions"}) for e in result.entities)
+    idx = Index()
+    idx.add_result(dataclasses.replace(result, entities=rows))
+    idx.build_info = BuildInfo(built_at="2026-11-01T12:05:00Z")
+    pages.attach(idx, pages.parse({"lambdas": {
+        "title": "Functions", "question": "What runs?", "sections": [
+            {"type": "table", "title": "t", "select": {"facets": {"area": "functions"}}}]}}))
+    demo.attach(idx, demo.parse({**DEMO, "pages": ["lambdas"]}, page_ids={"lambdas"}))
+    server, base = _serve(idx)
+    try:
+        status, _, body = _get(base + "/demo/page/lambdas")
+        jstatus, _, jbody = _get(base + "/demo/page/lambdas", accept="application/json")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert (status, jstatus) == (200, 200)
+    assert "[cloud console link hidden]" in jbody
+    for where, text in {"html": html.unescape(body), "json": jbody}.items():
+        assert "FunctionName*3dexample-function" not in text, where
 
 
 def test_a_measured_number_stays_a_number_and_two_keys_hidden_alike_stay_two():

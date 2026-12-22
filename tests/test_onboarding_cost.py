@@ -184,8 +184,8 @@ def test_uncomputable_when_the_registry_rows_are_not_git_tracked(repo):
     assert result["computable"] is False
     assert result["count"] is None
     assert result["of"] == 0
-    assert "none is tracked in the git history" in result["reason"]
-    assert "2 registry row(s)" in result["reason"]
+    assert "2 of 2 registry row(s)" in result["reason"]
+    assert "have no git history" in result["reason"]
 
 
 def test_onboarding_with_one_missing_folder_is_unknown_not_a_figure_over_the_rest(repo):
@@ -199,11 +199,40 @@ def test_onboarding_with_one_missing_folder_is_unknown_not_a_figure_over_the_res
     assert "fleet failed this pass" in result["reason"]
 
 
-def test_a_row_not_in_a_file_named_after_it_is_unknown_not_skipped(repo):
+def test_rows_in_swapped_files_are_attributed_by_the_file_they_came_from(repo):
+    """`alpha.yaml` declares beta and was added long ago; `beta.yaml` declares
+    alpha and was added this week. A path rebuilt from the id would date each
+    row by the other's file; the read's own path dates alpha as the new one."""
     reg = _reg(repo)
-    with open(reg / "misnamed.yaml", "w") as fh:
-        yaml.safe_dump({"component_id": "comp-other"}, fh)
-    _commit(repo, "add a misnamed row", NOW - timedelta(days=3))
+    with open(reg / "alpha.yaml", "w") as fh:
+        yaml.safe_dump({"component_id": "beta"}, fh)
+    _commit(repo, "add the file alpha.yaml, declaring beta", NOW - timedelta(days=100))
+    with open(reg / "beta.yaml", "w") as fh:
+        yaml.safe_dump({"component_id": "alpha"}, fh)
+    _commit(repo, "add the file beta.yaml, declaring alpha", NOW - timedelta(days=2))
     result = compute_onboarding_cost(str(repo), _read(reg), now=NOW)
+    assert result["computable"] is True
+    assert [c["component_id"] for c in result["components"]] == ["alpha"]
+
+
+def test_one_row_without_git_history_makes_the_number_unknown_not_a_partial_figure(repo):
+    """The box reads a published copy with no git history. One such row among
+    tracked ones must give unknown, never a date or a count over the rest."""
+    _write_component(repo, "comp-tracked", NOW - timedelta(days=3))
+    with open(_reg(repo) / "comp-untracked.yaml", "w") as fh:
+        yaml.safe_dump({"component_id": "comp-untracked"}, fh)
+    result = compute_onboarding_cost(str(repo), _read(_reg(repo)), now=NOW)
     assert result["computable"] is False
-    assert "1 of 1 registry row(s) are not in a file named after" in result["reason"]
+    assert result["count"] is None
+    assert "1 of 2 registry row(s)" in result["reason"]
+
+
+def test_a_registry_outside_the_git_repository_is_unknown(repo, tmp_path):
+    """The box's shape: the console's checkout is a repository, the registry
+    folder it reads is a copy outside its history."""
+    published = tmp_path / "published"
+    published.mkdir()
+    (published / "comp-x.yaml").write_text("component_id: comp-x\n")
+    result = compute_onboarding_cost(str(repo), _read(published), now=NOW)
+    assert result["computable"] is False
+    assert "have no git history" in result["reason"]

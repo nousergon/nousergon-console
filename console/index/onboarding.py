@@ -93,9 +93,9 @@ def discover_recent_additions_detail(
 
     ``{"additions": …, "rows_seen": int, "rows_unfiled": int,
     "rows_with_history": int}``, or ``None`` when git history is unavailable
-    at all. The rows are the reads' own (one per descriptor). Each is found
-    at ``<folder>/<component_id>.yaml`` (or ``.yml``), the registry schema's
-    file-name rule; a row with no such file is counted in ``rows_unfiled``.
+    at all. The rows are the reads' own (one per descriptor), each with the
+    file the loader read it from (``Descriptor.source_file``); a row the read
+    carries no file for is counted in ``rows_unfiled``.
 
     **Why the counts exist.** An empty ``additions`` has two indistinguishable
     causes, and only one of them is "nothing was onboarded recently". The
@@ -129,20 +129,16 @@ def discover_recent_additions_detail(
     rows_with_history = 0
     rows_unfiled = 0
     for read in reads:
-        # The folders exactly as the adapter read them (relative to the process).
-        roots = [Path(f).resolve() for f in read.folders]
         descriptors = cast(tuple[Descriptor, ...], read.result.descriptors)
         for descriptor in descriptors:
             cid = descriptor.component_id
-            fpath = next(
-                (root / f"{cid}{ext}" for root in roots for ext in (".yaml", ".yml")
-                 if (root / f"{cid}{ext}").is_file()),
-                None,
-            )
             rows_seen += 1
-            if fpath is None:
+            if descriptor.source_file is None:
                 rows_unfiled += 1
                 continue
+            # The file the adapter read this row from, resolved as it read it
+            # (relative to the process). Never rebuilt from the id.
+            fpath = Path(descriptor.source_file).resolve()
             log = _git(repo_root, [
                 "log", "--diff-filter=A", "--follow", "--format=%H%x09%aI", "--",
                 str(fpath),
@@ -243,28 +239,30 @@ def compute_onboarding_cost(
                 "only a git-tracked registry can supply"
             ),
         }
-    folders = sorted(f for r in reads for f in r.folders)
     if detail["rows_unfiled"]:
         return {
             "count": None, "of": 0, "computable": False,
             "reason": (
                 f"{detail['rows_unfiled']} of {detail['rows_seen']} registry "
-                "row(s) are not in a file named after their component_id, so "
-                "their addition date cannot be found and §9.8 would measure "
-                "part of the registry"
+                "row(s) came with no source file from the registry read, so "
+                "their addition date cannot be found"
             ),
         }
-    if detail["rows_with_history"] == 0:
+    untracked = detail["rows_seen"] - detail["rows_with_history"]
+    if untracked:
+        # Any row without history makes the number unknown, not just "none":
+        # a figure over the tracked rows alone would read as the whole
+        # registry. The box's published copy is untracked, so it lands here.
+        folders = sorted(f for r in reads for f in r.folders)
         return {
             "count": None, "of": 0, "computable": False,
             "reason": (
-                f"{detail['rows_seen']} registry row(s) were read under "
-                f"{folders!r}, but none is tracked in the git "
-                f"history at {repo_root!r} — the rows are delivered out of "
-                "band, so no addition date is discoverable and §9.8 has no "
-                "population to measure. Point `repo_root` at the repository "
-                "the registry is committed to, or accept the number as "
-                "uncomputable here"
+                f"{untracked} of {detail['rows_seen']} registry row(s) read "
+                f"under {folders!r} have no git history at {repo_root!r}, "
+                "where the console reads them — so their addition date is "
+                "unknown and §9.8 would measure part of the registry. Point "
+                "`repo_root` at the repository the registry is committed to, "
+                "or accept the number as uncomputable here"
             ),
         }
     additions = detail["additions"]

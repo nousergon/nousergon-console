@@ -20,7 +20,7 @@ dependencies = [
     # ids may repeat lives there, not here. Hash-pinned so the archive cannot
     # change under the pin.
     # TODO(nousergon-lib#691): the first release that contains it.
-    "nousergon-lib @ https://github.com/nousergon/nousergon-lib/archive/21801a618cb033de5903573676ec7568ebd98560.tar.gz#sha256=a9b01cce2301d412287758c63ceaa419bc6d47223ac7650c2d4a30a83b3819c4",
+    "nousergon-lib @ https://github.com/nousergon/nousergon-lib/archive/d11c4b2616802344a9a2d6059a9ef2fd45acf3ef.tar.gz#sha256=7f449fa30a1be848e58fc378f1717adb022135d8c5453d6ead4a27ef95e2c38b",
 ]
 
 [project.optional-dependencies]

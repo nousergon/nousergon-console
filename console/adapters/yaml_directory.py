@@ -91,11 +91,6 @@ def fetch(
             status=AdapterStatus.FAILED,
             unavailable=tuple(error.problems),
         )
-    # The loader returns rows by id, without their files: provenance names the
-    # registry's folders, and links one when there is only one.
-    source = ", ".join(paths)
-    evidence = f"file://{paths[0]}" if len(paths) == 1 else None
-
     entities: list[Entity] = []
     # Descriptors are handed back on the result so the resolver can walk their
     # bindings (§2.6). They are NOT read here: §2.3 says an adapter reads one
@@ -105,10 +100,13 @@ def fetch(
     descriptors: list[Descriptor] = []
     alias_edges: list[Edge] = []
     known = config.get("known_drivers")
-    for cid, row in sorted(rows.items()):
+    for cid, (row, path) in sorted(rows.items()):
+        # The file the loader read this row from — carried, never rebuilt from
+        # the id: a gathered row may be named `<repo>__<id>.yaml`.
+        source = str(path)
         state = _state_from_row(row)
         detail = _detail(row, now=now, trading_day_checker=trading_day_checker)
-        provenance = Provenance(source=source, as_of=_as_of(row), evidence=evidence)
+        provenance = Provenance(source=source, as_of=_as_of(row), evidence=f"file://{source}")
         entities.append(
             Entity(
                 kind=Kind.COMPONENT, id=cid, state=state, provenance=provenance,

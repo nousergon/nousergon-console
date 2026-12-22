@@ -68,8 +68,6 @@ tag-prefix = "console-version"
 first-anchor = "0.1.0"
 first-anchor-commit = "7fd3c4e1d482f08ec5b2f3a68a49e922b44e4fcb"
 extras = ["aws", "calendar"]
-ci-workflow = ".github/workflows/test.yml"
-ci-job = "pytest"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,75 +1,107 @@
 name: release
 
-# Publishes the wheel and host lock that test.yml built and tested at this exact main
-# commit, with the manifest binding both, as the immutable GitHub release for that
-# version (nousergon_lib.release_channel), for nousergon_lib.host_release to install by
-# version and lock SHA-256 (row C-1). Names come from the channel's metadata.
+# Publishes the wheel and host lock that test.yml built and tested at a main commit, with the
+# manifest binding both, as the immutable GitHub release for that version
+# (nousergon_lib.release_channel), for nousergon_lib.host_release to install by version and lock
+# SHA-256 (row C-1). Names come from the channel's metadata.
+#
+# The published release is the record: a re-run never rebuilds or compares a candidate with it.
+# `publish` runs when test.yml finishes green on a push to main. It reads the tag's release state
+# once: absent (create a draft at the tested SHA), one draft (reuse it), or published (verify only).
+# It uploads all three assets with --clobber, checks the tag and the draft's exact asset set and
+# digests, then publishes; GitHub's immutable releases create and lock the tag and the assets.
+# `reconcile` runs daily and verifies the release of the newest main commit older than 2 h, so a
+# publish that never ran (CI red on main, the trigger lost) still turns this workflow red, which
+# alpha-engine-config's scheduled-workflow-health grades. `notify-main-failure` pages a failed run.
+# `gh workflow disable release.yml` stops both; hosts keep their pinned release, and a draft left
+# by a refused run is not public and harmless.
 on:
-  push:
+  workflow_run:
+    workflows: [test]
+    types: [completed]
     branches: [main]
+  schedule:
+    - cron: "41 6 * * *"
 
-permissions:
-  actions: read
-  attestations: write
-  contents: write
-  id-token: write
+permissions: {}
 
-concurrency:
-  group: release-${{ github.sha }}
-  cancel-in-progress: false
+env:
+  # TODO(nousergon-lib#656): pin the released nousergon-lib version once it merges.
+  RELEASE_CHANNEL: nousergon-lib @ git+https://github.com/nousergon/nousergon-lib@2e3cfd1b64971ef12c136ebe4647a4a9ca30c4bd
 
 jobs:
   publish:
+    if: >-
+      github.event_name == 'workflow_run'
+      && github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.event == 'push'
+      && github.event.workflow_run.head_branch == 'main'
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+    # A re-run of CI at the same SHA waits for this one; different SHAs have different tags.
+    concurrency:
+      group: release-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
     steps:
-      - name: Require protected main
-        env:
-          PROTECTED_REF: ${{ github.ref_protected }}
-        run: test "$GITHUB_REF" = refs/heads/main && test "$PROTECTED_REF" = true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ github.sha }}
+          ref: ${{ github.event.workflow_run.head_sha }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
-      - name: Verify exact main CI and download its tested candidate
-        id: candidate
+      - name: Download the tested candidate and publish or verify its release
         env:
           GH_TOKEN: ${{ github.token }}
-          # TODO(nousergon-lib#656): pin the released nousergon-lib version once it merges.
-          RELEASE_CHANNEL: nousergon-lib @ git+https://github.com/nousergon/nousergon-lib@e3c84aa169405807c290e95f2caf9976c5f82d5a
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          CI_RUN: ${{ github.event.workflow_run.id }}
+          CI_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$SHA"
           python -m venv "$RUNNER_TEMP/channel"
           "$RUNNER_TEMP/channel/bin/pip" install --quiet "$RELEASE_CHANNEL"
           channel="$RUNNER_TEMP/channel/bin/nousergon-release-channel"
-          meta=$("$channel" metadata)
-          read -r run attempt <<< "$("$channel" wait-ci "$GITHUB_REPOSITORY" "$GITHUB_SHA")"
-          gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "$(jq -r .ci_artifact <<< "$meta")-$attempt" --dir candidate
-          view=$("$channel" verify-candidate candidate "$GITHUB_SHA")
-          {
-            echo "channel=$channel"
-            echo "run=$run"
-            echo "attempt=$attempt"
-            echo "wheel=$(jq -r .wheel <<< "$view")"
-            echo "lock=$(jq -r .host_lock <<< "$meta")"
-          } >> "$GITHUB_OUTPUT"
-      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
+          artifact=$("$channel" metadata | jq -r .ci_artifact)
+          gh run download "$CI_RUN" --repo "$GITHUB_REPOSITORY" --name "$artifact-$CI_ATTEMPT" --dir candidate
+          "$channel" publish "$GITHUB_REPOSITORY" "$SHA" candidate
+
+  reconcile:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          subject-path: |
-            candidate/${{ steps.candidate.outputs.wheel }}
-            candidate/${{ steps.candidate.outputs.lock }}
-          create-storage-record: false
-      # Refuses unless the repository's releases are immutable; on a rerun after an
-      # interrupted verification it verifies the existing release instead of re-creating
-      # it. Every published asset must match the CI manifest's digests; nothing is deleted.
-      - name: Publish the tested candidate and verify every asset against CI
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Verify the release of the newest main commit older than 2 h
         env:
           GH_TOKEN: ${{ github.token }}
-          CHANNEL: ${{ steps.candidate.outputs.channel }}
-          CI_RUN: ${{ steps.candidate.outputs.run }}
-          CI_ATTEMPT: ${{ steps.candidate.outputs.attempt }}
-        run: '"$CHANNEL" publish "$GITHUB_REPOSITORY" "$GITHUB_SHA" candidate --ci-run "$CI_RUN" --ci-attempt "$CI_ATTEMPT"'
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/channel"
+          "$RUNNER_TEMP/channel/bin/pip" install --quiet "$RELEASE_CHANNEL"
+          "$RUNNER_TEMP/channel/bin/nousergon-release-channel" reconcile "$GITHUB_REPOSITORY"
+
+  # One page per failed run. Silence (no run at all) is scheduled-workflow-health's to catch.
+  notify-main-failure:
+    needs: [publish, reconcile]
+    if: failure()
+    permissions: {}
+    uses: nousergon/nousergon-lib/.github/workflows/notify-ci-failure.yml@e4b144e0cce0d806c59fd35e15da2c76d7427595  # main after lib#665
+    with:
+      blast_radius_message: >-
+        ${{ github.event_name == 'workflow_run'
+        && format('Release of {0} failed; hosts keep their pinned release.', github.event.workflow_run.head_sha)
+        || 'Daily release reconcile is red: the newest main commit older than 2 h has no verified release.' }}
+    secrets:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

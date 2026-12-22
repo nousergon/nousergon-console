@@ -145,7 +145,7 @@ jobs:
         id: candidate
         env:
           # TODO(nousergon-lib#656): pin the released nousergon-lib version once it merges.
-          RELEASE_CHANNEL: nousergon-lib @ git+https://github.com/nousergon/nousergon-lib@e3c84aa169405807c290e95f2caf9976c5f82d5a
+          RELEASE_CHANNEL: nousergon-lib @ git+https://github.com/nousergon/nousergon-lib@2e3cfd1b64971ef12c136ebe4647a4a9ca30c4bd
         run: |
           set -euo pipefail
           python -m venv "$RUNNER_TEMP/channel"

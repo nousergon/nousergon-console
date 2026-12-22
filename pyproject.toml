@@ -34,6 +34,10 @@ aws = ["boto3>=1.34"]
 # default TradingDayChecker. A generic, unaffiliated OSS library — not a
 # fleet-specific dependency; see console/adapters/pipeline_reliability.py.
 calendar = ["pandas-market-calendars>=4.0"]
+# The box deploy (nousergon_lib.host_deploy with `deploy.credentials`) fetches the private
+# operator repository through the lib's GitHub App credential helper, which needs PyJWT.
+# Unversioned: the runtime pin above is the one home of the lib version.
+deploy = ["nousergon-lib[github-app]"]
 
 # PEP 735 groups: the one home of the release-channel pin. test.yml and release.yml install
 # them with `pip install --group` (pip >= 25.1; their venvs use --upgrade-deps), so neither
@@ -80,7 +84,7 @@ host-lock = "nousergon-console-host.lock"
 tag-prefix = "console-version"
 first-anchor = "0.1.0"
 first-anchor-commit = "7fd3c4e1d482f08ec5b2f3a68a49e922b44e4fcb"
-extras = ["aws", "calendar"]
+extras = ["aws", "calendar", "deploy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -24,7 +24,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.12"
+          python-version-file: .python-version
       - name: Install
         run: pip install -e ".[test]"
       - name: Audit dependencies
@@ -158,13 +158,10 @@ jobs:
       # publishes these files. Every name comes from the channel's metadata.
       - name: Build the wheel, compile the host lock and install the lock hash-checked
         id: candidate
-        env:
-          # TODO(nousergon-lib#656): pin the released nousergon-lib version once it merges.
-          RELEASE_CHANNEL: nousergon-lib @ git+https://github.com/nousergon/nousergon-lib@e3c84aa169405807c290e95f2caf9976c5f82d5a
         run: |
           set -euo pipefail
-          python -m venv "$RUNNER_TEMP/channel"
-          "$RUNNER_TEMP/channel/bin/pip" install --quiet "$RELEASE_CHANNEL" "uv==0.12.24"
+          python -m venv --upgrade-deps "$RUNNER_TEMP/channel"
+          "$RUNNER_TEMP/channel/bin/pip" install --quiet --group release-build
           channel="$RUNNER_TEMP/channel/bin/nousergon-release-channel"
           meta=$("$channel" metadata)
           lock=$(jq -r .host_lock <<< "$meta")
@@ -173,7 +170,7 @@ jobs:
           "$channel" ensure-version-anchor
           python -m pip wheel --quiet --no-deps --wheel-dir dist .
           "$RUNNER_TEMP/channel/bin/uv" pip compile pyproject.toml "${extras[@]}" \
-            --universal --python-version 3.12 --generate-hashes --no-header -o dist/host-deps.txt
+            --universal --python-version "$(< .python-version)" --generate-hashes --no-header -o dist/host-deps.txt
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           view=$("$channel" record dist "$GITHUB_SHA")
           wheel=$(jq -r .wheel <<< "$view")

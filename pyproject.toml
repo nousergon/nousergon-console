@@ -19,7 +19,7 @@ dependencies = [
     # it): every rule about which files a registry folder may hold and which
     # ids may repeat lives there, not here. Exact release: a newer loader is a
     # deliberate bump, not a drift.
-    "nousergon-lib==0.124.293",
+    "nousergon-lib==0.124.294",
 ]
 
 [project.optional-dependencies]
@@ -39,7 +39,7 @@ calendar = ["pandas-market-calendars>=4.0"]
 # them with `pip install --group` (pip >= 25.1; their venvs use --upgrade-deps), so neither
 # workflow types the pin.
 [dependency-groups]
-release = ["nousergon-lib==0.124.293"]
+release = ["nousergon-lib==0.124.294"]
 # test.yml also compiles the host lock with uv.
 release-build = [{include-group = "release"}, "uv==0.12.24"]
 

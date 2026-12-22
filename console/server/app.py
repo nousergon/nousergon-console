@@ -398,7 +398,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 "application/json; charset=utf-8")
             return
         if req.view == "landing":
-            body = render_html.demo_tour_page(index, demo)
+            body = render_html.demo_tour_page(cast(Index, demo_mode.view(index)), demo)
         else:
             body = render_html.page_page(demo_mode.view(index), req.page_id or "",
                                          dict(req.params), demo=demo)

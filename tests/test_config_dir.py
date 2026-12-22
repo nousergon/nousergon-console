@@ -361,15 +361,17 @@ def test_relative_local_paths_read_the_copy_beside_the_config(tmp_path, monkeypa
 
 def test_values_interpolate_whole_embedded_and_escaped(tmp_path):
     """The private overlay supplies values a public fragment names; a list
-    value replaces a whole string, and `$${` stays literal."""
+    value replaces a whole string, `$$` is one `$`, and a regex's `$` stays."""
     d = _tree(tmp_path, {
         "_v.yaml": {"values": {"bucket": "b-1", "prefixes": ["/a/", "/b/"]}},
         "_demo.yaml": {"demo": {"redact": {"prefixes": "${prefixes}"}}},
         "s.yaml": {"name": "s", "kind": "object-store",
-                   "config": {"bucket": "${bucket}", "url": "s3://${bucket}/k", "lit": "$${bucket}"}}})
+                   "config": {"bucket": "${bucket}", "url": "s3://${bucket}/k", "lit": "$${bucket}",
+                              "re": "k$"}}})
     config = load_config(str(d))
     assert config["demo"] == {"redact": {"prefixes": ["/a/", "/b/"]}}
-    assert config["adapters"][0]["config"] == {"bucket": "b-1", "url": "s3://b-1/k", "lit": "${bucket}"}
+    assert config["adapters"][0]["config"] == {"bucket": "b-1", "url": "s3://b-1/k", "lit": "${bucket}",
+                                               "re": "k$"}
     assert "values" not in config
 
 
@@ -384,6 +386,8 @@ def test_values_interpolate_whole_embedded_and_escaped(tmp_path):
     ({"_v.yaml": {"values": {"b": "x"}}, **SRC}, "values ['b']: declared but never named"),
     ({"_v.yaml": {"values": {"a-b": "x"}}, **SRC}, "a name is a letter or _"),
     ({"_v.yaml": {"values": ["x"]}, **SRC}, "values: must be a mapping"),
+    ({"s.yaml": {"name": "s", "kind": "object-store", "config": {"url": "s3://${b/k"}}},
+     "adapters[0].config.url: opens a ${ it does not close"),
 ])
 def test_check_refuses_a_value_that_is_missing_unused_or_malformed(tmp_path, capsys, files, says):
     assert main(["config", "check", str(_tree(tmp_path, files))]) == 1

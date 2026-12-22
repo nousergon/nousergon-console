@@ -51,9 +51,10 @@ deployment's own) names one as `${name}`: Compose's interpolation syntax in
 the role of a Helm values file, so the public definition ships in the
 package and the private overlay supplies only values. A string that is
 exactly `${name}` becomes the value, whatever its type (a list of prefixes);
-inside longer text the value must be text or an integer. `$${` is a literal
-`${`. Only values interpolate, never keys, and a value is never itself read
-for references. A reference `values:` does not declare is an error at its
+inside longer text the value must be text or an integer. As in Compose, `$$`
+is a literal `$` and an unclosed `${` is an error; only the braced form
+interpolates, so a regex's `$` anchor needs no escape. Only values
+interpolate, never keys, and a value is never itself read for references. A reference `values:` does not declare is an error at its
 key path; a value no string names is reported as unused (`config check`
 refuses it, serve warns), so a value cannot outlive its last use.
 
@@ -104,8 +105,8 @@ MERGED_KEYS = frozenset({"pages"})
 #: Top-level keys only the deployment declares, never a preset.
 DEPLOYMENT_KEYS = frozenset({"presets", "values"})
 
-#: `${name}`, or `$${...}` (a literal `${...}`).
-_REFERENCE = re.compile(r"\$(\$)?\{([^}]*)\}")
+#: `$$` (a literal `$`), `${name}`, or a `${` with no closing brace.
+_REFERENCE = re.compile(r"\$(?:(\$)|\{([^}]*)\}|\{)")
 
 #: A value's name: Compose's variable-name rule.
 VALUE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
@@ -337,7 +338,9 @@ def interpolate(config: dict[str, object]) -> tuple[dict[str, object], list[str]
     def one(where: str) -> Callable[[re.Match[str]], str]:
         def substitute(match: re.Match[str]) -> str:
             if match.group(1):
-                return "${" + match.group(2) + "}"
+                return "$"
+            if match.group(2) is None:
+                raise refused(FragmentError, where, "opens a ${ it does not close")
             got = lookup(match.group(2), where)
             if isinstance(got, bool) or not isinstance(got, (str, int)):
                 raise refused(FragmentError, where, "embeds a ${value} that is not text or an integer", got)
@@ -353,7 +356,7 @@ def interpolate(config: dict[str, object]) -> tuple[dict[str, object], list[str]
         if not isinstance(node, str):
             return node
         whole = _REFERENCE.fullmatch(node)
-        if whole and not whole.group(1):
+        if whole and whole.group(2) is not None:
             return copy.deepcopy(lookup(whole.group(2), where))
         return _REFERENCE.sub(one(where), node)
 

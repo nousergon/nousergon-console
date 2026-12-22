@@ -250,7 +250,8 @@ def test_a_failing_handoff_keeps_serve_down_and_the_run_red(host: tuple[Deployer
     try:
         with pytest.raises(Exception):  # noqa: B017 -- `systemctl restart` of the worker fails
             deployer.converge(release)
-        assert state(HANDOFF)[0] == "failed"
+        # The failed start's ExecStopPost= restore runs while the handoff is `deactivating`.
+        assert eventually(lambda: state(HANDOFF)[0] == "failed")
         assert eventually(lambda: state(LEGACY) == ("active", "enabled"))
         assert state(SERVE)[0] != "active"
     finally:

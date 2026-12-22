@@ -20,10 +20,33 @@ NOT_CARRIED = {
     "ExecStart": "runs the release in current, with its config.d",
     "WorkingDirectory": "the release's config folder, not the old checkout",
     "ReadWritePaths": "only the old checkout, which the worker does not use",
-    "MemoryHigh": "the box budget's drop-in owns memory limits",
-    "MemoryMax": "the box budget's drop-in owns memory limits",
-    "OOMPolicy": "the box budget's drop-in owns memory limits",
+    "MemoryHigh": "the box's drop-in overrode the file's 300M; the worker carries the drop-in's 670M",
+    "MemoryMax": "the box's drop-in overrode the file's 400M; the worker carries the drop-in's 950M",
 }
+#: What the dashboard box's generated drop-in (crucible-dashboard infrastructure/
+#: install-resource-limits.sh, `99-resource-limits.conf`) sets on the legacy unit. The box renders
+#: none for the worker, so the worker must carry every line itself. RestartSec is the drop-in's 5s.
+BOX_DROP_IN = """\
+[Unit]
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+MemoryAccounting=yes
+MemoryHigh=670M
+MemoryMax=950M
+Restart=always
+RestartSec=5
+OOMPolicy=stop
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+"""
+_SIZE = {"K": 1024, "M": 1024**2, "G": 1024**3}
 
 
 def host_config(path: Path, *, serve: str = "serve: {aws_region: us-east-1}\n") -> Path:
@@ -90,3 +113,33 @@ def test_a_host_config_without_the_console_region_is_refused(tmp_path: Path) -> 
     """Rendered without AWS_REGION, the worker's AWS clients would fail every source at runtime."""
     with pytest.raises(ValueError, match="serve.aws_region"):
         _ = host_units.units(host_config(tmp_path / "config.yaml", serve=""))
+
+
+def test_serve_carries_everything_the_box_drop_in_gave_the_legacy_unit(tmp_path: Path) -> None:
+    """The box admits the worker on the MemoryMax in its own unit file: its budget row refuses
+    any but 950M and renders no drop-in. A line missing here would start the worker uncapped (and
+    refused), or loosen its sandbox, at cutover."""
+    serve = host_units.units(host_config(tmp_path / "config.yaml"))[WORKER]
+    for section in ("Unit", "Service"):
+        assert _directives(BOX_DROP_IN, section) <= _directives(serve, section)
+
+
+def test_every_service_unit_carries_a_finite_memory_cap(tmp_path: Path) -> None:
+    """The box refuses an installed or running unit with no finite MemoryHigh/MemoryMax of its own
+    (the handoff and the deploy run too), so every deploy there would stop at admission."""
+    units = host_units.units(host_config(tmp_path / "config.yaml"))
+    for name, text in units.items():
+        if not name.endswith(".service"):
+            continue
+        caps = dict(pair for pair in _directives(text, "Service") if pair[0] in ("MemoryHigh", "MemoryMax"))
+        sizes = {key: int(value[:-1]) * _SIZE[value[-1]] for key, value in caps.items()}
+        assert sizes.keys() == {"MemoryHigh", "MemoryMax"} and sizes["MemoryHigh"] <= sizes["MemoryMax"], name
+
+
+def test_the_deploy_timer_declares_a_dead_man_threshold_beyond_one_run(tmp_path: Path) -> None:
+    """The box's watchdog names an enabled timer with no threshold, and one shorter than a run
+    plus the timer's interval reads a long, healthy run as a dead timer."""
+    units = host_units.units(host_config(tmp_path / "config.yaml"))
+    timeout = int(dict(_directives(units["nousergon-console-deploy.service"], "Service"))["TimeoutStartSec"])
+    staleness = dict(_directives(units["nousergon-console-deploy.timer"], "Unit"))["X-DeadManStaleness"]
+    assert staleness.endswith("s") and int(staleness[:-1]) > timeout + 330

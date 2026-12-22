@@ -33,10 +33,10 @@ does not recur for any component added afterward (§9.8's real target case).
 from __future__ import annotations
 
 import dataclasses
+import os
 import subprocess
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any, cast
 
 from ..model.descriptor import Descriptor
@@ -82,6 +82,25 @@ def _git(repo_root: str, args: list[str]) -> str | None:
     return result.stdout
 
 
+def _tracked_entry(top: str, source_file: str) -> str | None:
+    """The loader's path as an entry of the repository at ``top``, or None.
+
+    The path is taken exactly as the loader returned it and made relative to
+    ``top`` lexically (``os.path.abspath`` and ``os.path.relpath`` follow no
+    link). Resolving it would date a row enrolled through a tracked symlink by
+    its target's older history. None — so §9.8 is unknown, never a date —
+    when the path is outside ``top`` or git does not track it as that entry,
+    including a path under a symlinked folder, which git refuses as "beyond a
+    symbolic link".
+    """
+    entry = os.path.relpath(os.path.abspath(source_file), top)
+    if entry == os.pardir or entry.startswith(os.pardir + os.sep):
+        return None
+    if _git(top, ["ls-files", "--error-unmatch", "--", entry]) is None:
+        return None
+    return entry
+
+
 def discover_recent_additions_detail(
     repo_root: str,
     reads: Sequence[RegistryRead],
@@ -122,6 +141,10 @@ def discover_recent_additions_detail(
     shallow = _git(repo_root, ["rev-parse", "--is-shallow-repository"])
     if shallow is not None and shallow.strip() == "true":
         return None
+    top = _git(repo_root, ["rev-parse", "--show-toplevel"])
+    if top is None:
+        return None
+    top = top.strip()
     now = now or datetime.now(timezone.utc)
     cutoff = now - timedelta(days=since_days)
     additions: dict[str, dict[str, str]] = {}
@@ -136,12 +159,11 @@ def discover_recent_additions_detail(
             if descriptor.source_file is None:
                 rows_unfiled += 1
                 continue
-            # The file the adapter read this row from, resolved as it read it
-            # (relative to the process). Never rebuilt from the id.
-            fpath = Path(descriptor.source_file).resolve()
-            log = _git(repo_root, [
-                "log", "--diff-filter=A", "--follow", "--format=%H%x09%aI", "--",
-                str(fpath),
+            entry = _tracked_entry(top, descriptor.source_file)
+            if entry is None:
+                continue  # not provably a tracked entry here — counted unknown
+            log = _git(top, [
+                "log", "--diff-filter=A", "--follow", "--format=%H%x09%aI", "--", entry,
             ])
             lines = [l for l in (log or "").strip().splitlines() if l]
             if not lines:
@@ -259,7 +281,8 @@ def compute_onboarding_cost(
             "reason": (
                 f"{untracked} of {detail['rows_seen']} registry row(s) read "
                 f"under {folders!r} have no git history at {repo_root!r}, "
-                "where the console reads them — so their addition date is "
+                "where the console reads them (untracked, outside the "
+                "repository, or behind a symlinked folder) — so their addition date is "
                 "unknown and §9.8 would measure part of the registry. Point "
                 "`repo_root` at the repository the registry is committed to, "
                 "or accept the number as uncomputable here"

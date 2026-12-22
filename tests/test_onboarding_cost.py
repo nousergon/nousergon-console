@@ -236,3 +236,32 @@ def test_a_registry_outside_the_git_repository_is_unknown(repo, tmp_path):
     result = compute_onboarding_cost(str(repo), _read(published), now=NOW)
     assert result["computable"] is False
     assert "have no git history" in result["reason"]
+
+
+def test_a_row_enrolled_through_a_tracked_symlink_is_dated_by_the_symlink(repo):
+    """An old standalone file, enrolled two days ago through a tracked
+    symlink in the registry folder. Following the link would date the row by
+    the target's 100-day-old history and miss the recent addition."""
+    (repo / "standalone").mkdir()
+    with open(repo / "standalone" / "alpha.yaml", "w") as fh:
+        yaml.safe_dump({"component_id": "alpha"}, fh)
+    _commit(repo, "a standalone file, not yet enrolled", NOW - timedelta(days=100))
+    (_reg(repo) / "alpha.yaml").symlink_to("../../standalone/alpha.yaml")
+    _commit(repo, "enrol alpha through a symlink", NOW - timedelta(days=2))
+    result = compute_onboarding_cost(str(repo), _read(_reg(repo)), now=NOW)
+    assert result["computable"] is True
+    assert [c["component_id"] for c in result["components"]] == ["alpha"]
+
+
+def test_a_symlinked_registry_folder_is_unknown_never_the_targets_date(repo):
+    """The folder itself is a link: its rows are not git entries of their
+    own, so the only honest answer is unknown, never the target's old date."""
+    (repo / "real.d").mkdir()
+    with open(repo / "real.d" / "comp-x.yaml", "w") as fh:
+        yaml.safe_dump({"component_id": "comp-x"}, fh)
+    _commit(repo, "rows in a real folder", NOW - timedelta(days=100))
+    (repo / "linked.d").symlink_to("real.d")
+    _commit(repo, "a symlinked registry folder", NOW - timedelta(days=2))
+    result = compute_onboarding_cost(str(repo), _read(repo / "linked.d"), now=NOW)
+    assert result["computable"] is False
+    assert result["count"] is None

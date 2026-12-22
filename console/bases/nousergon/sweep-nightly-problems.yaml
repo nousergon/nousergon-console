@@ -1,0 +1,24 @@
+name: sweep-nightly-problems
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/checks/sweep_nightly/
+  key_pattern: '^ops/checks/sweep_nightly/table\.json$'
+  kind: signal
+  records_path: problems
+  id_template: "sweep-nightly:problem:{code}"
+  as_of_field: generated_utc
+  state_field: state
+  state_default: unreported
+  question: On how many of the past 14 and 30 Pacific days did each recorded reason occur?
+  facets:
+    record: {value: sweep-nightly-problems}
+  fields:
+    code: {render: text}
+    nights_14d: {render: count}
+    nights_30d: {render: count}
+    last_seen: {render: text}
+    note: {render: text}
+    link: {render: link}

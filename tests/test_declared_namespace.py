@@ -93,8 +93,7 @@ def test_two_registries_sharing_a_name_collide_on_their_generated_page(tmp_path)
         {"name": "fleet", "adapter": "yaml-directory",
          "path": str(tmp_path / "fleet")},
     ]}
-    scopes = {c.scope for c in check(config)}
-    assert "registry" in scopes
+    assert [c.scope for c in check(config)] == ["config"]
 
 
 def test_every_collision_is_reported_not_just_the_first(tmp_path):

@@ -1,0 +1,93 @@
+pages:
+  crucible-trading:
+    product: crucible
+    title: "Crucible v2: a trading day, end to end"
+    section: trading
+    question: What did the Crucible v2 paper account trade, what does the broker say it holds, do our books agree, and what happens to anything that does not match?
+    range: 30d
+    links:
+      - title: Source documents (crucible/trader/ in the Crucible v2 store)
+        url: https://us-east-1.console.aws.amazon.com/s3/buckets/${crucible_bucket}?region=us-east-1&prefix=crucible/trader/
+      - title: The session and its orders (crucible-trader execution_shortfall.py)
+        url: https://github.com/nousergon/crucible-trader/blob/main/crucible_trader/execution_shortfall.py
+      - title: The daily reconciliation (crucible-trader reconciliation_job.py)
+        url: https://github.com/nousergon/crucible-trader/blob/main/crucible_trader/reconciliation_job.py
+      - title: Exception records and proposals (crucible-trader exception_proposal.py)
+        url: https://github.com/nousergon/crucible-trader/blob/main/crucible_trader/exception_proposal.py
+      - title: "Summary: a trading day (the demo dashboard)"
+        url: /page/crucible-trading-day
+      - title: "Next: the weekly run that picks the champion this account trades"
+        url: /page/crucible-weekly-run
+    sections:
+      - type: text
+        title: The flow on this page
+        body: |
+          Top to bottom: orders sent at ${order_time} to the paper account, what the broker holds, the ${reconcile_time} check of our books against it (planted mismatches must all be caught), and what happens to each mismatch.
+      - type: tiles
+        title: Latest session
+        empty: "No data yet: no crucible/trader/execution_shortfall/{day}.json has been written"
+        tiles:
+          - {label: Traded, field: traded_on, select: {facets: {crucible_trading: session}}, also: [{field: predictions_of, label: on predictions of}]}
+          - {label: Outcome, field: outcome, select: {facets: {crucible_trading: session}}}
+          - {label: Why, field: outcome_reason, select: {facets: {crucible_trading: session}}}
+          - {label: Orders sent, field: orders, select: {facets: {crucible_trading: session}}}
+          - {label: Orders filled, field: orders_filled, select: {facets: {crucible_trading: session}}}
+          - {label: Champion traded, field: champion, select: {facets: {crucible_trading: session}}}
+      - type: table
+        title: 1. Sessions, newest first
+        empty: "No data yet: no crucible/trader/execution_shortfall/{day}.json has been written"
+        select: {facets: {crucible_trading: session}}
+        fields: [traded_on, predictions_of, outcome, orders, orders_filled, notional_usd, shortfall_bps, champion]
+        limit: 30
+      - type: table
+        title: 1. Orders sent, with fill and shortfall against the decision price
+        empty: "Not yet produced: no session has sent an order (earlier sessions read no_orders)"
+        select: {facets: {crucible_trading: order}}
+        fields: [trading_day, symbol, side, quantity, decision_price, filled_quantity, fill_price, shortfall_bps, submitted_at_utc]
+        limit: 120
+      - type: table
+        title: 2. Positions the broker reports (shares per symbol, by statement day)
+        empty: "No data yet: no crucible/trader/broker_statements/{day}.json is readable as rows"
+        select: {facets: {crucible_trading: position}}
+        fields: [trading_day, symbol, shares, account_cash_usd, source]
+        limit: 60
+      - type: tiles
+        title: 3. Latest reconciliation
+        empty: "No data yet: no crucible/trader/reconciliation/{day}.json has been written"
+        tiles:
+          - {label: Trading day, field: trading_day, select: {facets: {crucible_trading: reconciliation}}}
+          - {label: Clean (no break at all), field: clean, select: {facets: {crucible_trading: reconciliation}}}
+          - {label: Positions matched, field: positions_matched, select: {facets: {crucible_trading: reconciliation}}}
+          - {label: Positions compared, field: positions_compared, select: {facets: {crucible_trading: reconciliation}}}
+          - {label: Cash residual, field: cash_residual_usd, select: {facets: {crucible_trading: reconciliation}}}
+          - {label: Control arm caught every planted break, field: control_arm_passed, select: {facets: {crucible_trading: reconciliation}}}
+      - type: table
+        title: 3. Reconciliations, newest first
+        empty: "No data yet: no crucible/trader/reconciliation/{day}.json has been written"
+        select: {facets: {crucible_trading: reconciliation}}
+        fields: [trading_day, clean, positions_matched, positions_compared, broker_cash_usd, expected_cash_usd, cash_residual_usd, control_arm_passed, breaks_planted, breaks_caught, void, headline]
+        limit: 30
+      - type: table
+        title: 3. Breaks found (what did not match, and on which side)
+        empty: "No data yet: no reconciliation has found a break"
+        select: {facets: {crucible_trading: break}}
+        fields: [trading_day, instrument, break_class, side, expected, actual, delta, detail]
+        limit: 60
+      - type: table
+        title: Did each job run? (the harness manifest for every session and reconciliation)
+        empty: "No data yet: no crucible/runs/trader.session or trader.reconcile manifest has been written"
+        select: {facets: {crucible_trading: job-run}}
+        fields: [job, ran_on, predictions_of, status, run_mode, finished, reason]
+        limit: 60
+      - type: table
+        title: 4. Exception records filed
+        empty: "Not yet produced: crucible/trader/exceptions/ has no records yet (the trader files one per break; first records 2026-11-03)"
+        select: {facets: {crucible_trading: exception}}
+        fields: [trading_day, exception_class, instrument, side, amount, amount_unit, from_void_run, exception_id]
+        limit: 60
+      - type: table
+        title: 5. What the desk would do (shadow proposals)
+        empty: "Not yet produced: crucible/trader/exception_proposals/ has no proposals yet (written beside each exception record; first proposals 2026-11-03)"
+        select: {facets: {crucible_trading: exception-proposal}}
+        fields: [trading_day, exception_class, nature, action, promotable, held, rule_id, rationale]
+        limit: 60

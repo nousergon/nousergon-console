@@ -1,0 +1,37 @@
+name: features
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/checks/nous-ergon-ops-feature-catalog/
+  kind: signal
+  question: Which features does Nous Ergon have, where are their runbooks, and which are missing a runbook or have one that is out of date?
+  key_pattern: "^ops/checks/nous-ergon-ops-feature-catalog/features\\.json$"
+  records_path: rows
+  id_template: "{id}"
+  label_template: "{title}"
+  as_of_field: generated_utc
+  state_field: state
+  state_map: {ok: HEALTHY, attention: DEGRADED}
+  evidence_template: "{row_url}"
+  facets:
+    pane: {value: features}
+    record: {value: feature}
+    product: {path: product}
+    lifecycle: {path: lifecycle}
+    owner: {path: owner}
+    status: {path: state}
+  fields:
+    title: {path: title, render: text}
+    product: {path: product, render: text}
+    lifecycle: {path: lifecycle, render: text}
+    users: {path: users, render: text}
+    summary: {path: summary, render: text}
+    gaps: {path: gaps, render: text}
+    runbooks: {path: runbooks, render: text}
+    runbook_count: {path: runbook_count, render: count, unit: runbooks, baseline: none}
+    oldest_verified: {path: oldest_verified, render: text}
+    components: {path: components, render: text}
+    first_runbook: {path: first_runbook_url, render: link}
+    row: {path: row_url, render: link}

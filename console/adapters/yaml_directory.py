@@ -37,6 +37,7 @@ here into descriptors.
 """
 from __future__ import annotations
 
+import os
 from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
@@ -57,12 +58,35 @@ from ..trading_calendar import TradingDayChecker
 #: anything is doing — that is an observation's job, and _state_rank encodes it.
 CLAIM_CLASS = ClaimClass.DECLARATION
 
+#: Config keys naming the registry this adapter reads, as paths into its
+#: config; `load_config` resolves a relative one against the config's own
+#: directory (`config.resolve_local_paths`), and `config check` reads it as
+#: this adapter does (`registry_errors`).
+REGISTRY_PATHS: tuple[tuple[str, ...], ...] = (("path",),)
+#: `path` may be a list of folders, read together as one registry.
+PATH_LISTS = True
+
 name = "registry"
 produces = ("component",)
 
 #: Config keys this adapter read before the shared loader fixed the field
 #: names. `config.validate_config` refuses them; `fetch` ignores them.
 RETIRED_KEYS = ("id_field", "alias_field")
+
+
+def registry_errors(path: str | list[str]) -> list[str]:
+    """Why the registry at `path` cannot be read, by the read `fetch` makes
+    (the shared loader over all its folders at once); `config check` calls it
+    (`config.registry_errors`). A folder that does not exist is left out: a
+    missing source is the serving build's FAILED source, a runtime fact."""
+    present = [Path(f) for f in folders({"path": path}) if os.path.exists(f)]
+    if not present:
+        return []
+    try:
+        _ = load(*present)
+    except RegistryError as error:
+        return list(error.problems)
+    return []
 
 
 def folders(config: Mapping[str, object]) -> list[str]:

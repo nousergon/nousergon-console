@@ -1,0 +1,10 @@
+actions:
+  org: nousergon
+  repo: alpha-engine-config
+  labels: ["gate:decision", "gate:operator"]
+  done_label: operator-done
+  agent_label: needs-agent
+  token_command: ["${github_token_helper}", "--token", "{repo}", "issues"]
+  write_token_command: ["${github_token_helper}", "--token", "{repo}", "issues-write"]
+  title: Your actions
+  done_text: Done — Claude checks it deployed and looks good, then closes it.

@@ -17,10 +17,9 @@ dependencies = [
     "markdown-it-py>=3.0,<5",
     # The one loader for component registries (`yaml-directory` reads through
     # it): every rule about which files a registry folder may hold and which
-    # ids may repeat lives there, not here. Hash-pinned so the archive cannot
-    # change under the pin.
-    # TODO(nousergon-lib#691): the first release that contains it.
-    "nousergon-lib @ https://github.com/nousergon/nousergon-lib/archive/d11c4b2616802344a9a2d6059a9ef2fd45acf3ef.tar.gz#sha256=7f449fa30a1be848e58fc378f1717adb022135d8c5453d6ead4a27ef95e2c38b",
+    # ids may repeat lives there, not here. Exact release: a newer loader is a
+    # deliberate bump, not a drift.
+    "nousergon-lib==0.124.286",
 ]
 
 [project.optional-dependencies]
@@ -46,7 +45,7 @@ include = ["console*"]
 # The emission schema is part of the PUBLIC product contract (console-policy.md
 # §2.6), not a build artifact — an installed console must be able to hand it to
 # an emitter that wants to validate against it.
-console = ["schemas/*.json", "static/*.css", "static/*.js", "static/vendor/*/*"]
+console = ["schemas/*.json", "static/*.css", "static/*.js", "static/vendor/*/*", "presets/*/*.yaml", "bases/*/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

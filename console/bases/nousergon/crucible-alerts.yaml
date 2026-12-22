@@ -1,0 +1,28 @@
+name: crucible-alerts
+kind: s3-records
+enabled: true
+produces: [incident]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/alerts/
+  kind: incident
+  question: What has Crucible v2 paged the operator about, and is any of it a drill?
+  key_pattern: "^crucible/alerts/(?P<day>\\d{4}-\\d{2}-\\d{2})/(?P<incident>[^/]+)\\.json$"
+  id_template: "crucible-alert:{day}:{incident}"
+  as_of_field: last_observed_utc
+  state_field: condition
+  window_days: 14
+  facets:
+    pane: {value: crucible-v2}
+    pipeline: {value: crucible-alerts}
+  fields:
+    condition: {path: condition, render: text}
+    trading_day: {path: trading_day, render: text}
+    cause_key: {path: cause_key, render: text}
+    synthetic: {path: synthetic, render: text}
+    sent: {path: sent}
+    destination: {path: destination, render: text}
+    observations: {path: observations, render: count, unit: observations, baseline: none}
+    first_observed_utc: {path: first_observed_utc, render: text}
+    last_observed_utc: {path: last_observed_utc, render: text}
+    rendered: {path: rendered, render: text}

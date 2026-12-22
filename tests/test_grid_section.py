@@ -114,7 +114,7 @@ def test_html_prints_every_value_and_a_dash_for_no_row():
     (dict(y="trading_day"), "must be different"),
     (dict(fields=["target_weight_pct", "ticker"]), "exactly one field"),
     (dict(sort="-target_weight_pct"), "does not apply to a grid"),
-    (dict(columns=0), "`columns` must be"),
+    (dict(columns=0), "columns: must be"),
 ])
 def test_bad_grids_fail_by_name(bad, why):
     with pytest.raises(pages.PagesConfigError, match=why):

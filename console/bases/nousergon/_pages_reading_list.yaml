@@ -1,0 +1,125 @@
+pages:
+  reading-list:
+    title: Reading, courses and videos
+    section: learning
+    question: What are the five things to read and the five courses, videos or podcast episodes to work through this week, why each one, and what is waiting in each backlog?
+    range: all
+    variables: [week, kind_of]
+    links:
+      - title: "Edit the objective, target roles, topics and reading pool (sources.yaml)"
+        url: https://github.com/nousergon/alpha-engine-config/edit/main/apps/reading-list/sources.yaml
+      - title: "Sources, topics, evergreen pool and selection rules (apps/reading-list/sources.yaml)"
+        url: https://github.com/nousergon/alpha-engine-config/blob/main/apps/reading-list/sources.yaml
+      - title: "Edit the courses, videos and podcasts sources and pool (watch.yaml)"
+        url: https://github.com/nousergon/alpha-engine-config/edit/main/apps/reading-list/watch.yaml
+      - title: The weekly job (reading-list.yml)
+        url: https://github.com/nousergon/alpha-engine-config/actions/workflows/reading-list.yml
+      - title: "Source (ops/reading-list/index.json)"
+        url: https://us-east-1.console.aws.amazon.com/s3/object/${research_bucket}?region=us-east-1&prefix=ops/reading-list/index.json
+    sections:
+      - type: table
+        title: What this list is for
+        empty: "No objective published yet: it appears after the next weekly run"
+        select: {kind: run, facets: {record: reading-profile}}
+        fields: [objective, edit]
+        limit: 1
+      - type: table
+        title: Roles it builds toward
+        empty: "No roles published yet"
+        select: {kind: run, facets: {record: reading-role}}
+        fields: [tier, role, topics]
+        limit: 20
+      - type: text
+        title: How the five are picked
+        body: >-
+          Each list's five picks balance relevance, popularity and recency, include at least one skill-building item, and draw from a backlog that keeps every item you have not ticked, so unread past picks can return.
+      - type: tiles
+        title: This week
+        empty: "No list yet: ops/reading-list/index.json has not been published"
+        tiles:
+          - {label: Week of, field: week, select: {kind: run, facets: {record: reading-summary}}}
+          - {label: New candidates this week, field: new_this_week, select: {kind: run, facets: {record: reading-summary}}}
+          - {label: Picks from the backlog, field: from_backlog, select: {kind: run, facets: {record: reading-summary}}, also: [{field: build_picks, label: build your chops}]}
+          - {label: Still unread from past weeks, field: still_unread, select: {kind: run, facets: {record: reading-summary}}, also: [{field: marked_done, label: ticked read}]}
+          - {label: Backlog, field: backlog_size, select: {kind: run, facets: {record: reading-summary}}, also: [{field: weeks_published, label: weeks published}]}
+          - {label: Sources answered, field: sources_ok, select: {kind: run, facets: {record: reading-summary}}, also: [{field: sources_failed, label: failed}, {field: failed_sources, label: which}, {field: notes, label: notes}]}
+      - type: table
+        title: This week's five
+        empty: "No list published yet"
+        select: {kind: run, facets: {record: reading-current}}
+        tick: {list: reading-list, key: item_id}
+        fields: [rank, title, note, kind, roles, source, why, link, discussion]
+        sort: rank
+        limit: 5
+      - type: table
+        title: Past weeks
+        empty: "No past week yet"
+        select: {kind: run, facets: {record: reading-history}}
+        tick: {list: reading-list, key: item_id}
+        fields: [week, rank, title, note, kind, roles, source, why, picked_weeks, link]
+        sort: -week
+        sortable: [week, kind, source]
+        limit: 200
+      - type: table
+        title: Backlog, best first
+        empty: "Backlog empty"
+        select: {kind: run, facets: {record: reading-backlog}}
+        tick: {list: reading-list, key: item_id}
+        fields: [score, title, kind, roles, source, topics, first_seen, picked_weeks, weeks_in_backlog, hf_upvotes, hn_points, link]
+        sort: -score
+        sortable: [score, kind, source, first_seen]
+        limit: 100
+      - type: table
+        title: Sources this week
+        empty: "No source status yet"
+        select: {kind: run, facets: {record: reading-source}}
+        fields: [name, items, error]
+        limit: 40
+      - type: report
+        title: This week's list as a document
+        feed: reading-list
+      - type: tiles
+        title: Courses, videos and podcasts this week
+        empty: "No courses, videos and podcasts list yet: ops/reading-list/watch/index.json has not been published"
+        tiles:
+          - {label: Week of, field: week, select: {kind: run, facets: {record: watch-summary}}}
+          - {label: New candidates this week, field: new_this_week, select: {kind: run, facets: {record: watch-summary}}}
+          - {label: Courses and talks, field: build_picks, select: {kind: run, facets: {record: watch-summary}}, also: [{field: from_backlog, label: from the backlog}]}
+          - {label: Still unwatched from past weeks, field: still_unread, select: {kind: run, facets: {record: watch-summary}}, also: [{field: marked_done, label: ticked watched}]}
+          - {label: Backlog, field: backlog_size, select: {kind: run, facets: {record: watch-summary}}, also: [{field: weeks_published, label: weeks published}]}
+          - {label: Sources answered, field: sources_ok, select: {kind: run, facets: {record: watch-summary}}, also: [{field: sources_failed, label: failed}, {field: failed_sources, label: which}, {field: notes, label: notes}]}
+      - type: table
+        title: This week's five courses, videos and podcasts
+        empty: "No courses, videos and podcasts list published yet"
+        select: {kind: run, facets: {record: watch-current}}
+        tick: {list: watch-list, key: item_id}
+        fields: [rank, title, note, kind, roles, source, why, link, discussion]
+        sort: rank
+        limit: 5
+      - type: table
+        title: Courses, videos and podcasts, past weeks
+        empty: "No past week yet"
+        select: {kind: run, facets: {record: watch-history}}
+        tick: {list: watch-list, key: item_id}
+        fields: [week, rank, title, note, kind, roles, source, why, picked_weeks, link]
+        sort: -week
+        sortable: [week, kind, source]
+        limit: 200
+      - type: table
+        title: Courses, videos and podcasts backlog, best first
+        empty: "Backlog empty"
+        select: {kind: run, facets: {record: watch-backlog}}
+        tick: {list: watch-list, key: item_id}
+        fields: [score, title, kind, roles, source, topics, first_seen, picked_weeks, weeks_in_backlog, hn_points, link]
+        sort: -score
+        sortable: [score, kind, source, first_seen]
+        limit: 100
+      - type: table
+        title: Courses, videos and podcasts sources this week
+        empty: "No source status yet"
+        select: {kind: run, facets: {record: watch-source}}
+        fields: [name, items, error]
+        limit: 40
+      - type: report
+        title: This week's courses and videos as a document
+        feed: watch-list

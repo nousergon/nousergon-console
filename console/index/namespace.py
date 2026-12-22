@@ -39,8 +39,10 @@ import dataclasses
 from typing import Any
 
 from ..adapters import yaml_directory
-from ..config import ADAPTERS, registry_entries, registry_folder_collisions, registry_name
+from ..config import (construct, registry_blocks, registry_errors, registry_folder_collisions,
+                      yaml_directory_sources)
 from ..model.envelope import AdapterStatus
+from ..refusal import describe as describe_refusal
 
 
 @dataclasses.dataclass(frozen=True)
@@ -74,7 +76,7 @@ class DeclaredNamespaceCollision(Exception):
     """Raised by `assert_unique`. Carries every collision, not just the first —
     a build error that reports one of four duplicates gets fixed four times."""
 
-    def __init__(self, collisions: list[Collision | RegistryProblem]) -> None:
+    def __init__(self, collisions: list[RegistryProblem]) -> None:
         self.collisions = collisions
         super().__init__(
             "declared namespace is not unique (console-policy.md §3.6):\n  "
@@ -82,61 +84,50 @@ class DeclaredNamespaceCollision(Exception):
         )
 
 
-def check(config: dict[str, Any]) -> list[Collision | RegistryProblem]:
+def unreadable(config: dict[str, Any]) -> list[str]:  # pyright: ignore[reportExplicitAny] - raw YAML
+    """Every row or document of a registry other than `yaml-directory` this
+    check could not read, naming the file. A `yaml-directory` registry's read
+    problems are `check`'s own findings, so they are not reported twice."""
+    return [error for reg in registry_blocks(config) if reg.get("path")
+            and reg.get("adapter") != "yaml-directory"
+            for error in registry_errors(str(reg.get("adapter")), str(reg["path"]))]
+
+
+def check(config: dict[str, Any]) -> list[RegistryProblem]:  # pyright: ignore[reportExplicitAny] - raw YAML
     """Every declared-namespace collision this configuration would serve.
 
-    Two scopes, checked separately because they fail differently:
+    Read off the build's own construction (`config.construct`), so the check
+    sees exactly the sources the index builds:
 
-    - `component` — one id or alias declared twice across ALL configured
-      `yaml-directory` registries, not per directory: two registries each
-      declaring one component is the case that shadows hardest, since the
-      losing row's whole declaration is invisible. The rule is the shared
-      loader's (`nousergon_lib.component_registry.load`), read through the
-      `yaml-directory` adapter over every registry folder at once, so this
-      check and the served read cannot disagree. Every line the read is
-      refused with is reported, a stray or unreadable file included.
-    - `registry folder` — one folder declared by two registry sources (or
-      twice in one). Each source would load it alone and pass, and the index
-      would serve every row twice.
-    - `registry` — two registries configured under one name. Their generated
-      index pages (§7) would share a slug, so one page renders and the other
-      silently does not exist.
+    - `config` — a configuration the build refuses outright, such as two
+      sources under one name (`config.repeated_names`, the one home for that
+      rule): their generated pages and index rows would share one slot.
+    - `registry folder` — one folder declared by two `yaml-directory` sources
+      (or twice in one). Each source would load it alone and pass, and the
+      index would serve every row twice.
+    - `component` — one id or alias declared twice across ALL `yaml-directory`
+      sources, not per directory: two registries each declaring one component
+      is the case that shadows hardest. The rule is the shared loader's
+      (`nousergon_lib.component_registry.load`), read through the adapter over
+      every folder at once, so this check and the served read cannot
+      disagree. Every line the read is refused with is reported, a stray or
+      unreadable file included.
     """
-    collisions: list[Collision | RegistryProblem] = []
-
-    # The one registry read: the adapter itself, over every yaml-directory
-    # folder at once, so ids repeated ACROSS registries are refused too. A
-    # folder that two sources declare is reported, never collapsed.
-    collisions.extend(
-        RegistryProblem(line, scope="registry folder")
-        for line in registry_folder_collisions(config)
-    )
-    paths = [
-        folder
-        for reg in registry_entries(config)
-        if ADAPTERS.get(str(reg.get("adapter"))) is yaml_directory
-        for folder in yaml_directory.folders(reg)
-    ]
+    try:
+        plan = construct(config)
+    except Exception as exc:  # noqa: BLE001 - whatever construction raises, the build raises
+        return [RegistryProblem(describe_refusal(exc), scope="config")]
+    found = [RegistryProblem(line, scope="registry folder")
+             for line in registry_folder_collisions(plan)]
+    paths = [f for source in yaml_directory_sources(plan) for f in yaml_directory.folders(source.cfg)]
     if paths:
         read = yaml_directory.fetch({"path": paths})
         if read.status is not AdapterStatus.OK:
-            collisions.extend(RegistryProblem(line) for line in read.unavailable)
-
-    names: dict[str, int] = {}
-    for ordinal, reg in enumerate(registry_entries(config), start=1):
-        name = registry_name(reg, ordinal)
-        names[name] = names.get(name, 0) + 1
-    for name, count in sorted(names.items()):
-        if count > 1:
-            collisions.append(
-                Collision(identifier=name, scope="registry",
-                          sources=tuple([name] * count))
-            )
-
-    return collisions
+            found.extend(RegistryProblem(line) for line in read.unavailable)
+    return found
 
 
-def assert_unique(config: dict[str, Any]) -> None:
+def assert_unique(config: dict[str, Any]) -> None:  # pyright: ignore[reportExplicitAny] - raw YAML
     """Raise `DeclaredNamespaceCollision` if this configuration declares any
     identifier twice. The build-failing half of §3.6."""
     collisions = check(config)

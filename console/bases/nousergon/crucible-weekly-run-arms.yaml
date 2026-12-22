@@ -1,0 +1,33 @@
+name: crucible-weekly-run-arms
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/report/
+  kind: signal
+  question: Over the same dates, how did each scored arm do beside its slot's champion this week?
+  key_pattern: "^crucible/report/(?P<day>\\d{4}-\\d{2}-\\d{2})/weekly_summary\\.json$"
+  records_path: "slots.*.arms"
+  group_field: slot
+  id_template: "crucible-weekly-arm:{day}:{arm_id}"
+  state_default: scored
+  as_of_field: arc.finished
+  cadence: saturday_sf
+  deadline: {weekday: sunday, hour_utc: 12}
+  window_days: 120
+  facets:
+    crucible_weekly: {value: arm}
+    week: {path: trading_day}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    slot: {path: slot, render: text}
+    arm_id: {path: arm_id, render: text}
+    is_champion: {path: is_champion, render: text}
+    control: {path: control, render: text}
+    window_start: {path: window_start, render: text}
+    window_end: {path: window_end, render: text}
+    n_dates: {path: n_dates, render: count, unit: dates, baseline: none}
+    arm_mean_score: {path: arm_mean_score, unit: score, baseline: none}
+    champion_mean_score: {path: champion_mean_score, unit: score, baseline: none}
+    diff_vs_champion: {path: diff_vs_champion, unit: score, baseline: none}

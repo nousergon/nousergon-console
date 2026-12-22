@@ -31,6 +31,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .drivers import SOURCE_PREFIX
 from .index.graph import Index
 from .model.envelope import ClaimClass
 from .search.resolve import search
@@ -132,7 +133,7 @@ def doctor(index: Index, identifier: str) -> Diagnosis:
         for failure in source.unavailable:
             if failure.startswith(f"{identifier}: "):
                 steps.append(Step(
-                    name=f"binding {source.name.removeprefix('driver:')}",
+                    name=f"binding {source.name.removeprefix(SOURCE_PREFIX)}",
                     ok=False,
                     detail=failure.removeprefix(f"{identifier}: "),
                     remedy=(

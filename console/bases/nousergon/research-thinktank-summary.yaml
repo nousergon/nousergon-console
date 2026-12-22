@@ -1,0 +1,21 @@
+name: research-thinktank-summary
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: thinktank/ratings/
+  kind: signal
+  question: When did the Think Tank last rate its coverage, for which trading day, and how many tickers does it rate?
+  key_pattern: "^thinktank/ratings/latest\\.json$"
+  id_template: "research-thinktank:ratings"
+  label_template: "Think Tank ratings"
+  as_of_field: updated_at
+  cadence: 1d
+  facets:
+    pane: {value: research}
+    research: {value: thinktank-ratings}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    updated_at: {path: updated_at, render: text}
+    tickers_rated: {path: rows, format: length, render: count, unit: tickers, baseline: none}

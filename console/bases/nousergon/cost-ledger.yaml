@@ -1,0 +1,44 @@
+name: cost-ledger
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/checks/cost_ledger/
+  key_pattern: '^ops/checks/cost_ledger/table\.json$'
+  kind: run
+  question: Is each cost line, and the whole fleet, inside its budget this month?
+  records_path: rows
+  id_template: "cost-ledger:{line_id}"
+  label_template: "{service}"
+  as_of_field: generated_utc
+  state_field: status
+  state_map:
+    over now: DEGRADED
+    going over: DEGRADED
+    no budget: DEGRADED
+    stale: FAILED
+    too early: HEALTHY
+    on track: HEALTHY
+    uncapped trial: HEALTHY
+  cadence: 26h
+  facets:
+    pane: {value: cost}
+    meter: {value: budget-line}
+    provider: {path: provider}
+  fields:
+    service: {path: service, render: text}
+    budget: {path: budget_usd, render: value, unit: usd, baseline: none}
+    mtd_usd: {path: mtd_usd, render: value, unit: usd, baseline: none}
+    mtd_trend: {path: mtd_trend, render: timeseries, unit: usd, baseline: none, of: budget}
+    forecast_usd: {path: forecast_usd, render: value, unit: usd, baseline: none}
+    day_usd: {path: day_usd, render: value, unit: usd, baseline: none}
+    daily_usd: {path: daily_usd, render: timeseries, unit: usd, baseline: none}
+    uncapped_until: {path: uncapped_until, render: text}
+    status: {path: status, render: text}
+    verdict: {path: verdict, render: text}
+    note: {path: note, render: text}
+    data_through: {path: data_through, render: text}
+    data_days: {path: data_days, render: count, unit: days, baseline: none}
+    rank: {path: rank, render: count, baseline: none}
+    as_of: {path: as_of, render: text}

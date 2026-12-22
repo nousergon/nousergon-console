@@ -1,0 +1,29 @@
+name: retros
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/checks/nous-ergon-ops-incident-aging/
+  kind: signal
+  question: Which incident retros exist, public and private, and where is each one written up?
+  key_pattern: "^ops/checks/nous-ergon-ops-incident-aging/retros\\.json$"
+  records_path: rows
+  id_template: "retro:{id}"
+  label_template: "{title}"
+  as_of_field: generated_utc
+  state_default: HEALTHY
+  evidence_template: "{url}"
+  facets:
+    pane: {value: retros}
+    visibility: {path: visibility}
+    severity: {path: severity}
+  fields:
+    date: {path: date, render: text}
+    severity: {path: severity, render: text}
+    visibility: {path: visibility, render: text}
+    title: {path: title, render: text}
+    domain: {path: domain, render: text}
+    summary: {path: summary, render: text}
+    url: {path: url, render: link}
+    other_version: {path: other_version_url, render: link}

@@ -1,0 +1,31 @@
+name: crucible-weekly-run-stages
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/report/
+  kind: signal
+  question: Which stages did this week's Crucible v2 arc run, did each succeed, fail or never run, and how long did each take?
+  key_pattern: "^crucible/report/(?P<day>\\d{4}-\\d{2}-\\d{2})/weekly_summary\\.json$"
+  records_path: stages
+  id_template: "crucible-weekly-stage:{manifest_key}"
+  state_field: status
+  as_of_field: finished
+  cadence: saturday_sf
+  deadline: {weekday: sunday, hour_utc: 12}
+  window_days: 120
+  facets:
+    crucible_weekly: {value: stage}
+    week: {path: trading_day}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    job: {path: job, render: text}
+    slot: {path: slot, render: text}
+    status: {path: status, render: text}
+    started: {path: started, render: text}
+    finished: {path: finished, render: text}
+    wall_seconds: {path: wall_seconds, render: duration, unit: s, baseline: none}
+    attempts: {path: attempts, render: count, unit: attempts, baseline: none}
+    llm_cost_usd: {path: llm_cost_usd, unit: usd, baseline: none}
+    manifest_key: {path: manifest_key, render: text}

@@ -566,3 +566,18 @@ def test_an_unread_query_still_answers_with_an_empty_series(monkeypatch):
     enumerator, reader = _default_pair(monkeypatch, fake)
     enumerator("AWS/Events", "Invocations", "RuleName")
     assert reader([_q("quiet", "h0i")], NOW - timedelta(days=30), NOW) == {"h0i": []}
+
+
+def test_an_unnamed_region_links_to_the_region_the_sdk_read(monkeypatch):
+    """A preset names no region; its evidence link must name the region the
+    SDK client actually read (`AWS_DEFAULT_REGION` included), not a second
+    reading of one environment variable that can disagree with it (#408 r2)."""
+    import types
+
+    fake = _FakeCloudWatch(metrics=[{"Dimensions": [{"Name": "FunctionName", "Value": "f"}]}],
+                           series={frozenset({("FunctionName", "f")}): [(NOW, 1.0)]})
+    fake.meta = types.SimpleNamespace(region_name="eu-west-2")
+    _default_pair(monkeypatch, fake)
+    monkeypatch.setattr(cw, "_CACHE", {})
+    result = cw.fetch({"_name": "region-probe"}, now=NOW)
+    assert result.entities[0].provenance.evidence.startswith("https://eu-west-2.console.")

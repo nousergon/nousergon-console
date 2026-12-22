@@ -1,0 +1,36 @@
+name: cost-usage-week
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/checks/cost_ledger/
+  key_pattern: '^ops/checks/cost_ledger/table\.json$'
+  kind: signal
+  question: How far through its week's allowance is each model, against where its backstop lets it be?
+  records_path: usage
+  id_template: "usage-week:{model}"
+  label_template: "{label}"
+  as_of_field: as_of
+  state_field: state
+  state_map:
+    under_backstop: HEALTHY
+    at_backstop: HEALTHY
+    unmeasured: UNREPORTED
+  cadence: 30m
+  facets:
+    pane: {value: cost}
+    meter: {value: usage-week}
+    model: {path: model}
+  fields:
+    model: {path: label, render: text}
+    status: {path: status_text, render: text}
+    last_read: {path: last_read, render: text}
+    usage_reached: {path: used_pct, render: timeseries, unit: pct, baseline: none}
+    backstop: {path: backstop_pct, render: timeseries, unit: pct, baseline: none}
+    even_pace: {path: pace_pct, render: timeseries, unit: pct, baseline: none}
+    meter_pct: {path: meter_pct, render: value, unit: pct, baseline: none}
+    backstop_now_pct: {path: backstop_now_pct, render: value, unit: pct, baseline: none}
+    pace_now_pct: {path: pace_now_pct, render: value, unit: pct, baseline: none}
+    room_pct: {path: room_pct, render: value, unit: pct, baseline: none}
+    week_resets: {path: week_resets, render: text}

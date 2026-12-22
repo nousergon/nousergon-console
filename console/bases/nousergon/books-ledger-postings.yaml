@@ -1,0 +1,30 @@
+name: books-ledger-postings
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/trader/ledger/reconciliation/
+  kind: signal
+  question: Which postings moved each account on the day, and what did each leave it at?
+  key_pattern: "^crucible/trader/ledger/reconciliation/(?P<tenant>[a-z0-9][a-z0-9-]*)/views/(?P<day>\\d{4}-\\d{2}-\\d{2})\\.json$"
+  records_path: postings
+  id_template: "books:posting@{entry_id}:{ledger_account}"
+  state_field: kind
+  facets:
+    pane: {value: back-office}
+    books: {value: posting}
+    books_day: {path: trading_day}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    kind: {path: kind, render: text}
+    event: {path: event_ref, render: text}
+    account: {path: ledger_account, render: text}
+    amount_usd: {path: amount_cents, format: cents, unit: USD, baseline: none}
+    shares: {path: quantity, render: count, unit: shares, baseline: none}
+    balance_after_usd: {path: running_balance_cents, format: cents, unit: USD, baseline: none}
+    shares_after: {path: running_quantity, render: count, unit: shares, baseline: none}
+    source: {path: source, render: text}
+    source_document: {path: source_key, render: text}
+    entry: {path: entry_page, render: link}
+    decision: {path: decision_id, render: text}

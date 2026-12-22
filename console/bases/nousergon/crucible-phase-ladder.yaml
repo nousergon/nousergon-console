@@ -1,0 +1,29 @@
+name: crucible-phase-ladder
+kind: s3-records
+enabled: true
+produces: [decision]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/gates/
+  kind: decision
+  question: Which v2 phase is the rebuild on, is its gate met, is any out of order?
+  key_pattern: "crucible/gates/ladder\\.json$"
+  records_path: phases
+  id_template: "{decision_id}"
+  as_of_field: generated_utc
+  state_field: console_state
+  label_template: "Phase {number}: {title}"
+  facets:
+    pane: {value: crucible-v2}
+    crucible_ladder: {value: phase}
+  fields:
+    title: {path: title, render: text}
+    phase_number: {path: number, render: text}
+    ladder_state: {path: state}
+    current_phase: {path: current_phase, render: text}
+    phases_met: {path: phases_met, render: count, unit: phases, baseline: none, of: phases_total}
+    phases_total: {path: phases_total, render: count, unit: phases, baseline: none}
+    clauses_met: {path: clauses_met, render: count}
+    clauses_total: {path: clauses_total, render: count}
+    read_on: {path: read_on}
+    detail: {path: detail}

@@ -1,0 +1,34 @@
+name: crucible-weekly-run-slots
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/report/
+  kind: signal
+  question: For each Crucible v2 slot this week, who is champion, how many challengers were scored, and what was decided?
+  key_pattern: "^crucible/report/(?P<day>\\d{4}-\\d{2}-\\d{2})/weekly_summary\\.json$"
+  records_path: "slots.*"
+  group_field: slot
+  id_template: "crucible-weekly-slot:{day}:{slot}"
+  state_field: decision_status
+  state_default: no-decision-status
+  as_of_field: arc.finished
+  cadence: saturday_sf
+  deadline: {weekday: sunday, hour_utc: 12}
+  window_days: 120
+  facets:
+    crucible_weekly: {value: slot}
+    week: {path: trading_day}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    slot: {path: slot, render: text}
+    present: {path: present, render: text}
+    champion: {path: champion, render: text}
+    benchmark: {path: benchmark, render: text}
+    challengers_scored: {path: challengers_scored, render: count, unit: arms, baseline: none}
+    controls_scored: {path: controls_scored, render: count, unit: arms, baseline: none}
+    decision_status: {path: decision_status, render: text}
+    pointer_moved: {path: pointer_moved, render: text}
+    decision_reason: {path: decision_reason, render: text}
+    cycle_key: {path: cycle_key, render: text}

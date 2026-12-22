@@ -1,0 +1,32 @@
+name: cost-ledger-health
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/checks/cost_ledger/
+  key_pattern: '^ops/checks/cost_ledger/health\.json$'
+  kind: run
+  question: Is every cost line fresh, and do the AWS lines agree with AWS's own bill?
+  id_template: "cost-ledger:health"
+  label_template: "Costs page health"
+  as_of_field: generated_utc
+  state_field: status
+  state_map: {ok: HEALTHY, attention: DEGRADED, error: FAILED}
+  cadence: 30m
+  facets:
+    pane: {value: cost}
+    meter: {value: ledger-health}
+  fields:
+    headline: {path: headline, render: text}
+    last_refresh: {path: last_refresh, render: text}
+    summary_read: {path: summary_read, render: text}
+    stale_sources: {path: stale_sources, render: count, unit: lines, baseline: none}
+    stale_lines: {path: stale_lines, render: text}
+    reconciliation: {path: reconciliation, render: text}
+    reconciliation_text: {path: reconciliation_text, render: text}
+    last_graded: {path: last_graded, render: text}
+    aws_ledger_usd: {path: aws_ledger_usd, render: value, unit: usd, baseline: none}
+    aws_reference_usd: {path: aws_reference_usd, render: value, unit: usd, baseline: none}
+    aws_gap_usd: {path: aws_gap_usd, render: value, unit: usd, baseline: none}
+    providers_text: {path: providers_text, render: text}

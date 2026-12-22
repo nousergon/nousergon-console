@@ -1,0 +1,384 @@
+pages:
+  fleet-flow:
+    title: Evening sweep
+    section: operating model
+    question: What did each sweep day deliver per point of model usage? Each day starts at 19:00 Pacific. Missing measurements show a dash. See Coverage gaps for the source.
+    range: all
+    links:
+      - title: Nightly ledger export
+        url: https://us-east-1.console.aws.amazon.com/s3/object/${research_bucket}?region=us-east-1&prefix=ops/checks/sweep_nightly/table.json
+      - title: Red lines and policy library
+        url: /page/fleet-red-lines
+    sections:
+      - type: table
+        title: Nightly results
+        plain: true
+        sticky_first_column: true
+        empty: "No data yet. The nightly ledger export has no day rows."
+        select: {kind: signal, facets: {record: sweep-nightly-table}}
+        sort: -day
+        limit: 500
+        fields:
+          - {field: day, label: "Date"}
+          - {field: status, label: "Day status"}
+          - {field: planned, label: "Planned"}
+          - {field: started, label: "Started"}
+          - {field: completed, label: "Completed"}
+          - {field: usage_pct, label: "Total usage (summed points)"}
+          - {field: completed_per_pct, label: "Completed per usage point"}
+          - {field: started_per_pct, label: "Started per usage point"}
+          - {field: planned_per_pct, label: "Planned per usage point"}
+          - {field: problem_count, label: "Problems"}
+          - {field: publication_state, label: "Export state"}
+          - {field: generated_utc, label: "Export written (UTC)"}
+          - {field: day_start, label: "Day start (UTC)"}
+          - {field: claude_reached_at, label: "Claude backstop reached (UTC)"}
+          - {field: codex_reached_at, label: "Codex backstop reached (UTC)"}
+          - {field: deepseek_reached_at, label: "DeepSeek backstop reached (UTC)"}
+          - {field: cursor_reached_at, label: "Cursor backstop reached (UTC)"}
+          - {field: gemini_reached_at, label: "Gemini backstop reached (UTC)"}
+          - {field: written_at, label: "Row written (UTC)"}
+          - {field: open_prs_start, label: "Open PRs start"}
+          - {field: open_prs_end, label: "Open PRs end"}
+          - {field: open_issues_start, label: "Open issues start"}
+          - {field: open_issues_end, label: "Open issues end"}
+          - {field: open_prs_limit, label: "Open PRs limit"}
+          - {field: open_prs_drafts_start, label: "Open PRs drafts start"}
+          - {field: open_prs_drafts_end, label: "Open PRs drafts end"}
+          - {field: open_counts_start_utc, label: "Open counts recorded at start (UTC)"}
+          - {field: open_counts_end_utc, label: "Open counts recorded at end (UTC)"}
+          - {field: open_prs_limit_check, label: "Open PRs limit check"}
+          - {field: open_prs_limit_note, label: "Open PRs limit note"}
+          - {field: open_prs_by_route_start, label: "Open PRs by route start"}
+          - {field: open_prs_by_route_end, label: "Open PRs by route end"}
+          - {field: open_prs_by_repo_end, label: "Open PRs by repo end"}
+          - {field: open_issues_by_repo_end, label: "Open issues by repo end"}
+          - {field: open_counts_unreadable_start, label: "Open counts unreadable start"}
+          - {field: open_counts_unreadable_end, label: "Open counts unreadable end"}
+          - {field: open_counts_state, label: "Open counts state"}
+          - {field: open_counts_notes, label: "Open counts notes"}
+          - {field: issues_opened, label: "Issues opened"}
+          - {field: issues_closed_landed, label: "Issues closed landed"}
+          - {field: issues_closed_parked, label: "Issues closed parked"}
+          - {field: issues_closed_other, label: "Issues closed other"}
+          - {field: issues_net_change, label: "Open issues net change", signed: true}
+          - {field: errors_console_start, label: "Console errors open at start"}
+          - {field: errors_console_end, label: "Console errors open at end"}
+          - {field: errors_telegram_start, label: "Telegram errors open at start"}
+          - {field: errors_telegram_end, label: "Telegram errors open at end"}
+          - {field: errors_email_start, label: "Email errors open at start"}
+          - {field: errors_email_end, label: "Email errors open at end"}
+          - {field: gha_utc_day, label: "GHA minutes day (UTC)"}
+          - {field: gha_billed_minutes, label: "GHA billed minutes"}
+          - {field: gha_job_minutes, label: "GHA job-minutes"}
+          - {field: gha_top_workflows, label: "GHA top three workflows"}
+          - {field: merged_prs_total, label: "PRs merged"}
+          - {field: merged_prs_by_repo, label: "PRs merged per repository"}
+          - {field: planned_completed, label: "Planned completed"}
+          - {field: planned_awaiting_merge, label: "Planned awaiting merge"}
+          - {field: planned_not_completed, label: "Planned not completed"}
+          - {field: pulled_in_started, label: "Pulled in started"}
+          - {field: pulled_in_completed, label: "Pulled in completed"}
+          - {field: plan_completed_at, label: "Plan completed (UTC)"}
+          - {field: all_at_backstop_at, label: "All models at backstop (UTC)"}
+          - {field: models_short, label: "Models short of backstop"}
+          - {field: claude_usage_start_pct, label: "Claude start usage (%)"}
+          - {field: claude_usage_end_pct, label: "Claude end usage (%)"}
+          - {field: claude_usage_pct, label: "Claude Usage this day (%)"}
+          - {field: claude_computed_backstop_pct, label: "Claude computed backstop (%)"}
+          - {field: claude_effective_backstop_pct, label: "Claude effective stop (%)"}
+          - {field: claude_stop_basis, label: "Claude effective stop basis"}
+          - {field: claude_reached_backstop, label: "Claude reached backstop"}
+          - {field: claude_short_of_backstop_pct, label: "Claude short of backstop (points)"}
+          - {field: claude_stop_reason, label: "Claude stop reason"}
+          - {field: codex_usage_start_pct, label: "Codex start usage (%)"}
+          - {field: codex_usage_end_pct, label: "Codex end usage (%)"}
+          - {field: codex_usage_pct, label: "Codex Usage this day (%)"}
+          - {field: codex_computed_backstop_pct, label: "Codex computed backstop (%)"}
+          - {field: codex_effective_backstop_pct, label: "Codex effective stop (%)"}
+          - {field: codex_stop_basis, label: "Codex effective stop basis"}
+          - {field: codex_reached_backstop, label: "Codex reached backstop"}
+          - {field: codex_short_of_backstop_pct, label: "Codex short of backstop (points)"}
+          - {field: codex_stop_reason, label: "Codex stop reason"}
+          - {field: deepseek_usage_start_pct, label: "DeepSeek start usage (%)"}
+          - {field: deepseek_usage_end_pct, label: "DeepSeek end usage (%)"}
+          - {field: deepseek_usage_pct, label: "DeepSeek Usage this day (%)"}
+          - {field: deepseek_computed_backstop_pct, label: "DeepSeek computed backstop (%)"}
+          - {field: deepseek_effective_backstop_pct, label: "DeepSeek effective stop (%)"}
+          - {field: deepseek_stop_basis, label: "DeepSeek effective stop basis"}
+          - {field: deepseek_reached_backstop, label: "DeepSeek reached backstop"}
+          - {field: deepseek_short_of_backstop_pct, label: "DeepSeek short of backstop (points)"}
+          - {field: deepseek_stop_reason, label: "DeepSeek stop reason"}
+          - {field: cursor_usage_start_pct, label: "Cursor start usage (%)"}
+          - {field: cursor_usage_end_pct, label: "Cursor end usage (%)"}
+          - {field: cursor_usage_pct, label: "Cursor Usage this day (%)"}
+          - {field: cursor_computed_backstop_pct, label: "Cursor computed backstop (%)"}
+          - {field: cursor_effective_backstop_pct, label: "Cursor effective stop (%)"}
+          - {field: cursor_stop_basis, label: "Cursor effective stop basis"}
+          - {field: cursor_reached_backstop, label: "Cursor reached backstop"}
+          - {field: cursor_short_of_backstop_pct, label: "Cursor short of backstop (points)"}
+          - {field: cursor_stop_reason, label: "Cursor stop reason"}
+          - {field: gemini_usage_start_pct, label: "Gemini start usage (%)"}
+          - {field: gemini_usage_end_pct, label: "Gemini end usage (%)"}
+          - {field: gemini_usage_pct, label: "Gemini Usage this day (%)"}
+          - {field: gemini_computed_backstop_pct, label: "Gemini computed backstop (%)"}
+          - {field: gemini_effective_backstop_pct, label: "Gemini effective stop (%)"}
+          - {field: gemini_stop_basis, label: "Gemini effective stop basis"}
+          - {field: gemini_reached_backstop, label: "Gemini reached backstop"}
+          - {field: gemini_short_of_backstop_pct, label: "Gemini short of backstop (points)"}
+          - {field: gemini_stop_reason, label: "Gemini stop reason"}
+          - {field: total_note, label: "Total usage coverage"}
+          - {field: claude_completed_per_pct, label: "Claude completed per usage point"}
+          - {field: claude_started_per_pct, label: "Claude started per usage point"}
+          - {field: claude_planned_per_pct, label: "Claude planned per usage point"}
+          - {field: codex_completed_per_pct, label: "Codex completed per usage point"}
+          - {field: codex_started_per_pct, label: "Codex started per usage point"}
+          - {field: codex_planned_per_pct, label: "Codex planned per usage point"}
+          - {field: deepseek_completed_per_pct, label: "DeepSeek completed per usage point"}
+          - {field: deepseek_started_per_pct, label: "DeepSeek started per usage point"}
+          - {field: deepseek_planned_per_pct, label: "DeepSeek planned per usage point"}
+          - {field: cursor_completed_per_pct, label: "Cursor completed per usage point"}
+          - {field: cursor_started_per_pct, label: "Cursor started per usage point"}
+          - {field: cursor_planned_per_pct, label: "Cursor planned per usage point"}
+          - {field: gemini_completed_per_pct, label: "Gemini completed per usage point"}
+          - {field: gemini_started_per_pct, label: "Gemini started per usage point"}
+          - {field: gemini_planned_per_pct, label: "Gemini planned per usage point"}
+          - {field: cost_usd, label: "Total cost ($)"}
+          - {field: completed_per_usd, label: "Completed per dollar"}
+          - {field: started_per_usd, label: "Started per dollar"}
+          - {field: planned_per_usd, label: "Planned per dollar"}
+          - {field: claude_cost_usd, label: "Claude Cost ($)"}
+          - {field: claude_completed_per_usd, label: "Claude completed per dollar"}
+          - {field: claude_started_per_usd, label: "Claude started per dollar"}
+          - {field: claude_planned_per_usd, label: "Claude planned per dollar"}
+          - {field: codex_cost_usd, label: "Codex Cost ($)"}
+          - {field: codex_completed_per_usd, label: "Codex completed per dollar"}
+          - {field: codex_started_per_usd, label: "Codex started per dollar"}
+          - {field: codex_planned_per_usd, label: "Codex planned per dollar"}
+          - {field: deepseek_cost_usd, label: "DeepSeek Cost ($)"}
+          - {field: deepseek_completed_per_usd, label: "DeepSeek completed per dollar"}
+          - {field: deepseek_started_per_usd, label: "DeepSeek started per dollar"}
+          - {field: deepseek_planned_per_usd, label: "DeepSeek planned per dollar"}
+          - {field: cursor_cost_usd, label: "Cursor Cost ($)"}
+          - {field: cursor_completed_per_usd, label: "Cursor completed per dollar"}
+          - {field: cursor_started_per_usd, label: "Cursor started per dollar"}
+          - {field: cursor_planned_per_usd, label: "Cursor planned per dollar"}
+          - {field: gemini_cost_usd, label: "Gemini Cost ($)"}
+          - {field: gemini_completed_per_usd, label: "Gemini completed per dollar"}
+          - {field: gemini_started_per_usd, label: "Gemini started per dollar"}
+          - {field: gemini_planned_per_usd, label: "Gemini planned per dollar"}
+          - {field: claude_tokens_in, label: "Claude input tokens"}
+          - {field: claude_tokens_out, label: "Claude output tokens"}
+          - {field: claude_tokens_cached, label: "Claude cached tokens"}
+          - {field: claude_tokens_total, label: "Claude total tokens"}
+          - {field: claude_completed_per_million_tokens, label: "Claude completed per million tokens"}
+          - {field: codex_tokens_in, label: "Codex input tokens"}
+          - {field: codex_tokens_out, label: "Codex output tokens"}
+          - {field: codex_tokens_cached, label: "Codex cached tokens"}
+          - {field: codex_tokens_total, label: "Codex total tokens"}
+          - {field: codex_completed_per_million_tokens, label: "Codex completed per million tokens"}
+          - {field: deepseek_tokens_in, label: "DeepSeek input tokens"}
+          - {field: deepseek_tokens_out, label: "DeepSeek output tokens"}
+          - {field: deepseek_tokens_cached, label: "DeepSeek cached tokens"}
+          - {field: deepseek_tokens_total, label: "DeepSeek total tokens"}
+          - {field: deepseek_completed_per_million_tokens, label: "DeepSeek completed per million tokens"}
+          - {field: cursor_tokens_in, label: "Cursor input tokens"}
+          - {field: cursor_tokens_out, label: "Cursor output tokens"}
+          - {field: cursor_tokens_cached, label: "Cursor cached tokens"}
+          - {field: cursor_tokens_total, label: "Cursor total tokens"}
+          - {field: cursor_completed_per_million_tokens, label: "Cursor completed per million tokens"}
+          - {field: gemini_tokens_in, label: "Gemini input tokens"}
+          - {field: gemini_tokens_out, label: "Gemini output tokens"}
+          - {field: gemini_tokens_cached, label: "Gemini cached tokens"}
+          - {field: gemini_tokens_total, label: "Gemini total tokens"}
+          - {field: gemini_completed_per_million_tokens, label: "Gemini completed per million tokens"}
+          - {field: tokens_total_all, label: "Recorded tokens, total"}
+          - {field: tokens_models_reporting, label: "Models reporting tokens"}
+          - {field: completed_per_million_tokens, label: "Completed per million tokens"}
+          - {field: feature_total, label: "Feature total"}
+          - {field: bug_total, label: "Bug total"}
+          - {field: other_total, label: "Other total"}
+          - {field: feature_high, label: "Feature high"}
+          - {field: feature_medium, label: "Feature medium"}
+          - {field: feature_low, label: "Feature low"}
+          - {field: feature_unlabelled, label: "Feature unlabelled"}
+          - {field: bug_high, label: "Bug high"}
+          - {field: bug_medium, label: "Bug medium"}
+          - {field: bug_low, label: "Bug low"}
+          - {field: bug_unlabelled, label: "Bug unlabelled"}
+          - {field: claude_planned, label: "Claude planned"}
+          - {field: claude_started, label: "Claude started"}
+          - {field: claude_drafted, label: "Claude drafted"}
+          - {field: claude_completed, label: "Claude completed"}
+          - {field: claude_reviews, label: "Claude reviews"}
+          - {field: claude_rejects, label: "Claude rejects"}
+          - {field: claude_passes_with_edits, label: "Claude passes with edits"}
+          - {field: claude_median_minutes, label: "Claude median minutes per item"}
+          - {field: claude_completed_share_pct, label: "Claude share of completed (%)"}
+          - {field: codex_planned, label: "Codex planned"}
+          - {field: codex_started, label: "Codex started"}
+          - {field: codex_drafted, label: "Codex drafted"}
+          - {field: codex_completed, label: "Codex completed"}
+          - {field: codex_reviews, label: "Codex reviews"}
+          - {field: codex_rejects, label: "Codex rejects"}
+          - {field: codex_passes_with_edits, label: "Codex passes with edits"}
+          - {field: codex_median_minutes, label: "Codex median minutes per item"}
+          - {field: codex_completed_share_pct, label: "Codex share of completed (%)"}
+          - {field: deepseek_planned, label: "DeepSeek planned"}
+          - {field: deepseek_started, label: "DeepSeek started"}
+          - {field: deepseek_drafted, label: "DeepSeek drafted"}
+          - {field: deepseek_completed, label: "DeepSeek completed"}
+          - {field: deepseek_reviews, label: "DeepSeek reviews"}
+          - {field: deepseek_rejects, label: "DeepSeek rejects"}
+          - {field: deepseek_passes_with_edits, label: "DeepSeek passes with edits"}
+          - {field: deepseek_median_minutes, label: "DeepSeek median minutes per item"}
+          - {field: deepseek_completed_share_pct, label: "DeepSeek share of completed (%)"}
+          - {field: cursor_planned, label: "Cursor planned"}
+          - {field: cursor_started, label: "Cursor started"}
+          - {field: cursor_drafted, label: "Cursor drafted"}
+          - {field: cursor_completed, label: "Cursor completed"}
+          - {field: cursor_reviews, label: "Cursor reviews"}
+          - {field: cursor_rejects, label: "Cursor rejects"}
+          - {field: cursor_passes_with_edits, label: "Cursor passes with edits"}
+          - {field: cursor_median_minutes, label: "Cursor median minutes per item"}
+          - {field: cursor_completed_share_pct, label: "Cursor share of completed (%)"}
+          - {field: gemini_planned, label: "Gemini planned"}
+          - {field: gemini_started, label: "Gemini started"}
+          - {field: gemini_drafted, label: "Gemini drafted"}
+          - {field: gemini_completed, label: "Gemini completed"}
+          - {field: gemini_reviews, label: "Gemini reviews"}
+          - {field: gemini_rejects, label: "Gemini rejects"}
+          - {field: gemini_passes_with_edits, label: "Gemini passes with edits"}
+          - {field: gemini_median_minutes, label: "Gemini median minutes per item"}
+          - {field: gemini_completed_share_pct, label: "Gemini share of completed (%)"}
+          - {field: lane_claude_author_items, label: "Claude items authored (legacy)"}
+          - {field: lane_codex_author_items, label: "Codex items authored (legacy)"}
+          - {field: lane_claude_validator_items, label: "Claude items validated (legacy)"}
+          - {field: lane_codex_validator_items, label: "Codex items validated (legacy)"}
+          - {field: claude_validator_reject, label: "Claude validator reject"}
+          - {field: codex_validator_reject, label: "Codex validator reject"}
+          - {field: claude_validator_pass_edits, label: "Claude validator pass edits"}
+          - {field: claude_throughput, label: "Claude items passed (legacy)"}
+          - {field: codex_throughput, label: "Codex items passed (legacy)"}
+          - {field: deepseek_throughput, label: "DeepSeek items passed (legacy)"}
+          - {field: cursor_throughput, label: "Cursor items passed (legacy)"}
+          - {field: claude_validations, label: "Claude verdicts given (legacy)"}
+          - {field: codex_validations, label: "Codex verdicts given (legacy)"}
+          - {field: committed_planned, label: "Committed planned"}
+          - {field: committed_done, label: "Committed done"}
+          - {field: priority_prs, label: "Priority PRs"}
+          - {field: upkeep_prs, label: "Upkeep PRs"}
+          - {field: filler_prs, label: "Filler PRs"}
+          - {field: drafts_unvalidated, label: "Drafts unvalidated"}
+          - {field: lane_claude_author_median_min, label: "Claude median minutes authored (legacy)"}
+          - {field: lane_codex_author_median_min, label: "Codex median minutes authored (legacy)"}
+          - {field: plan_points, label: "Claude meter points used (legacy)"}
+          - {field: cap_points, label: "Claude cap points (legacy)"}
+          - {field: claude_share_pct, label: "Claude share of passed (%) (legacy)"}
+          - {field: codex_share_pct, label: "Codex share of passed (%) (legacy)"}
+          - {field: deepseek_share_pct, label: "DeepSeek share of passed (%) (legacy)"}
+          - {field: cursor_share_pct, label: "Cursor share of passed (%) (legacy)"}
+          - {field: claude_throughput_per_usd, label: "Claude passed per dollar (legacy)"}
+          - {field: codex_throughput_per_usd, label: "Codex passed per dollar (legacy)"}
+          - {field: deepseek_throughput_per_usd, label: "DeepSeek passed per dollar (legacy)"}
+          - {field: cursor_throughput_per_usd, label: "Cursor passed per dollar (legacy)"}
+          - {field: committed_delivered_pct, label: "Committed delivered (%)"}
+          - {field: claude_line_used_pct, label: "Claude line used (%)"}
+          - {field: codex_line_used_pct, label: "Codex line used (%)"}
+          - {field: claude_points_used, label: "Claude points used"}
+          - {field: claude_room_points, label: "Claude room points"}
+          - {field: codex_points_used, label: "Codex points used"}
+          - {field: codex_room_points, label: "Codex room points"}
+          - {field: prs_per_claude_point, label: "PRs merged per Claude point (legacy)"}
+          - {field: priority_share_pct, label: "Priority share (%)"}
+          - {field: codex_queue_points, label: "Codex queue points"}
+          - {field: codex_points_left, label: "Codex points left"}
+          - {field: problems, label: "Problem codes and evidence"}
+          - {field: gaps, label: "Coverage gaps"}
+        sortable: [
+          day, status, planned, started, completed, usage_pct, completed_per_pct, started_per_pct,
+          planned_per_pct, problem_count, publication_state, generated_utc, day_start,
+          claude_reached_at, codex_reached_at, deepseek_reached_at, cursor_reached_at,
+          gemini_reached_at, written_at, open_prs_start, open_prs_end, open_issues_start,
+          open_issues_end, open_prs_limit, open_prs_drafts_start, open_prs_drafts_end,
+          open_counts_start_utc, open_counts_end_utc, open_prs_limit_check, open_prs_limit_note,
+          open_prs_by_route_start, open_prs_by_route_end, open_prs_by_repo_end, open_issues_by_repo_end,
+          open_counts_unreadable_start, open_counts_unreadable_end, open_counts_state,
+          open_counts_notes, issues_opened, issues_closed_landed, issues_closed_parked,
+          issues_closed_other, issues_net_change, errors_console_start, errors_console_end, errors_telegram_start,
+          errors_telegram_end, errors_email_start, errors_email_end, gha_utc_day, gha_billed_minutes,
+          gha_job_minutes, gha_top_workflows, merged_prs_total, merged_prs_by_repo, planned_completed, planned_awaiting_merge,
+          planned_not_completed, pulled_in_started, pulled_in_completed, plan_completed_at,
+          all_at_backstop_at, models_short, claude_usage_start_pct, claude_usage_end_pct,
+          claude_usage_pct, claude_computed_backstop_pct, claude_effective_backstop_pct,
+          claude_stop_basis, claude_reached_backstop, claude_short_of_backstop_pct, claude_stop_reason,
+          codex_usage_start_pct, codex_usage_end_pct, codex_usage_pct, codex_computed_backstop_pct,
+          codex_effective_backstop_pct, codex_stop_basis, codex_reached_backstop,
+          codex_short_of_backstop_pct, codex_stop_reason, deepseek_usage_start_pct,
+          deepseek_usage_end_pct, deepseek_usage_pct, deepseek_computed_backstop_pct,
+          deepseek_effective_backstop_pct, deepseek_stop_basis, deepseek_reached_backstop,
+          deepseek_short_of_backstop_pct, deepseek_stop_reason, cursor_usage_start_pct,
+          cursor_usage_end_pct, cursor_usage_pct, cursor_computed_backstop_pct,
+          cursor_effective_backstop_pct, cursor_stop_basis, cursor_reached_backstop,
+          cursor_short_of_backstop_pct, cursor_stop_reason, gemini_usage_start_pct,
+          gemini_usage_end_pct, gemini_usage_pct, gemini_computed_backstop_pct,
+          gemini_effective_backstop_pct, gemini_stop_basis, gemini_reached_backstop,
+          gemini_short_of_backstop_pct, gemini_stop_reason, total_note, claude_completed_per_pct,
+          claude_started_per_pct, claude_planned_per_pct, codex_completed_per_pct,
+          codex_started_per_pct, codex_planned_per_pct, deepseek_completed_per_pct,
+          deepseek_started_per_pct, deepseek_planned_per_pct, cursor_completed_per_pct,
+          cursor_started_per_pct, cursor_planned_per_pct, gemini_completed_per_pct,
+          gemini_started_per_pct, gemini_planned_per_pct, cost_usd, completed_per_usd, started_per_usd,
+          planned_per_usd, claude_cost_usd, claude_completed_per_usd, claude_started_per_usd,
+          claude_planned_per_usd, codex_cost_usd, codex_completed_per_usd, codex_started_per_usd,
+          codex_planned_per_usd, deepseek_cost_usd, deepseek_completed_per_usd,
+          deepseek_started_per_usd, deepseek_planned_per_usd, cursor_cost_usd, cursor_completed_per_usd,
+          cursor_started_per_usd, cursor_planned_per_usd, gemini_cost_usd, gemini_completed_per_usd,
+          gemini_started_per_usd, gemini_planned_per_usd, claude_tokens_in, claude_tokens_out,
+          claude_tokens_cached, claude_tokens_total, claude_completed_per_million_tokens,
+          codex_tokens_in, codex_tokens_out, codex_tokens_cached, codex_tokens_total,
+          codex_completed_per_million_tokens, deepseek_tokens_in, deepseek_tokens_out,
+          deepseek_tokens_cached, deepseek_tokens_total, deepseek_completed_per_million_tokens,
+          cursor_tokens_in, cursor_tokens_out, cursor_tokens_cached, cursor_tokens_total,
+          cursor_completed_per_million_tokens, gemini_tokens_in, gemini_tokens_out,
+          gemini_tokens_cached, gemini_tokens_total, gemini_completed_per_million_tokens,
+          tokens_total_all, tokens_models_reporting, completed_per_million_tokens, feature_total,
+          bug_total, other_total, feature_high, feature_medium, feature_low, feature_unlabelled,
+          bug_high, bug_medium, bug_low, bug_unlabelled, claude_planned, claude_started, claude_drafted,
+          claude_completed, claude_reviews, claude_rejects, claude_passes_with_edits,
+          claude_median_minutes, claude_completed_share_pct, codex_planned, codex_started,
+          codex_drafted, codex_completed, codex_reviews, codex_rejects, codex_passes_with_edits,
+          codex_median_minutes, codex_completed_share_pct, deepseek_planned, deepseek_started,
+          deepseek_drafted, deepseek_completed, deepseek_reviews, deepseek_rejects,
+          deepseek_passes_with_edits, deepseek_median_minutes, deepseek_completed_share_pct,
+          cursor_planned, cursor_started, cursor_drafted, cursor_completed, cursor_reviews,
+          cursor_rejects, cursor_passes_with_edits, cursor_median_minutes, cursor_completed_share_pct,
+          gemini_planned, gemini_started, gemini_drafted, gemini_completed, gemini_reviews,
+          gemini_rejects, gemini_passes_with_edits, gemini_median_minutes, gemini_completed_share_pct,
+          lane_claude_author_items, lane_codex_author_items, lane_claude_validator_items,
+          lane_codex_validator_items, claude_validator_reject, codex_validator_reject,
+          claude_validator_pass_edits, claude_throughput, codex_throughput, deepseek_throughput,
+          cursor_throughput, claude_validations, codex_validations, committed_planned, committed_done,
+          priority_prs, upkeep_prs, filler_prs, drafts_unvalidated, lane_claude_author_median_min,
+          lane_codex_author_median_min, plan_points, cap_points, claude_share_pct, codex_share_pct,
+          deepseek_share_pct, cursor_share_pct, claude_throughput_per_usd, codex_throughput_per_usd,
+          deepseek_throughput_per_usd, cursor_throughput_per_usd, committed_delivered_pct,
+          claude_line_used_pct, codex_line_used_pct, claude_points_used, claude_room_points,
+          codex_points_used, codex_room_points, prs_per_claude_point, priority_share_pct,
+          codex_queue_points, codex_points_left, problems, gaps
+        ]
+      - type: table
+        title: Reason frequency
+        plain: true
+        empty: "No data yet. The nightly ledger export has no reason rows."
+        select: {kind: signal, facets: {record: sweep-nightly-problems}}
+        fields:
+          - {field: code, label: "Reason code"}
+          - {field: nights_14d, label: "Nights in the last 14 days"}
+          - {field: nights_30d, label: "Nights in the last 30 days"}
+          - {field: last_seen, label: "Last seen"}
+          - {field: note, label: "Note"}
+          - {field: link, label: "Evidence"}
+        sort: -nights_30d
+        sortable: [code, nights_14d, nights_30d, last_seen, note, link]
+        limit: 500

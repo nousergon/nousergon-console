@@ -1,0 +1,38 @@
+name: crucible-arena-comparisons
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/arena/
+  kind: signal
+  question: In each Crucible v2 slot and weekly cycle, how did each challenger compare with the incumbent over the same paired dates?
+  key_pattern: "^crucible/arena/(?P<slot>[umrs])/(?P<day>\\d{4}-\\d{2}-\\d{2})/arena_cycle\\.json$"
+  records_path: decision.comparisons
+  id_template: "crucible-arena-comparison:{slot}:{day}:{arm_a}"
+  as_of_field: as_of
+  state_default: compared
+  window_days: 120
+  facets:
+    pane: {value: crucible-v2}
+    crucible_arena: {value: comparison}
+    slot: {path: slot}
+    week: {path: as_of}
+  fields:
+    trading_day: {path: as_of, render: text}
+    slot: {path: slot, render: text}
+    window_start: {path: start_date, render: text}
+    window_end: {path: end_date, render: text}
+    weeks: {path: weeks, render: count, unit: weeks, baseline: none}
+    paired_dates: {path: n_dates, render: count, unit: dates, baseline: none}
+    challenger_information_ratio: {path: information_ratio_a, render: value, unit: information ratio, baseline: none}
+    incumbent_information_ratio: {path: information_ratio_b, render: value, unit: information ratio, baseline: none}
+    information_ratio_difference: {path: ir_diff, render: value, unit: information ratio, baseline: 0}
+    mean_difference: {path: mean_diff, render: value, unit: score difference, baseline: 0}
+    interval_low: {path: confidence_sequence.lower, render: value, unit: score difference, baseline: 0}
+    interval_high: {path: confidence_sequence.upper, render: value, unit: score difference, baseline: 0}
+    interval_supports_lead: {path: confidence_sequence.supported, render: text}
+    comparison_note: {path: reason, render: text}
+    unmeasurable_reason: {path: unmeasurable_reason, render: text}
+    arm_id: {path: challenger, render: text}
+    incumbent: {path: incumbent, render: text}

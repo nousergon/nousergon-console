@@ -1,0 +1,28 @@
+name: crucible-model-drift-metrics
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/drift/
+  kind: signal
+  question: Has the drift stage judged the model's inputs, predictions or signal decay as OK, WATCH or BREACH?
+  key_pattern: "^crucible/drift/(?P<day>\\d{4}-\\d{2}-\\d{2})/metrics\\.json$"
+  records_path: "$"
+  id_template: "crucible-drift-metric:{day}:{name}"
+  state_field: status
+  state_default: no-status
+  as_of_field: last_updated_utc
+  window_days: 14
+  facets:
+    pane: {value: crucible-v2}
+    crucible_models: {value: drift-verdict}
+  fields:
+    measured: {path: last_updated_utc, render: text}
+    metric: {path: name, render: text}
+    status: {path: status, render: text}
+    value: {path: value, baseline: none}
+    unit: {path: unit, render: text}
+    watch_from: {path: baseline.watch, baseline: none}
+    breach_from: {path: baseline.breach, baseline: none}
+    why: {path: status_reason, render: text}

@@ -1,0 +1,35 @@
+name: alert-log
+kind: s3-records
+enabled: true
+produces: [incident]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/alerts/v1/
+  format: jsonl
+  days: 7
+  max_objects: 500
+  kind: incident
+  question: What has the fleet alerted on, from which publisher, at what severity, and when?
+  key_pattern: "^ops/alerts/v1/dt=(?P<dt>\\d{4}-\\d{2}-\\d{2})/nousergon-alert-log-[^/]+$"
+  id_template: "alert:{id}"
+  as_of_field: detail.occurred_at
+  state_field: detail.severity
+  facets:
+    record: {value: alert-log}
+    severity: {path: detail.severity}
+    alert_source: {path: detail.source}
+    project:
+      path: detail.source
+      map:
+        metron: metron-v2
+        metron/deploy: metron-v2
+  fields:
+    body: {path: detail.body, render: text}
+    severity: {path: detail.severity, render: text}
+    source: {path: detail.source, render: text}
+    origin: {path: detail.origin, render: text}
+    occurred_at: {path: detail.occurred_at, render: text}
+    condition: {path: detail.state, render: text}
+    dedup_key: {path: detail.dedup_key, render: text}
+    delivery_tier: {path: detail.delivery_tier, render: text}
+    alert_class: {path: detail.alert_class, render: text}

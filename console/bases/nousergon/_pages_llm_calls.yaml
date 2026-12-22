@@ -1,0 +1,87 @@
+pages:
+  llm-calls:
+    title: "LLM Calls"
+    question: "How many LLM calls were made by purpose and model, and what was their context size and efficiency?"
+    subtitle: "Fleet-wide LLM calls by domain category, model and source (router, trace, or subscription sessions, which are not per-call): context size, output efficiency, tokens, and spend."
+    range: all
+    variables:
+      - category
+      - model
+      - source
+    sections:
+      - type: table
+        title: "LLM calls by day, category, model and source (newest first)"
+        empty: "No LLM calls recorded yet"
+        plain: true
+        sticky_first_column: true
+        sort: -day
+        sortable:
+          - day
+          - category
+          - model
+          - source
+          - per_call
+          - state
+          - calls
+          - calls_failed
+          - calls_retried
+          - calls_fallback
+          - distinct_runs
+          - items_completed
+          - context_input_tokens_mean
+          - context_input_tokens_median
+          - context_input_tokens_p95
+          - context_input_tokens_max
+          - context_over_50k_pct
+          - context_over_150k_pct
+          - output_tokens_mean
+          - output_tokens_p95
+          - output_to_input_ratio
+          - tokens_prompt
+          - tokens_completion
+          - tokens_cached
+          - tokens_total
+          - cached_share_pct
+          - cache_read_calls
+          - latency_mean_ms
+          - latency_p95_ms
+          - spend_usd
+          - meter_points
+          - reasons
+        select:
+          kind: signal
+          facets:
+            record: llm-calls-day
+        fields:
+          - day
+          - category
+          - model
+          - source
+          - per_call
+          - state
+          - calls
+          - calls_failed
+          - calls_retried
+          - calls_fallback
+          - distinct_runs
+          - items_completed
+          - context_input_tokens_mean
+          - context_input_tokens_median
+          - context_input_tokens_p95
+          - context_input_tokens_max
+          - context_over_50k_pct
+          - context_over_150k_pct
+          - output_tokens_mean
+          - output_tokens_p95
+          - output_to_input_ratio
+          - tokens_prompt
+          - tokens_completion
+          - tokens_cached
+          - tokens_total
+          - cached_share_pct
+          - cache_read_calls
+          - latency_mean_ms
+          - latency_p95_ms
+          - spend_usd
+          - meter_points
+          - reasons

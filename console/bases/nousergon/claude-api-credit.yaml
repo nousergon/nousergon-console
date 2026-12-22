@@ -1,0 +1,23 @@
+name: claude-api-credit
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/checks/claude_api_credit/
+  kind: signal
+  question: How much Claude API credit remains, including uncertain requests?
+  key_pattern: "^ops/checks/claude_api_credit/state\\.json$"
+  records_path: rows
+  id_template: "claude-api-credit:{tranche}"
+  label_template: "{title}"
+  as_of_field: generated_at
+  state_field: route
+  facets:
+    pane: {value: claude-usage}
+  fields:
+    spent_usd: {path: spent_usd, render: value, unit: USD, baseline: none}
+    reserved_usd: {path: reserved_usd, render: value, unit: USD, baseline: none}
+    available_usd: {path: available_usd, render: value, unit: USD, baseline: none}
+    expires_at: {path: expires_at, render: text}
+    reason: {path: reason, render: text}

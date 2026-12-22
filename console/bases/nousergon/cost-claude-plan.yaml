@@ -1,0 +1,31 @@
+name: cost-claude-plan
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${research_bucket}
+  prefix: claude_code_usage/plan/
+  kind: run
+  question: How much of this week's Claude Max quota is used?
+  key_pattern: "claude_code_usage/plan/latest\\.json$"
+  records_path: rows
+  id_template: "cost-claude:{meter}"
+  as_of_field: generated_at
+  state_field: state
+  state_map:
+    on_pace: HEALTHY
+    over_pace: DEGRADED
+    limit_reached: FAILED
+    unmeasured: UNREPORTED
+  facets:
+    pane: {value: cost}
+    meter: {value: claude-plan}
+  fields:
+    plan_state: {path: state, render: text}
+    plan_usd: {path: plan_usd, render: value, unit: usd, baseline: none}
+    weekly_pct: {path: weekly_pct, render: value, unit: pct, baseline: none}
+    projected_pct: {path: projected_pct, render: value, unit: pct, baseline: none}
+    session_pct: {path: session_pct, render: value, unit: pct, baseline: none}
+    weekly_resets_at: {path: weekly_resets_at, render: text}
+    error: {path: error, render: text}
+    publisher: {path: publisher, render: text}

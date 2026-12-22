@@ -1,0 +1,32 @@
+name: back-office-classes
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/trader/exception_scores/
+  kind: signal
+  question: For each break class and proposer ruleset, how often did the reviewer agree with the proposal?
+  key_pattern: "^crucible/trader/exception_scores/current\\.json$"
+  records_path: classes
+  id_template: "back-office-class:{tenant}:{source}:{class}:{ruleset_version}"
+  state_default: measured
+  as_of_field: generated_at
+  facets:
+    back_office: {value: class}
+    tenant: {path: tenant}
+  fields:
+    tenant: {path: tenant, render: text}
+    source: {path: source, render: text}
+    class: {path: class, render: text}
+    nature: {path: nature, render: text}
+    promotable: {path: promotable, render: text}
+    proposals: {path: proposals, render: count, unit: proposals}
+    agree: {path: agree, render: count, unit: decisions}
+    correct: {path: correct, render: count, unit: decisions}
+    defer: {path: defer, render: count, unit: decisions}
+    undecided: {path: undecided, render: count, unit: proposals}
+    agreement: {path: agreement, unit: ratio, baseline: none}
+    consecutive_agree: {path: consecutive_agree, render: count, unit: decisions}
+    auto_apply: {path: auto_apply, render: text}
+    ruleset_version: {path: ruleset_version, render: text}

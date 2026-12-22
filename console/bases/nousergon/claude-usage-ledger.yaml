@@ -1,0 +1,27 @@
+name: claude-usage-ledger
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  keep_days: 60
+  prefix: ops/checks/claude_usage_ledger/
+  kind: signal
+  question: Which Claude sessions spent the most in the last 14 days?
+  key_pattern: "^ops/checks/claude_usage_ledger/recent\\.json$"
+  records_path: rows
+  id_template: "claude-usage:{date}:{session_id}"
+  label_template: "{title}"
+  as_of_field: date
+  state_default: measured
+  facets:
+    pane: {value: claude-usage}
+    kind_of: {path: kind}
+  fields:
+    title: {path: title, render: text}
+    date: {path: date, render: text}
+    kind: {path: kind, render: text}
+    cost_usd: {path: cost_usd, render: value, unit: USD, baseline: none}
+    weekly_meter_points: {path: weekly_meter_points, render: value, unit: points, baseline: none}
+    cause: {path: cause, render: text}
+    ledger_status: {path: status, render: text}

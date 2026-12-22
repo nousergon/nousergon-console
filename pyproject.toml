@@ -38,9 +38,8 @@ calendar = ["pandas-market-calendars>=4.0"]
 # PEP 735 groups: the one home of the release-channel pin. test.yml and release.yml install
 # them with `pip install --group` (pip >= 25.1; their venvs use --upgrade-deps), so neither
 # workflow types the pin.
-# TODO(nousergon-lib#656): pin the released nousergon-lib version once it merges.
 [dependency-groups]
-release = ["nousergon-lib @ git+https://github.com/nousergon/nousergon-lib@3dd60cf6206bbcf0c5376860c302de56f19188bf"]
+release = ["nousergon-lib==0.124.293"]
 # test.yml also compiles the host lock with uv.
 release-build = [{include-group = "release"}, "uv==0.12.24"]
 

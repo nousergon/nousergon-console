@@ -10,15 +10,19 @@ import pytest
 import yaml
 
 from console.__main__ import main
-from console.config import load_config
+from console.adapters import yaml_directory
+from console.config import TOP_LEVEL_KEYS, check_config, load_config
+from console.model.envelope import AdapterStatus
 
 PAGE = {"title": "T", "question": "Q?", "sections": [{"type": "text", "body": "x"}]}
+SRC = {"src.yaml": {"name": "src", "kind": "object-store"}}
 
 
 def _tree(tmp_path, files):
     d = tmp_path / "config.d"
     d.mkdir()
     for name, doc in files.items():
+        (d / name).parent.mkdir(exist_ok=True)
         (d / name).write_text(doc if isinstance(doc, str) else yaml.safe_dump(doc))
     return d
 
@@ -45,7 +49,11 @@ def test_directory_loads_as_the_one_file_it_declares(tmp_path):
     ({"_a.yaml": {"pages": {"p": PAGE}}, "_b.yaml": {"pages": {"p": PAGE}}},
      "already declared by _a.yaml"),
     ({"x.yaml": {"name": "s", "kind": "k"}, "y.yaml": {"name": "s", "kind": "k"}},
-     "already declared by x.yaml"),
+     "name(s) ['s'] declared more than once"),
+    # an adapter in a `_` file merged into the top level and vanished (#408 r2)
+    ({"_lam.yaml": {"name": "lam", "kind": "cloudwatch-metrics"}},
+     "unknown top-level key(s) ['kind', 'name']"),
+    ({"_a.yaml": {"registries": [5]}}, "`registries:` must be a list of mappings"),
     ({"_a.yaml": {"adapters": []}}, "must not carry `adapters:`"),
     ({"_a.yaml": {"pages": []}}, "must be a mapping of id"),
     ({"_a.yaml": "[]"}, "must be a mapping"),
@@ -54,12 +62,29 @@ def test_directory_loads_as_the_one_file_it_declares(tmp_path):
     ({"_a.yaml": {"presets": ["nope"]}}, "unknown preset 'nope'"),
     ({"_a.yaml": {"presets": "aws"}}, "must be a list"),
     ({"_a.yaml": {"presets": ["aws"]}, "x.yaml": {"name": "lambda-metrics", "kind": "k"}},
-     "declared by a preset and by this config"),
+     "name(s) ['lambda-metrics'] declared more than once"),
+    ({"_a.yaml": {"presets": ["aws", "aws"]}}, "names ['aws'] more than once"),
+    # Strict where serve only warns (#408 r3): an unknown top-level key, a key
+    # an adapter fragment carries unread, a file the directory does not load.
+    ({"_a.yaml": {"retired": {}}, **SRC}, "unknown top-level key(s) ['retired']"),
+    ({"a.yaml": {"name": "a", "kind": "k", "pages": {"p": PAGE}}},
+     "adapter a: unknown key(s) ['pages']"),
+    ({**SRC, "b.YAML": {"name": "b", "kind": "k"}}, "b.YAML: not loaded"),
+    ({**SRC, "sub/b.yaml": {"name": "b", "kind": "k"}}, "sub: not loaded"),
+    ({"_a.yaml": {"console": {}}}, "declares no adapter"),
+    # A registry the serving build fails one source over (and `index` used to
+    # crash on): every declared registry is read as its adapter reads it.
+    ({"_a.yaml": {"registry": {"adapter": "yaml-directory", "path": "reg"}}, **SRC,
+      "reg/r.yaml": "component_id: a\ncomponent_id: b\n"}, "r.yaml: DuplicateKeyError in "),
+    ({"d.yaml": {"name": "d", "kind": "declared-registry", "config": {"path": "docs/r.yaml"}},
+      "docs/r.yaml": "rows: {}\nrows: {}\n"}, "r.yaml: DuplicateKeyError in "),
     # safe_load kept the second `p` and lost the first, check green (#408 review)
-    ({"_a.yaml": "pages:\n  p: {title: A}\n  p: {title: B}\n"}, "found duplicate key 'p'"),
+    ({"_a.yaml": "pages:\n  p: {title: A}\n  p: {title: B}\n"}, "DuplicateKeyError in "),
+    # two keys to YAML, one to a Python dict: refused by what it is (#408 r3)
+    ({"_a.yaml": "demo:\n  1: a\n  true: b\n"}, "_a.yaml, line 3, column 3"),
     # serve died on int("80a") after check passed (#408 review)
-    ({"_a.yaml": {"console": {"port": "80a"}}}, "console.port: must be an integer"),
-    ({"_a.yaml": {"console": {"refresh_seconds": "5m"}}}, "console.refresh_seconds: must be"),
+    ({"_a.yaml": {"console": {"port": "80a"}}, **SRC}, "console.port: must be an integer"),
+    ({"_a.yaml": {"console": {"refresh_seconds": "5m"}}, **SRC}, "console.refresh_seconds: must be"),
 ])
 def test_check_refuses_a_tree_that_would_override_or_lose_a_declaration(
         tmp_path, capsys, files, says):
@@ -68,11 +93,37 @@ def test_check_refuses_a_tree_that_would_override_or_lose_a_declaration(
 
 
 def test_check_fails_on_a_page_serve_would_refuse(tmp_path, capsys):
-    d = _tree(tmp_path, {"_pages.yaml": {"pages": {"p": {**PAGE, "range": "35d"}}}})
+    d = _tree(tmp_path, {"_pages.yaml": {"pages": {"p": {**PAGE, "range": "35d"}}}, **SRC})
     assert main(["config", "check", str(d)]) == 1
     assert "`range` must be one of" in capsys.readouterr().out
     (d / "_pages.yaml").write_text(yaml.safe_dump({"pages": {"p": PAGE}}))
     assert main(["config", "check", str(d)]) == 0
+
+
+def test_serve_warns_where_check_refuses(tmp_path, caplog):
+    """A live config carries top-level data blocks the console does not read;
+    serve refusing them took the console down on the next deploy (#408 r3).
+    Serve warns once and runs; check refuses; an `x-` key is neither."""
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump({"x-anchors": {"a": 1}, "retired": [1], "adapters": []}))
+    with caplog.at_level("WARNING"):
+        assert load_config(str(path))["retired"] == [1]
+    assert [r.getMessage().count("retired") for r in caplog.records] == [1]
+    assert "x-anchors" not in caplog.text
+    assert check_config(str(path)) == [
+        "unknown top-level key(s) ['retired']; expected some of "
+        f"{sorted(TOP_LEVEL_KEYS)} or an `x-` key"]
+
+
+def test_an_unreadable_registry_row_fails_its_source_not_the_build(tmp_path):
+    reg = tmp_path / "reg"
+    reg.mkdir()
+    (reg / "a.yaml").write_text("component_id: a\n")
+    (reg / "b.yaml").write_text("component_id: b\ncomponent_id: c\n")
+    result = yaml_directory.fetch({"path": str(reg)})
+    assert result.status is AdapterStatus.FAILED
+    assert [e.id for e in result.entities] == ["a"]
+    assert result.unavailable == (f"b.yaml: DuplicateKeyError in {reg / 'b.yaml'}, line 2, column 1",)
 
 
 def test_a_preset_adds_the_packaged_adapters_ahead_of_the_deployments(tmp_path):
@@ -82,12 +133,18 @@ def test_a_preset_adds_the_packaged_adapters_ahead_of_the_deployments(tmp_path):
     assert names == ["events-metrics", "lambda-metrics", "states-metrics", "own"]
 
 
-def test_a_relative_registry_path_reads_the_copy_beside_the_config(tmp_path, monkeypatch):
+def test_relative_local_paths_read_the_copy_beside_the_config(tmp_path, monkeypatch):
     """A release copies its config tree; a relative path read against the
-    working directory would follow the mutable checkout instead (system-ops#17)."""
-    d = _tree(tmp_path, {"r.yaml": {"name": "r", "kind": "declared-registry",
-                                    "config": {"path": "../registry/r.yaml"}}})
+    working directory would follow the mutable checkout instead (system-ops#17).
+    One rule for every declared path: an adapter's `LOCAL_PATHS`, a registry
+    block's, and `console.repo_root`."""
+    d = _tree(tmp_path, {
+        "_base.yaml": {"console": {"repo_root": ".."},
+                       "registry": {"adapter": "yaml-directory", "path": "registry.d"}},
+        "r.yaml": {"name": "r", "kind": "sql-source", "config": {"database": "../x.db"}}})
     (tmp_path / "elsewhere").mkdir()
     monkeypatch.chdir(tmp_path / "elsewhere")
-    path = load_config(str(d))["adapters"][0]["config"]["path"]
-    assert path == str(tmp_path / "registry" / "r.yaml")
+    config = load_config(str(d))
+    assert config["adapters"][0]["config"]["database"] == str(tmp_path / "x.db")
+    assert config["registry"]["path"] == str(d / "registry.d")
+    assert config["console"]["repo_root"] == str(tmp_path)

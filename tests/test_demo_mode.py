@@ -45,6 +45,7 @@ SECRETS = {
     "IP address": "10.20.30.40",
     "private key": "-----BEGIN RSA " + "PRIVATE KEY-----MIIEow-----END RSA " + "PRIVATE KEY-----",
     "declared prefix": "/example-org/telegram/BOT_TOKEN",
+    "cloud console link": "https://console.aws.amazon.com/s3/buckets/example-bucket?prefix=private/",
 }
 LEAKY_NOTE = " · ".join(SECRETS.values())
 

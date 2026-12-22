@@ -78,12 +78,10 @@ tests run over recorded fixtures with no live CloudWatch (groom-sweep §8.1).
 """
 from __future__ import annotations
 
-import os
-
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable
+from typing import Any, Callable, cast
 
 from ..model.entity import Entity, Provenance
 from ..index.build import now_iso
@@ -174,9 +172,9 @@ def fetch(
     )
     history_days = int(config.get("history_days") or _DEFAULT_HISTORY_DAYS)
     cadence_seconds = float(config.get("cadence_seconds") or _DEFAULT_CADENCE_SECONDS)
-    # The process region (`AWS_REGION`, set by the unit) unless one is named,
-    # so a packaged preset (`console/presets/aws/`) carries no deployment fact.
-    region = config.get("region") or os.environ.get("AWS_REGION")
+    # A named region, else the one the AWS SDK resolves for the process, so a
+    # packaged preset (`console/presets/aws/`) carries no deployment fact.
+    region = config.get("region")
     id_pattern = config.get("id_pattern")
     id_capture = config.get("id_capture")
     scope = _discovery_scope(config)
@@ -186,6 +184,7 @@ def fetch(
     if cached is not None and (clock() - cached[0]) < cadence_seconds:
         return cached[1]
 
+    sdk_client = enumerator is None
     if enumerator is None or reader is None:
         default_enumerator, default_reader = _default_cloudwatch(region)
         enumerator = enumerator or default_enumerator
@@ -210,6 +209,11 @@ def fetch(
 
     try:
         ids = enumerator(namespace, invocations_metric, dimension)
+        # The evidence link names the region the reads went to: the SDK's own
+        # resolution (`AWS_REGION`, `AWS_DEFAULT_REGION`, the profile), read
+        # off the client rather than re-derived here.
+        if region is None and sdk_client:
+            region = cast("str | None", _aws_client("cloudwatch").meta.region_name)
     except Exception:
         # A discovery pass that could not enumerate has NOT established
         # absence. FAILED with no entities, so `_reconcile`'s ABSENT guard —
@@ -473,7 +477,8 @@ def _last_nonzero(points: list[tuple[str, float]]) -> str | None:
 def _evidence(
     region: str | None, namespace: str, dimension: str, entity_id: str
 ) -> str:
-    """A console deep link when the region is configured, else the metric id.
+    """A console deep link when the region is known (named, or resolved by the
+    SDK for the default client), else the metric id.
 
     Never None-by-default: §5.1 wants a "go look" for every row, and the
     metric's own coordinates are the honest fallback when no region was given.

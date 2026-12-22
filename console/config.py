@@ -10,11 +10,12 @@ holds no topology of its own.
 from __future__ import annotations
 
 import functools
+import logging
 import os
 import time
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from typing import Any, Callable, ParamSpec, cast
 
 import yaml
@@ -36,8 +37,9 @@ from .adapters import (
     yaml_directory,
 )
 from . import demo as demo_mode
-from .config_dir import (
-    FragmentError, assemble as assemble_fragments, load_yaml, resolve_local_paths, with_presets)
+from . import registry_document
+from .config_dir import (FragmentError, assemble as assemble_fragments, describe_read_error,
+                         fragment_files, load_yaml, with_presets)
 from .drivers import KNOWN_DRIVERS, resolve_bindings
 from .drivers.context import defaults as driver_defaults
 from .index import milestones as milestone_predicates
@@ -80,11 +82,51 @@ ADAPTERS = {
 }
 
 
+#: The top-level config keys, with the type the loader itself walks (`None`:
+#: the block's own parser checks its shape). Any other key is unknown
+#: (`unknown_keys`) unless it starts with `EXTENSION_PREFIX`.
+TOP_LEVEL_KEYS: dict[str, type | None] = {
+    "console": dict, "presets": list, "adapters": list, "registry": dict,
+    "registries": list, "registry_manifest": None, "sql_credentials": None,
+    "actions": None, "citations": None, "demo": None, "exceptions_baseline": None,
+    "home": None, "milestones": None, "pages": None, "planner": None,
+    "products": None, "reports": None, "ticks": None, "triage": None,
+}
+
+#: The keys one `adapters:` entry (and so one `config.d/` adapter fragment)
+#: may carry. The adapter's own settings go under `config:`.
+ADAPTER_KEYS = frozenset({"name", "kind", "enabled", "produces", "config"})
+
+#: A key starting with this is the deployment's own (a YAML anchor holder,
+#: data another tool reads) and is never unknown: Compose's `x-` extension
+#: field rule.
+EXTENSION_PREFIX = "x-"
+
+#: Keys of the `console:` block that name a local file or directory, as
+#: paths into the block (the adapters declare theirs as `LOCAL_PATHS`, or
+#: `REGISTRY_PATHS` for a registry `registry_document` reads).
+CONSOLE_LOCAL_PATHS: tuple[tuple[str, ...], ...] = (("repo_root",),)
+
+_LOG = logging.getLogger(__name__)
+
+
 def load_config(path: str) -> dict[str, Any]:  # pyright: ignore[reportExplicitAny] - raw YAML
     """The config at `path`: one YAML file, or a `config.d/` directory of
     fragments assembled by `config_dir.assemble`, plus any named `presets:`,
     with relative local paths resolved against the config's directory (raises
-    `FragmentError`, or `yaml.YAMLError` on a duplicate key)."""
+    `FragmentError`, or `yaml.YAMLError` on a duplicate key).
+
+    The serving path: anything `unknown_keys` names is logged as one warning
+    and carried along unread, so a deployment's config that loads today keeps
+    loading. `config check` refuses it (`check_config`)."""
+    config, unknown = _load(path)
+    if unknown:
+        _LOG.warning("config.unknown path=%s ignored=%r", path, unknown)
+    return config
+
+
+def _load(path: str) -> tuple[dict[str, Any], list[str]]:  # pyright: ignore[reportExplicitAny] - raw YAML
+    """`load_config`'s config, and what `unknown_keys` names in it."""
     if os.path.isdir(path):
         config, base = assemble_fragments(path), path
     else:
@@ -92,8 +134,118 @@ def load_config(path: str) -> dict[str, Any]:  # pyright: ignore[reportExplicitA
         if not isinstance(raw, dict):
             raise FragmentError(f"{path}: a config must be a mapping")
         config, base = cast("dict[str, object]", raw), os.path.dirname(path)
+    _check_shapes(config)
     config = resolve_local_paths(with_presets(config), os.path.abspath(base))
-    return cast("dict[str, Any]", config)  # pyright: ignore[reportExplicitAny] - raw YAML
+    unknown = unknown_keys(config, path)
+    if os.path.isdir(path) and not config.get("adapters"):
+        raise FragmentError("; ".join([f"{path} declares no adapter (no adapter fragment "
+                                       "and no preset)", *unknown]))
+    return cast("dict[str, Any]", config), unknown  # pyright: ignore[reportExplicitAny] - raw YAML
+
+
+def _check_shapes(config: dict[str, object]) -> None:
+    for key, shape in TOP_LEVEL_KEYS.items():
+        value = config.get(key)
+        if value is None or shape is None:
+            continue
+        if not isinstance(value, shape):
+            raise FragmentError(f"`{key}:` must be a {'mapping' if shape is dict else 'list'}, "
+                                f"not {type(value).__name__}")
+        if key in ("adapters", "registries") and not all(
+                isinstance(v, dict) for v in cast("list[object]", value)):
+            raise FragmentError(f"`{key}:` must be a list of mappings")
+
+
+def unknown_keys(config: dict[str, object], path: str) -> list[str]:
+    """What the loader would carry along unread, one line each: a top-level
+    key outside `TOP_LEVEL_KEYS`, an adapter key outside `ADAPTER_KEYS` (an
+    adapter fragment's stray `pages:` is one), and, for a `config.d/`, an
+    entry the directory holds but does not load (a subdirectory the config
+    names as a local path excepted). `x-` keys are never unknown.
+
+    The one home for "unknown"; its two callers differ only in severity, the
+    Kubernetes field-validation split: `config check` (the strict gate CI and
+    the release's qualification step run) reports each as an error, and the
+    serving path (`load_config`) warns and keeps running."""
+    def unknown(doc: dict[str, object], known: Collection[str]) -> list[str]:
+        return sorted(str(k) for k in doc
+                      if k not in known and not str(k).startswith(EXTENSION_PREFIX))
+
+    found: list[str] = []
+    top = unknown(config, TOP_LEVEL_KEYS)
+    if top:
+        found.append(f"unknown top-level key(s) {top}; expected some of "
+                     f"{sorted(TOP_LEVEL_KEYS)} or an `{EXTENSION_PREFIX}` key")
+    for ordinal, entry in enumerate(cast("list[dict[str, object]]", config.get("adapters") or []),
+                                    start=1):
+        stray = unknown(entry, ADAPTER_KEYS)
+        if stray:
+            found.append(f"adapter {entry.get('name') or ordinal}: unknown key(s) {stray}; "
+                         f"an adapter carries {sorted(ADAPTER_KEYS)}, its settings under `config:`")
+    if os.path.isdir(path):
+        named = [os.path.abspath(p) for _, p in _local_paths(config)]
+        for entry_name in fragment_files(path)[1]:
+            full = os.path.abspath(os.path.join(path, entry_name))
+            if os.path.isdir(full) and any(p == full or p.startswith(full + os.sep) for p in named):
+                continue
+            found.append(f"{entry_name}: not loaded; a config.d/ loads only its non-dot "
+                         "*.yaml and *.yml files")
+    return found
+
+
+def _local_path_slots(config: dict[str, object]) -> Iterator[tuple[dict[str, object], str, bool]]:
+    """(holder, key, is_registry) for every declared local path the config
+    sets: `CONSOLE_LOCAL_PATHS`, and each adapter module's `LOCAL_PATHS` and
+    `REGISTRY_PATHS` (paths into its `config:`, or into a registry block,
+    which carries its adapter config at its own top level)."""
+    def slot(holder: object, keys: tuple[str, ...]) -> tuple[dict[str, object], str] | None:
+        for key in keys[:-1]:
+            holder = cast("dict[str, object]", holder).get(key) if isinstance(holder, dict) else None
+        if not isinstance(holder, dict):
+            return None
+        doc = cast("dict[str, object]", holder)
+        value = doc.get(keys[-1])
+        return (doc, keys[-1]) if isinstance(value, str) and value else None
+
+    def declared(kind: object) -> Iterator[tuple[tuple[str, ...], bool]]:
+        module = ADAPTERS.get(str(kind))
+        for attr, registry in (("LOCAL_PATHS", False), ("REGISTRY_PATHS", True)):
+            for keys in cast("tuple[tuple[str, ...], ...]", getattr(module, attr, ())):
+                yield keys, registry
+
+    holders: list[tuple[object, list[tuple[tuple[str, ...], bool]]]] = [
+        (config.get("console"), [(keys, False) for keys in CONSOLE_LOCAL_PATHS])]
+    for block in [config.get("registry"), *cast("list[object]", config.get("registries") or [])]:
+        if isinstance(block, dict):
+            doc = cast("dict[str, object]", block)
+            holders.append((doc, list(declared(doc.get("adapter")))))
+    for adapter in cast("list[object]", config.get("adapters") or []):
+        if isinstance(adapter, dict):
+            doc = cast("dict[str, object]", adapter)
+            holders.append((doc.get("config"), list(declared(doc.get("kind")))))
+    for holder, paths in holders:
+        for keys, registry in paths:
+            found = slot(holder, keys)
+            if found is not None:
+                yield found[0], found[1], registry
+
+
+def _local_paths(config: dict[str, object]) -> list[tuple[bool, str]]:
+    """(is_registry, path) for every declared local path the config sets."""
+    return [(registry, str(doc[key])) for doc, key, registry in _local_path_slots(config)]
+
+
+def resolve_local_paths(config: dict[str, object], base: str) -> dict[str, object]:
+    """`config` with every relative local path made absolute against `base`,
+    the directory holding the config, in place: the rule Prometheus and
+    Compose use for the files their configs name, so a release that copies
+    its config tree reads the files copied with it, not whatever the
+    process's working directory holds. Which keys are paths is declared once,
+    by their owner (`_local_path_slots`). A `~` path is expanded; an absolute
+    one is kept."""
+    for doc, key, _ in _local_path_slots(config):
+        doc[key] = os.path.normpath(os.path.join(base, os.path.expanduser(str(doc[key]))))
+    return config
 
 
 @dataclass(frozen=True)
@@ -120,15 +272,15 @@ def serve_settings(config: dict[str, Any]) -> ServeSettings:  # pyright: ignore[
         if value is None:
             return default
         if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
-            raise ConfigError(f"console.{key}: must be a positive number, not {value!r}")
+            raise ConfigError(f"console.{key}: must be a positive number, not {type(value).__name__}")
         return float(value)
 
     bind = cfg.get("bind", "127.0.0.1")
     if not isinstance(bind, str) or not bind:
-        raise ConfigError(f"console.bind: must be a host name or address, not {bind!r}")
+        raise ConfigError(f"console.bind: must be a host name or address, not {type(bind).__name__}")
     port = cfg.get("port", 5180)
     if isinstance(port, bool) or not isinstance(port, int) or not 0 < port < 65536:
-        raise ConfigError(f"console.port: must be an integer port 1-65535, not {port!r}")
+        raise ConfigError(f"console.port: must be an integer port 1-65535, not {type(port).__name__}")
     return ServeSettings(
         bind=bind, port=port,
         refresh_seconds=number("refresh_seconds", DEFAULT_REFRESH_SECONDS),
@@ -236,6 +388,14 @@ def validate_config(config: dict[str, Any]) -> None:
             raise ConfigError(message)
         print(message)
 
+    # Adapter names are unique, whatever declared them: one file, two
+    # `config.d/` fragments, or a preset and the deployment. A repeated name
+    # would share one adapter cache slot and one source row (`_name`).
+    names = [str(cast("dict[str, object]", a).get("name"))
+             for a in cast("list[object]", config.get("adapters") or []) if isinstance(a, dict)]
+    twice = sorted({n for n in names if names.count(n) > 1})
+    if twice:
+        raise ConfigError(f"adapters: name(s) {twice} declared more than once")
     for label, cfg in _declared_registry_configs(config):
         _check_declared_registry_default_state(label, cfg)
     # Second rule (alpha-engine-config-I10035): a malformed
@@ -473,18 +633,21 @@ def parse_declarations(config: dict[str, Any]) -> Declarations:  # pyright: igno
 
 def check_config(path: str) -> list[str]:
     """Every error `serve` would meet loading `path` (a file or a `config.d/`
-    directory), without running an adapter. Empty means it loads clean.
+    directory), and more, without running an adapter. Empty means it loads
+    clean.
 
-    Covers assembly, `validate_config` and every declared block's parser,
-    including the ones a serving build degrades to one FAILED source
-    (`actions:`, a bad `default_state`): a check must be stricter than the
-    server, never looser.
+    The rule: `config check` refuses everything `serve` refuses, and may
+    refuse more. It covers assembly, `validate_config` and every declared
+    block's parser, including the ones a serving build degrades to one FAILED
+    source (`actions:`, a bad `default_state`, a registry row or document that
+    cannot be read), and what serve only warns about (`unknown_keys`).
     """
     try:
-        config = load_config(path)
-    except (OSError, yaml.YAMLError, FragmentError) as exc:
+        config, errors = _load(path)
+    except FragmentError as exc:
         return [f"{path}: {exc}"]
-    errors: list[str] = []
+    except (OSError, yaml.YAMLError) as exc:
+        return [f"{path}: {describe_read_error(exc)}"]
     for preflight in (validate_config, serve_settings):
         try:
             _ = preflight(config)
@@ -497,6 +660,9 @@ def check_config(path: str) -> list[str]:
     else:
         if declared.actions_error is not None:
             errors.append(f"actions: {declared.actions_error}")
+    for registry, local in _local_paths(config):
+        if registry:
+            errors.extend(registry_document.read_errors(local))
     return errors
 
 
@@ -721,10 +887,13 @@ def build_index(config: dict[str, Any]) -> Index:
         index.set_exceptions_trend(points)
 
     # §9.8: computed once per build (a git subprocess per registry row is not
-    # something a request handler should pay for). Defaults to the process's
-    # own working directory — the same convention `--config config.yaml`
-    # already uses (config.py carries no filesystem literal of its own, §2.3);
-    # `console.repo_root` overrides it for a deployment that runs elsewhere.
+    # something a request handler should pay for). `console.repo_root` names
+    # the git repository whose history dates the registry rows; it defaults
+    # to the process's working directory (config.py carries no filesystem
+    # literal of its own, §2.3). The rows are the files the registry adapter
+    # reads: `load_config` has already resolved a relative registry `path`
+    # (and a relative `repo_root`) against the config's directory, so the two
+    # cannot name different files.
     console_cfg = config.get("console") or {}
     # §9.7: which component watches this surface from outside it. A fleet fact,
     # so it arrives as configuration and never as a literal here (§2.3).

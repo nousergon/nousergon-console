@@ -29,7 +29,7 @@ from .config import (build_index, check_config, load_config, serve_settings, sup
                      validate_config)
 from .diagnose import doctor, render_text
 from .index.graph import Index
-from .index.namespace import check as check_namespace
+from .index.namespace import check as check_namespace, unreadable as unreadable_rows
 from .render.json import dumps as wire_dumps, index_dump
 from .server.app import serve
 
@@ -117,9 +117,15 @@ def main(argv: list[str] | None = None) -> int:
         # fleet source, and a bad `default_state` should fail it too rather
         # than only surfacing once `index` also runs.
         validate_config(config)
+        # A row this check cannot read is a row whose ids it cannot vouch for.
+        unreadable = unreadable_rows(config)
+        for error in unreadable:
+            print(f"unreadable registry row: {error}")
         collisions = check_namespace(config)
         for collision in collisions:
             print(collision.render())
+        if unreadable and not collisions:
+            return 1
         if collisions:
             print(
                 "\ndeclared namespace is not unique — console-policy.md §3.6 "

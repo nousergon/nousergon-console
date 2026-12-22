@@ -118,6 +118,15 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash scripts/publish_coverage_badge.sh
 
+      - name: Check the example config loads as serve would load it
+        # `config check` runs the one loader (duplicate keys refused,
+        # presets, local paths), `validate_config`, serve's settings parse,
+        # every declared block's parser and every declared registry read, and
+        # also refuses what serve only warns about (unknown keys, files a
+        # config.d/ does not load). It exits 1 naming each error, so a change
+        # that makes the example config one serve would refuse fails here.
+        run: python -m console config check config.example.yaml
+
       - name: Build the index against the example config (§3.6 build-time gate)
         # nousergon-console-I4, ruled 2026-08-10: a namespace collision is
         # supposed to "fail the build loudly" — this is that build. Runs the

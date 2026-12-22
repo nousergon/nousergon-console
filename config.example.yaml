@@ -832,7 +832,7 @@ adapters:
   # dated prefixes (a listing is the cost class the refresh budget cannot
   # absorb). Ids are the keys AS DECLARED, so declaration and observation merge
   # into one row (§2.5) and the state is a real read.
-  - name: artifact-observation
+  - name: artifact-observation-keys
     kind: object-store
     enabled: false
     produces: [artifact]
@@ -1481,25 +1481,6 @@ milestones:
         # event is kept in the journal under `superseded_undelivered`.
         backlog_cutoff_hours: 6
 
-# Facets are fields on entities, faceted uniformly by the index. No view
-# implements its own filtering. Listing a facet here makes it a slicing
-# dimension everywhere; omitting one does not hide the field.
-facets:
-  - owner
-  - substrate
-  - repo
-  - environment
-  - authority_tier
-  - lifecycle
-  - pipeline
-
-# Optional. Where the console's own execution telemetry goes — it is a component
-# like any other, and a surface that cannot be seen to have stopped is the
-# failure this whole project is about.
-self:
-  component_id: nousergon-console
-  emit: stdout
-
 # ── Delivery planner (`/planner`, alpha-engine-config-I12152) ──────────────
 # "Will each declared milestone land by its target date, and what is holding
 # the ones that won't?" Projects and milestones are declared here; nothing
@@ -1792,7 +1773,7 @@ pages:
 # under `hide.facets`, do not exist in the demo; `hide.fields` are stripped
 # from every row. Report sections are not shown. Every response is redacted
 # for account ids, ARNs, key and token shapes, private keys, e-mail and IP
-# addresses, instance ids and storage URIs — always, whatever this block says
+# addresses, instance ids, storage URIs and cloud-console links — always, whatever this block says
 # — plus `redact.prefixes` (e.g. parameter-store paths) and `redact.patterns`.
 # `links.external` (optional) lists regexes, matched from the start of the URL,
 # that an EXTERNAL link must match to stay a link; any other external link

@@ -133,8 +133,9 @@ _REFERENCE = re.compile(r"\$(?:(\$)|\{([^}]*)\}|\{)")
 #: A value's name: Compose's variable-name rule.
 VALUE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
-#: The public org path, in text or regex spelling: never a value's leak.
-_ORG_URL = re.compile(r"github(\\?\.)com/nousergon/", re.IGNORECASE)
+#: The public org path, in text or regex spelling: never a value's leak. The host must be exactly
+#: github.com: a hostname character (or a regex-escaped dot) before it means another host.
+_ORG_URL = re.compile(r"(?<![A-Za-z0-9.\\-])github(\\?\.)com/nousergon/", re.IGNORECASE)
 
 
 _MERGE_TAG = "tag:yaml.org,2002:merge"

@@ -138,3 +138,16 @@ def test_the_public_org_url_is_not_a_namespace_value_leak(tmp_path, monkeypatch)
         "src.yaml": "name: src\nkind: object-store\nconfig: {p: '${ns}'}\n"})
     d = _tree(tmp_path, {"_base.yaml": {"bases": ["b"], "values": {"ns": "/nousergon/"}}})
     assert check_config(str(d)) == []
+
+
+def test_the_org_url_exemption_does_not_cover_another_host(tmp_path, monkeypatch):
+    """Only the exact github.com host is the public org path: a namespace value in a
+    URL on a host whose name ends in github.com is still a leak."""
+    _base_with(tmp_path, monkeypatch, {
+        "_a.yaml": "home: {areas: []}\nx-u: https://notgithub.com/nousergon/x\n",
+        "_b.yaml": "x-r: 'cdn\\.github\\.com/nousergon/'\n",
+        "src.yaml": "name: src\nkind: object-store\nconfig: {p: '${ns}'}\n"})
+    d = _tree(tmp_path, {"_base.yaml": {"bases": ["b"], "values": {"ns": "/nousergon/"}}})
+    out = "\n".join(check_config(str(d)))
+    assert "bases/b/_a.yaml: restates the value of values.ns" in out
+    assert "bases/b/_b.yaml: restates the value of values.ns" in out

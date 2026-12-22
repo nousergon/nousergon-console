@@ -1,0 +1,59 @@
+pages:
+  box-processes:
+    title: Box processes
+    section: ops
+    question: What runs on the always-on box, what does each unit cost in CPU and memory, and which units can go or need fixing?
+    variables: [instance]
+    sections:
+      - type: tiles
+        title: Last window
+        empty: "No data yet: ops/checks/box_processes/<instance>/latest.json has not been published"
+        tiles:
+          - {label: Box CPU used, field: box_cpu_used_pct, select: {kind: signal, facets: {record: box-window}}}
+          - {label: Hypervisor steal, field: box_steal_pct, select: {kind: signal, facets: {record: box-window}}}
+          - {label: Units running, field: units_running, select: {kind: signal, facets: {record: box-window}}}
+          - {label: Units that used no CPU in 7 days, field: units_idle_7d, select: {kind: signal, facets: {record: box-window}}}
+          - {label: Costly units, field: units_costly, select: {kind: signal, facets: {record: box-window}}}
+          - {label: Days of history so far, field: history_span_days, select: {kind: signal, facets: {record: box-window}}}
+      - type: table
+        title: "Idle for 7 days (enabled, zero CPU): candidates to remove"
+        empty: "None, or less than a week of history yet (see Days of history above)"
+        select: {kind: signal, facets: {record: box-unit, idle_7d: "yes"}}
+        fields: [unit, kind, enabled_state, started_by, schedule, windows_7d, last_start]
+        sort: unit
+        limit: 200
+      - type: table
+        title: "Costly (over 10% of the box in a window, or throttled over 5% of one): candidates to fix"
+        empty: "No unit has been costly in the last 7 days"
+        select: {kind: signal, facets: {record: box-unit, costly: "yes"}}
+        fields: [unit, kind, max_cpu_share_7d_pct, avg_cpu_share_7d_pct, costly_windows_7d, max_throttled_share_7d_pct, memory_peak_bytes]
+        sort: -max_cpu_share_7d_pct
+        limit: 100
+      - type: table
+        title: Every unit (oneshots show their last run only, a lower bound; a slice includes its services)
+        empty: "No units published yet"
+        select: {kind: signal, facets: {record: box-unit}}
+        fields: [unit, kind, active_state, started_by, schedule, cpu_share_pct, avg_cpu_share_7d_pct, memory_current_bytes, restarts, last_start, rank_7d, runs_seen, window_null_reason, in_memory_collector]
+        sort: -avg_cpu_share_7d_pct
+        limit: 500
+      - type: chart
+        title: "Top 10 units, CPU share per window, ranks 1 to 5 (line N is the unit ranked N in the table's rank column)"
+        empty: "No data yet: the first window closes after the second snapshot"
+        select: {kind: signal, facets: {record: box-window}}
+        fields: [top_01, top_02, top_03, top_04, top_05]
+      - type: chart
+        title: "Top 10 units, CPU share per window, ranks 6 to 10"
+        empty: "No data yet: the first window closes after the second snapshot"
+        select: {kind: signal, facets: {record: box-window}}
+        fields: [top_06, top_07, top_08, top_09, top_10]
+      - type: chart
+        title: Box CPU by state per window
+        empty: "No data yet: the first window closes after the second snapshot"
+        select: {kind: signal, facets: {record: box-window}}
+        fields: [box_user, box_system, box_iowait, box_steal, box_idle, box_other]
+      - type: tiles
+        title: Reconciliation of the last window (long-running units against the box's non-idle CPU)
+        empty: "No window yet"
+        tiles:
+          - {label: Not accounted for by long-running units, field: reconciliation_remainder_pct, select: {kind: signal, facets: {record: box-window}}}
+          - {label: Window length, field: window_seconds, select: {kind: signal, facets: {record: box-window}}}

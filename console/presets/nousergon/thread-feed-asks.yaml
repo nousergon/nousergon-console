@@ -1,0 +1,26 @@
+name: thread-feed-asks
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/console/thread-feed/
+  kind: run
+  question: Which project threads are waiting on Brian, for what, and since when?
+  key_pattern: "^ops/console/thread-feed/index\\.json$"
+  records_path: asks
+  id_template: "thread-feed:ask:{thread}"
+  label_template: "{title}"
+  as_of_field: at
+  state_default: HEALTHY
+  facets:
+    pane: {value: thread-updates}
+    record: {value: thread-feed-ask}
+  fields:
+    title: {path: title, render: text}
+    status: {path: status, render: text}
+    update: {path: update, render: text}
+    ask: {path: ask, render: text}
+    link: {path: link, render: link}
+    age: {path: age, render: text}
+    at: {path: at, render: text}

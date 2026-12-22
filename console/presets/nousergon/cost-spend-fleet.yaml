@@ -1,0 +1,26 @@
+name: cost-spend-fleet
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/checks/cost_ledger/table
+  kind: signal
+  question: Is the whole fleet's spend, every provider together, on track inside the summed monthly budget?
+  key_pattern: "ops/checks/cost_ledger/table\\.json$"
+  id_template: "cost2-spend:fleet"
+  label_template: "All providers, {billing_period}"
+  as_of_field: checked_at
+  state_field: fleet_totals.pace
+  facets:
+    pane: {value: cost}
+    meter: {value: fleet-total}
+  fields:
+    mtd_usd: {path: fleet_totals.mtd_usd, render: value, unit: usd, baseline: none, of: budget_usd}
+    budget_usd: {path: fleet_totals.budget_usd, render: value, unit: usd, baseline: none}
+    projected_usd: {path: fleet_totals.projected_usd, render: value, unit: usd, baseline: none, of: budget_usd}
+    providers: {path: fleet_totals.providers, render: count, unit: providers, baseline: none}
+    missing_mtd: {path: fleet_totals.missing_mtd, render: text}
+    missing_projection: {path: fleet_totals.missing_projection, render: text}
+    billing_period: {path: billing_period, render: text}
+    pace: {path: fleet_totals.pace, render: text}

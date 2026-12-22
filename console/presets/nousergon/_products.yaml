@@ -1,0 +1,14 @@
+products:
+  crucible:
+    title: Crucible
+    about: the trading system
+    panes: [crucible-v2, performance, research]
+  metron:
+    title: Metron
+    about: portfolio analytics
+    links:
+      - {title: Metron dash, url: https://metron.nousergon.ai/dash}
+  vires:
+    title: Vires
+    links:
+      - {title: Vires app, url: https://vires.nousergon.ai/app}

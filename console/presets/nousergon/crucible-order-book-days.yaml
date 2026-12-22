@@ -1,0 +1,42 @@
+name: crucible-order-book-days
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/trader/order_books/
+  kind: run
+  question: Which trading days have a saved order book, and what did each one hold?
+  key_pattern: "^crucible/trader/order_books/(?P<day>\\d{4}-\\d{2}-\\d{2})\\.json$"
+  id_template: "crucible-order-book-day:{day}"
+  date_fields:
+    session: {path: [session_date, trading_day]}
+  label_template: "Order book {session:%Y-%m-%d}"
+  job_label: "Crucible v2 order book"
+  state_default: HEALTHY
+  facets:
+    pane: {value: crucible-v2}
+    crucible_trading: {value: order-book-day}
+    trading_day: {path: [session_date, trading_day]}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    session_date: {path: [session_date, trading_day], render: text}
+    positions: {path: summary.positions, render: count, unit: names, baseline: none}
+    cash_pct: {path: summary.cash_weight_pct, render: value, unit: pct, baseline: none}
+    cash_weight: {path: summary.cash_weight, render: ratio, unit: fraction of book, baseline: none}
+    names_considered: {path: summary.names, render: count, unit: names, baseline: none}
+    turnover_pct: {path: turnover_one_way_pct, render: value, unit: pct, baseline: none}
+    turnover_one_way: {path: turnover_one_way_ratio, render: ratio, unit: fraction of book, baseline: none}
+    cost_bps: {path: cost_bps, unit: bps, baseline: none}
+    notional_usd: {path: portfolio_notional_usd, unit: USD, baseline: none}
+    s_champion: {path: s_champion, render: text}
+    m_champion: {path: m_champion, render: text}
+    written_at_utc: {path: written_at_utc, render: text}
+    built_at_et: {path: built_at_et, render: text}
+    portfolio_vol_ann: {path: optimizer.solved.portfolio_vol_ann, render: ratio, baseline: none}
+    active_share: {path: optimizer.solved.active_share_vs_benchmark, render: ratio, baseline: none}
+    expected_alpha: {path: optimizer.solved.expected_alpha, render: ratio, baseline: none}
+    risk_aversion: {path: optimizer.settings.risk_aversion, render: ratio, baseline: none}
+    vol_target_annual: {path: optimizer.settings.vol_target_annual, render: ratio, baseline: none}
+    nav_usd: {path: sizing.nav_usd, unit: USD, baseline: none}
+    moves: {path: summary.actions, render: text, format: counts}

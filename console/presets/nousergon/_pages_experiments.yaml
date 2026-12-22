@@ -1,0 +1,35 @@
+pages:
+  experiments:
+    title: Experiments
+    section: research
+    question: Which experiment runs each week, which are next, and what does each need from Brian?
+    links:
+      - title: "The list (nous-ergon-ops experiments/index.yaml)"
+        url: https://github.com/nousergon/nous-ergon-ops/blob/main/experiments/index.yaml
+      - title: "How every experiment is run (research-experiment-policy)"
+        url: https://github.com/nousergon/nous-ergon-ops/blob/main/policies/research-experiment-policy.md
+      - title: "Every result, positive and negative (alpha-engine-config private-docs/EXPERIMENTS.md)"
+        url: https://github.com/nousergon/alpha-engine-config/blob/main/private-docs/EXPERIMENTS.md
+      - title: "Source (ops/checks/experiments/, every 4 hours)"
+        url: https://us-east-1.console.aws.amazon.com/s3/buckets/${research_bucket}?region=us-east-1&prefix=ops/checks/experiments/
+    sections:
+      - type: text
+        title: How to read this page
+        body: >-
+          One experiment a week runs autonomously under the research experiment policy, Brian's time
+          column says what each needs from him (plan approval, rulings, sign-off, any human
+          evaluation), and the weekly-reviewed backlog's top item becomes next week's experiment.
+      - type: table
+        title: Weekly log (one experiment a week)
+        empty: "No experiments yet, or ops/checks/experiments/index.json has not been published"
+        select: {kind: signal, facets: {pane: experiments, list: log}}
+        fields: [week, stage, outcome, brian_time, plan, report, tracker]
+        sort: -week
+        limit: 200
+      - type: table
+        title: Backlog (ranked, reviewed weekly)
+        empty: "Nothing queued"
+        select: {kind: signal, facets: {pane: experiments, list: backlog}}
+        fields: [rank, status, brian_time, tracker]
+        sort: rank
+        limit: 50

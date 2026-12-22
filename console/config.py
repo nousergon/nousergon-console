@@ -43,7 +43,8 @@ from .adapters import (
 )
 from . import demo as demo_mode
 from .config_dir import (FragmentError, assemble as assemble_fragments, describe_read_error,
-                         entries, entry_id, fragment_files, load_config_yaml, with_presets)
+                         entries, entry_id, fragment_files, interpolate, load_config_yaml,
+                         with_presets)
 from .drivers import KNOWN_DRIVERS, SOURCE_PREFIX as DRIVER_SOURCE_PREFIX, resolve_bindings
 from .drivers.context import defaults as driver_defaults
 from .index import milestones as milestone_predicates
@@ -94,7 +95,7 @@ TOP_LEVEL_KEYS: dict[str, type | None] = {
     "registries": list, "registry_manifest": None, "sql_credentials": None,
     "actions": None, "citations": None, "demo": None, "exceptions_baseline": None,
     "home": None, "milestones": None, "pages": None, "planner": None,
-    "products": None, "reports": None, "ticks": None, "triage": None,
+    "products": None, "reports": None, "ticks": None, "triage": None, "values": dict,
 }
 
 #: The keys one `adapters:` entry (and so one `config.d/` adapter fragment)
@@ -117,7 +118,8 @@ _LOG = logging.getLogger(__name__)
 def load_config(path: str) -> dict[str, Any]:  # pyright: ignore[reportExplicitAny] - raw YAML
     """The config at `path`: one YAML file, or a `config.d/` directory of
     fragments assembled by `config_dir.assemble`, plus any named `presets:`,
-    with relative local paths resolved against the config's directory (raises
+    each `${name}` replaced from `values:` (`config_dir.interpolate`), with
+    relative local paths resolved against the config's directory (raises
     `FragmentError`, or `yaml.YAMLError` on a duplicate key).
 
     The serving path: anything `unknown_keys` names is logged as one warning
@@ -139,8 +141,10 @@ def _load(path: str) -> tuple[dict[str, Any], list[str]]:  # pyright: ignore[rep
             raise refused(FragmentError, path, 'a config must be a mapping')
         config, base = cast("dict[str, object]", raw), os.path.dirname(path)
     _check_shapes(config)
-    config = resolve_local_paths(with_presets(config), os.path.abspath(base))
-    unknown = unknown_keys(config, path)
+    config, unused = interpolate(with_presets(config))
+    _check_shapes(config)
+    config = resolve_local_paths(config, os.path.abspath(base))
+    unknown = [*unknown_keys(config, path), *unused]
     if os.path.isdir(path) and not config.get("adapters"):
         raise FragmentError("; ".join([f"{path} declares no adapter (no adapter fragment "
                                        "and no preset)", *unknown]))

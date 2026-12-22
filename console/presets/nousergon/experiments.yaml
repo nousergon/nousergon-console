@@ -1,0 +1,32 @@
+name: experiments
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/checks/experiments/
+  kind: signal
+  question: Which experiments have a plan and a report, and what state is each in?
+  key_pattern: "^ops/checks/experiments/index\\.json$"
+  records_path: rows
+  id_template: "experiment:{id}"
+  label_template: "{title}"
+  as_of_field: generated_utc
+  state_default: HEALTHY
+  evidence_template: "{plan_source}"
+  facets:
+    pane: {value: experiments}
+    report_state: {path: report_state}
+    list: {path: list}
+  fields:
+    week: {path: week, render: text}
+    rank: {path: rank, render: text}
+    stage: {path: stage, render: text}
+    outcome: {path: outcome, render: text}
+    brian_time: {path: brian_time, render: text}
+    tracker: {path: tracker, render: text}
+    status: {path: status, render: text}
+    owner: {path: owner, render: text}
+    plan: {path: plan, render: link}
+    report: {path: report, render: link}
+    report_state: {path: report_state, render: text}

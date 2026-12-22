@@ -1,0 +1,27 @@
+name: thread-feed-summary
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/console/thread-feed/
+  kind: run
+  question: How many project threads have reported, how many are waiting on Brian, and how many have gone quiet?
+  key_pattern: "^ops/console/thread-feed/index\\.json$"
+  id_template: "thread-feed:summary"
+  label_template: "Thread updates"
+  as_of_field: generated_at
+  state_default: HEALTHY
+  facets:
+    pane: {value: thread-updates}
+    record: {value: thread-feed-summary}
+  fields:
+    threads: {path: summary.threads, render: count, unit: threads, baseline: none}
+    waiting_on_you: {path: summary.waiting_on_you, render: count, unit: asks, baseline: none}
+    on_actions: {path: summary.on_actions, render: count, unit: asks, baseline: none}
+    updated_24h: {path: summary.updated_24h, render: count, unit: threads, baseline: none, of: threads}
+    quiet: {path: summary.quiet, render: count, unit: threads, baseline: none}
+    records: {path: summary.records, render: count, unit: reports, baseline: none}
+    malformed: {path: summary.malformed, render: count, unit: reports, baseline: none}
+    generated_at: {path: generated_at, render: text}
+    feed_issue: {path: feed_issue, render: link}

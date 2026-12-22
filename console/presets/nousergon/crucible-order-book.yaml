@@ -1,0 +1,54 @@
+name: crucible-order-book
+kind: s3-records
+enabled: true
+produces: [decision]
+config:
+  bucket: ${crucible_bucket}
+  keep_days: 60
+  prefix: crucible/trader/order_books/
+  kind: decision
+  question: What did the champion's book hold, enter, exit or pass over on each trading day, and why?
+  key_pattern: "^crucible/trader/order_books/(?P<day>\\d{4}-\\d{2}-\\d{2})\\.json$"
+  records_path: rows
+  limit: 150
+  order: first
+  id_template: "crucible-order-book:{day}:{ticker}"
+  label_template: "{ticker} on {day}"
+  state_field: action
+  facets:
+    pane: {value: crucible-v2}
+    crucible_trading: {value: order-book}
+    trading_day: {path: [session_date, trading_day]}
+    book_part:
+      path: action
+      map: {enter: held, increase: held, reduce: held, hold: held, cash: held, exit: sold, not_selected: passed}
+    trade:
+      path: action
+      map: {enter: buy, increase: buy, reduce: sell, exit: sell}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    book_position: {path: book_position, render: count, unit: rank, baseline: none}
+    ticker: {path: ticker, render: text}
+    sector: {path: sector_label, render: text}
+    previous_shares: {path: previous_shares, render: count, unit: shares, baseline: none}
+    target_shares: {path: target_shares, render: count, unit: shares, baseline: none}
+    action: {path: action, render: text}
+    move:
+      path: action
+      render: text
+      overrides:
+        - {path: action, equals: enter, text: new position}
+        - {path: action, equals: increase, text: added to}
+        - {path: action, equals: reduce, text: trimmed}
+        - {path: action, equals: exit, text: sold out}
+        - {path: action, equals: hold, text: unchanged}
+    trade_shares: {path: trade_shares, render: count, unit: shares, baseline: none}
+    trade_notional_usd: {path: trade_notional_usd, unit: USD, baseline: none}
+    weight_change_pct: {path: weight_change_pct, render: value, unit: pct, baseline: none}
+    previous_weight_pct: {path: previous_weight_pct, render: value, unit: pct, baseline: none}
+    target_weight_pct: {path: target_weight_pct, render: value, unit: pct, baseline: none}
+    target_notional_usd: {path: target_notional_usd, unit: USD, baseline: none}
+    alpha: {path: alpha, render: ratio, baseline: none}
+    alpha_rank: {path: alpha_rank, render: count, unit: rank, baseline: none}
+    eligible: {path: eligible, render: text}
+    s_champion: {path: s_champion, render: text}

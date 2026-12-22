@@ -1,0 +1,55 @@
+name: crucible-weekly-run
+kind: s3-records
+enabled: true
+produces: [cycle]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/report/
+  kind: cycle
+  question: Did this week's Crucible v2 weekly arc succeed, and what did it run, on which versions, at what cost, and with what attribution grade?
+  key_pattern: "^crucible/report/(?P<day>\\d{4}-\\d{2}-\\d{2})/weekly_summary\\.json$"
+  id_template: "crucible-weekly-run:{day}"
+  as_of_field: arc.finished
+  cadence: saturday_sf
+  deadline: {weekday: sunday, hour_utc: 12}
+  date_fields:
+    week: {path: trading_day}
+  label_template: "Crucible v2 weekly run, trading day {week:%a %-m/%-d/%Y}"
+  window_days: 120
+  facets:
+    pane: {value: crucible-v2}
+    pipeline: {value: crucible-weekly-run}
+    crucible_weekly: {value: run}
+    week: {path: trading_day}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    backfilled: {path: backfilled, render: text}
+    run_id: {path: run_id, render: text}
+    arc_started: {path: arc.started, render: text}
+    arc_finished: {path: arc.finished, render: text}
+    arc_wall_seconds: {path: arc.wall_seconds, render: duration, unit: s, baseline: none}
+    arc_status: {path: arc.status, render: text}
+    arc_reason: {path: arc.reason, render: text}
+    arc_failed_stage: {path: arc.failed_stage, render: text}
+    stages_declared: {path: arc.stages_declared, render: count, unit: stages, baseline: none}
+    stages_completed: {path: arc.stages_completed, render: count, unit: stages, baseline: none, of: stages_declared}
+    compute_cost_usd_estimate: {path: compute.cost_usd, unit: usd, baseline: none}
+    compute_estimated: {path: compute.estimated, render: text}
+    compute_basis: {path: compute.basis, render: text}
+    compute_instance_type: {path: compute.instance_type, render: text}
+    compute_spot: {path: compute.spot, render: text}
+    compute_instance_hours: {path: compute.instance_hours, unit: h, baseline: none}
+    compute_price_usd_per_hour: {path: compute.price_usd_per_hour, unit: usd/h, baseline: none}
+    compute_price_source: {path: compute.price_source, render: text}
+    compute_reason: {path: compute.reason, render: text}
+    llm_cost_usd: {path: llm_cost_usd, unit: usd, baseline: none}
+    release_sha: {path: release.release_sha, render: text}
+    code_sha: {path: release.code_sha, render: text}
+    wheelhouse_digest: {path: release.wheelhouse_digest, render: text}
+    data_snapshot_id: {path: data.data_snapshot_id, render: text}
+    feature_version: {path: data.feature_version, render: text}
+    coverage_ratio: {path: data.coverage_ratio, render: ratio, unit: ratio, baseline: none}
+    attribution_grade: {path: attribution.grade, render: text}
+    attribution_grade_reason: {path: attribution.grade_reason, render: text}
+    generated_utc: {path: generated_utc, render: text}
+    schema_version: {path: schema_version, render: text}

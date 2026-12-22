@@ -1,0 +1,33 @@
+demo:
+  enabled: true
+  title: "Crucible: a guided tour"
+  intro: >-
+    Crucible runs four separate experiments every week (which stocks are
+    eligible, how they are ranked, what predicts returns, how a ranking
+    becomes positions) and promotes a challenger only when it beats the
+    incumbent under a rule declared in advance. These pages are the live
+    console, read from the same sources the operator sees, with account
+    details, internal experiment ids and infrastructure names left out.
+  pages:
+    - crucible-overview
+    - crucible-trading-day
+    - order-book
+    - crucible-this-week
+    - crucible-how-its-built
+  hide:
+    fields:
+      - cycle_key
+      - manifest_key
+  links:
+    external:
+      - 'https://crucible\.nousergon\.ai/'
+      - 'https://nousergon\.ai/'
+      - 'https://github\.com/nousergon/(crucible|crucible-trader|crucible-executor|crucible-predictor|crucible-backtester|crucible-evaluator|crucible-research|crucible-dashboard|nousergon-console|nousergon-data|nousergon-lib|nousergon-docs|flow-doctor|krepis|oiax)([/#?]|$)'
+  redact:
+    prefixes: ${demo_redact_prefixes}
+    patterns:
+      - '\b(?:D[UF]|U)\d{6,9}\b'
+      - '\b(?:${research_bucket}|${crucible_bucket})\b'
+      - '(?<![\w/.:~-])[A-Za-z0-9_{}~-]+(?:/[A-Za-z0-9_{}.~-]+)+\.(?:jsonl?|parquet|csv|ya?ml|txt|gz)\b'
+      - '\b(?:aec|ops)#\d+\b'
+      - '\b(?:alpha-engine-config|nous-ergon-ops)-(?:I|PR)\d+\b'

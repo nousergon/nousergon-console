@@ -1,0 +1,187 @@
+pages:
+  issue-ledger:
+    title: Work ledger
+    section: ops
+    question: Where is every open work item, sweep issue or daytime request, and what does each need?
+    variables: [source, owner]
+    links:
+      - title: Your actions (the only place you act)
+        url: /actions
+      - title: Running now (agents and jobs)
+        url: /page/running-now
+      - title: "The thread feed: record format and every report (alpha-engine-config#13696)"
+        url: https://github.com/nousergon/alpha-engine-config/issues/13696
+      - title: Work ledger design (alpha-engine-config#15450,
+        url: https://github.com/nousergon/alpha-engine-config/issues/15451
+    sections:
+      - type: tiles
+        title: Workers (every live agent, from its heartbeats; refreshed every minute)
+        empty: "The ledger has not published yet"
+        tiles:
+          - {label: Agents live, field: workers, select: {kind: signal, facets: {pane: issue-ledger, table: total}}, also: [{field: workers_working, label: working}, {field: workers_idle, label: idle}, {field: workers_stale, label: stale}]}
+          - {label: Sessions reporting, field: worker_sessions, select: {kind: signal, facets: {pane: issue-ledger, table: total}}}
+      - type: table
+        plain: true
+        title: "Workers: each session, then its sub-agents. State: working, idle (its turn ended) or stale (working, no heartbeat for 10 minutes)"
+        empty: "No agent has written a heartbeat in the last hour"
+        select: {kind: signal, facets: {pane: issue-ledger, table: worker}}
+        fields:
+          - {field: thread, label: Thread}
+          - {field: agent, label: Agent}
+          - {field: serves, label: Working on}
+          - {field: activity, label: Last activity}
+          - {field: state, label: State}
+          - {field: url, label: Link}
+        sort: order
+        sortable: [thread, agent, state]
+        limit: 200
+      - type: tiles
+        title: "Queue: every request, first in first out, broken-now first (refreshed every minute)"
+        empty: "The ledger has not published yet"
+        tiles:
+          - {label: Open, field: queue_open, select: {kind: signal, facets: {pane: issue-ledger, table: total}}, also: [{field: queue_in_progress, label: in progress}, {field: queue_broken_now, label: broken now}]}
+          - {label: Claimed by Praxis, field: queue_praxis, select: {kind: signal, facets: {pane: issue-ledger, table: total}}, also: [{field: queue_subagent, label: by a coordinator sub-agent}]}
+          - {label: Done today (Pacific), field: queue_done_today, select: {kind: signal, facets: {pane: issue-ledger, table: total}}}
+          - {label: "Carried over (open at a 19:00 PT evening)", field: queue_carried, select: {kind: signal, facets: {pane: issue-ledger, table: total}}}
+          - {label: "No sweep issue yet", field: queue_no_issue, select: {kind: signal, facets: {pane: issue-ledger, table: total}}}
+      - type: table
+        plain: true
+        title: "Queue in order: position 1 starts next. Status: open, in progress (a Praxis worker or its session), done today. Carried over: evenings it was still open at 19:00 PT"
+        empty: "Nothing on the queue"
+        select: {kind: signal, facets: {pane: issue-ledger, table: queue}}
+        fields:
+          - {field: position, label: "#"}
+          - {field: item, label: Item}
+          - {field: thread, label: Thread}
+          - {field: status, label: Status}
+          - {field: claimed_by, label: Claimed by}
+          - {field: age, label: Age}
+          - {field: carried_over, label: Days carried over}
+          - {field: broken_now, label: Broken now}
+          - {field: alarm, label: Alarm}
+          - {field: sweep_issue, label: Sweep issue}
+          - {field: url, label: Link}
+        sort: order
+        limit: 200
+      - type: tiles
+        title: Work (sweep and requests; refreshed every minute)
+        empty: "The ledger has not published yet"
+        tiles:
+          - {label: Being worked now, field: active, select: {kind: signal, facets: {pane: issue-ledger, table: total}}, also: [{field: active_sweep, label: sweep}, {field: active_request, label: requests}]}
+          - {label: Queued, field: queued, select: {kind: signal, facets: {pane: issue-ledger, table: total}}, also: [{field: queued_sweep, label: sweep}, {field: queued_request, label: requests}]}
+          - {label: Waiting on Brian, field: waiting_on_brian, select: {kind: signal, facets: {pane: issue-ledger, table: total}}, also: [{field: waiting_on_brian_sweep, label: sweep}, {field: waiting_on_brian_request, label: requests}]}
+          - {label: "Alarms (stuck, stale, dropped?, unclaimed, no action)", field: alarms, select: {kind: signal, facets: {pane: issue-ledger, table: total}}, also: [{field: alarms_sweep, label: sweep}, {field: alarms_request, label: requests}]}
+          - {label: "Dropped? (a request with no heartbeat for 24h; on /actions)", field: dropped, select: {kind: signal, facets: {pane: issue-ledger, table: total}}}
+          - {label: "Answered in 24h (a reply, no work; candidates not yet decided)", field: answered_24h, select: {kind: signal, facets: {pane: issue-ledger, table: total}}, also: [{field: candidates, label: candidates}]}
+          - {label: Done in 24h, field: done_24h, select: {kind: signal, facets: {pane: issue-ledger, table: total}}, also: [{field: done_24h_sweep, label: sweep}, {field: done_24h_request, label: requests}]}
+          - {label: "Opened vs closed (24h; above 0 = open issues rose; -1 unknown)", field: open_delta_24h, select: {kind: signal, facets: {pane: issue-ledger, table: total}}, also: [{field: opened_24h, label: opened}, {field: closed_24h, label: closed}]}
+      - type: table
+        plain: true
+        title: "Open items: alarms first (stuck, stale, dropped? red; unclaimed, no-action amber), oldest update first. A request is working while its session's heartbeats continue and closes only on a resolved thread, a closed linked issue or PR, or an explicit done"
+        empty: "Nothing open"
+        select: {kind: signal, facets: {pane: issue-ledger, table: item}}
+        fields:
+          - {field: item, label: Item}
+          - {field: source, label: Source}
+          - {field: state, label: State}
+          - {field: owner, label: Owner}
+          - {field: stage, label: Stage}
+          - {field: progress, label: Progress}
+          - {field: blocker, label: Blocker}
+          - {field: action_url, label: Action required}
+          - {field: age, label: Age}
+          - {field: last_activity, label: Last activity}
+          - {field: alarm, label: Alarm}
+          - {field: sweep_issue, label: Sweep issue}
+          - {field: url, label: Link}
+        sort: order
+        sortable: [item, source, state, owner, stage, alarm]
+        limit: 500
+      - type: table
+        plain: true
+        title: Done in the last 7 days, newest first
+        empty: "Nothing done in the last 7 days"
+        select: {kind: signal, facets: {pane: issue-ledger, table: done}}
+        fields:
+          - {field: item, label: Item}
+          - {field: source, label: Source}
+          - {field: owner, label: Owner}
+          - {field: stage, label: Stage}
+          - {field: progress, label: Progress}
+          - {field: blocker, label: Blocker}
+          - {field: action_url, label: Action required}
+          - {field: age, label: Age}
+          - {field: done_at, label: Done at}
+          - {field: sweep_issue, label: Sweep issue}
+          - {field: url, label: Link}
+        sort: order
+        limit: 300
+      - type: table
+        plain: true
+        title: Answered (a reply, no work action; last 7 days, newest first)
+        empty: "Nothing answered in the last 7 days"
+        select: {kind: signal, facets: {pane: issue-ledger, table: answered}}
+        fields:
+          - {field: item, label: Item}
+          - {field: owner, label: Owner}
+          - {field: done_at, label: Answered at}
+          - {field: url, label: Link}
+        sort: order
+        limit: 25
+      - type: tiles
+        title: Sweep detail (refreshed every minute from the ledger table)
+        empty: "The ledger has not published yet"
+        tiles:
+          - {label: Last tick, field: last_tick, select: {kind: signal, facets: {pane: issue-ledger, table: total}}}
+          - {label: Open issues, field: open_issues, select: {kind: signal, facets: {pane: issue-ledger, table: total}}}
+          - {label: Stuck, field: stuck, select: {kind: signal, facets: {pane: issue-ledger, table: total}}}
+          - {label: Held by two lanes, field: conflicts, select: {kind: signal, facets: {pane: issue-ledger, table: total}}}
+          - {label: Closed since last tick, field: done_this_tick, select: {kind: signal, facets: {pane: issue-ledger, table: total}}}
+          - {label: Review queue (total waiting), field: review_waiting, select: {kind: signal, facets: {pane: issue-ledger, table: total}}}
+          - {label: Stale requeues (24h; -1 unknown), field: stale_24h, select: {kind: signal, facets: {pane: issue-ledger, table: total}}}
+          - {label: Drained from needs_fix (24h; -1 unknown), field: drained_24h, select: {kind: signal, facets: {pane: issue-ledger, table: total}}}
+      - type: table
+        plain: true
+        title: Review queue (waiting = in review with no live reviewer lease; the ledger records no routing)
+        empty: "The ledger has not published yet"
+        select: {kind: signal, facets: {pane: issue-ledger, table: review}}
+        fields:
+          - {field: reviewer, label: Reviewer}
+          - {field: lane, label: Lane}
+          - {field: waiting, label: Waiting}
+          - {field: reviewing_now, label: Reviewing now}
+          - {field: oldest_wait_minutes, label: Oldest wait (minutes)}
+        sort: -waiting
+        limit: 20
+      - type: table
+        plain: true
+        title: Issues per stage
+        empty: "The ledger has not published yet"
+        select: {kind: signal, facets: {pane: issue-ledger, table: stage}}
+        fields:
+          - {field: stage, label: Stage}
+          - {field: issues, label: Issues}
+          - {field: stuck, label: Stuck}
+          - {field: stale_24h, label: Went stale (24h)}
+        sort: -issues
+        limit: 20
+      - type: table
+        plain: true
+        title: needs_fix by cause (each cause has one exit; exhausted = attempts used up, listed in the morning report)
+        empty: "The ledger has not published yet"
+        select: {kind: signal, facets: {pane: issue-ledger, table: cause}}
+        fields:
+          - {field: cause, label: Cause}
+          - {field: issues, label: Issues}
+          - {field: exhausted, label: Exhausted}
+          - {field: drained_24h, label: Drained (24h)}
+          - {field: exit, label: Exit}
+        sort: -issues
+        limit: 10
+      - type: table
+        title: Log, the threads' recent reports (newest first)
+        empty: "No feed yet: ops/console/thread-feed/index.json has not been published"
+        select: {kind: run, facets: {record: thread-feed-report}}
+        fields: [title, status, update, ask, link, age]
+        sort: -at
+        limit: 60

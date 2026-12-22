@@ -1,0 +1,30 @@
+name: thread-feed-threads
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/console/thread-feed/
+  kind: run
+  question: What did each project thread last report, and when?
+  key_pattern: "^ops/console/thread-feed/index\\.json$"
+  records_path: threads
+  id_template: "thread-feed:thread:{thread}"
+  label_template: "{title}"
+  as_of_field: at
+  state_default: HEALTHY
+  facets:
+    pane: {value: thread-updates}
+    record: {value: thread-feed-thread}
+    status: {path: status}
+  fields:
+    title: {path: title, render: text}
+    status: {path: status, render: text}
+    update: {path: update, render: text}
+    ask: {path: ask, render: text}
+    link: {path: link, render: link}
+    age: {path: age, render: text}
+    at: {path: at, render: text}
+    log: {path: log, render: text}
+    needs_you: {path: needs_you, render: text}
+    reports: {path: reports, render: count, unit: reports, baseline: none}

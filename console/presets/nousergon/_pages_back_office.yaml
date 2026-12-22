@@ -1,0 +1,153 @@
+pages:
+  back-office:
+    title: Back office
+    question: Which differences between our books and the broker's wait for a person to decide, how old are they, and how often does that person agree with the machine's proposal?
+    variables: [tenant]
+    links:
+      - title: "Daily rule-clear log: rule_clears contains each rule, its evidence, arithmetic and audit status"
+        url: https://us-east-1.console.aws.amazon.com/s3/object/${crucible_bucket}?region=us-east-1&prefix=crucible/trader/exception_scores/current.json
+      - title: "Decision writer (POST contract): crucible_trader/exception_decision_writer.py"
+        url: https://github.com/nousergon/crucible-trader/blob/main/crucible_trader/exception_decision_writer.py
+      - title: "Writer deployment and its grant: nous-ergon-ops-PR2109"
+        url: https://github.com/nousergon/nous-ergon-ops/pull/2109
+      - title: "Record a decision from a terminal (CLI): python -m crucible_trader.exception_decision record --proposal-id <id> --verdict agree|correct|defer --by <name> [--nature N --action A] [--note TEXT]"
+        url: https://github.com/nousergon/crucible-trader/blob/main/crucible_trader/exception_decision.py
+      - title: "Cited evidence: the exception records (crucible/trader/exceptions/)"
+        url: https://us-east-1.console.aws.amazon.com/s3/buckets/${crucible_bucket}?region=us-east-1&prefix=crucible/trader/exceptions/
+      - title: "Cited evidence: the reconciliations and broker statements (crucible/trader/reconciliation/, crucible/trader/broker_statements/)"
+        url: https://us-east-1.console.aws.amazon.com/s3/buckets/${crucible_bucket}?region=us-east-1&prefix=crucible/trader/
+      - title: Plan (back office implementation, stage 1)
+        url: https://github.com/nousergon/nous-ergon-ops/blob/main/plans/2026-11-02-back-office-implementation.md
+      - title: Page scope (alpha-engine-config-I13121)
+        url: https://github.com/nousergon/alpha-engine-config/issues/13121
+    sections:
+      - type: decisions
+        title: "Decide these: each difference between our books and IB"
+        empty: "Nothing waits for a decision. The books agree with IB."
+        select: {kind: signal, facets: {back_office: queue, review: break}}
+        fields:
+          - {field: what_checked, label: What the check saw}
+          - {field: our_books, label: "Our books (expected total for cash)"}
+          - {field: broker_says, label: IB says}
+          - {field: difference, label: Difference}
+          - {field: likely_cause, label: Most likely}
+          - {field: proposed_fix, label: Proposed fix}
+          - {field: why, label: Why}
+          - {field: start_balance, label: "Start balance"}
+          - {field: fills, label: "Fills"}
+          - {field: interest, label: "Interest"}
+          - {field: dividends, label: "Dividends"}
+          - {field: flows, label: "Flows"}
+          - {field: expected, label: "Expected total"}
+          - {field: broker, label: "IB's figure"}
+          - {field: input_sources, label: "Raw sources for each input"}
+          - {field: break_history, label: "Day-by-day history"}
+          - {field: approval_journal, label: "Approval would post (debit, credit, amount)"}
+          - {field: audit_rule, label: "Rule being audited"}
+          - {field: audit_sampled, label: "Selected for rule audit"}
+          - {field: audit_reason, label: "Why the rule cleared it"}
+          - {field: audit_arithmetic, label: "Rule arithmetic"}
+          - {field: audit_evidence, label: "Rule evidence"}
+          - {field: audit_demoted, label: "Rule demoted"}
+          - {field: trading_day, label: Found on}
+          - {field: age_trading_days, label: Waiting (trading days)}
+        sort: -age_trading_days
+        limit: 200
+        act:
+          post: /back-office/decide
+          key: proposal_id
+          send: [tenant]
+          choice_field: verdict
+          headline: headline
+          choices:
+            - {value: agree, label: Approve the fix, primary: true}
+            - {value: defer, label: Not now}
+          change:
+            value: correct
+            label: Change the fix
+            fields:
+              nature:
+                - {value: event, label: "A real event at the broker"}
+                - {value: defect, label: "A mistake on our side"}
+                - {value: detector, label: "Our checker misfired or lacked data"}
+              action:
+                - {value: await_broker_corporate_action, label: "Wait for IB to book it. Nothing changes in our books yet."}
+                - {value: book_corporate_action_manually, label: "Book the corporate action in our books by hand, from IB's notice."}
+                - {value: accept_partial_fill, label: "Accept the partial fill as final."}
+                - {value: investigate_cash, label: "Find the missing or wrong cash entry before anything is booked."}
+                - {value: investigate_shares, label: "Find the missing or wrong share entry before anything is booked."}
+                - {value: investigate_position_count, label: "Find which holding is missing on one side."}
+                - {value: investigate_order, label: "Check the order with IB before anything is booked."}
+                - {value: rerun_after_feed, label: "Run the check again once the late data has arrived."}
+                - {value: refresh_anchor, label: "Restart the daily comparison from today's IB statement."}
+                - {value: investigate_detector, label: "Check our own checker: the difference looks like a fault in detection."}
+      - type: decisions
+        title: "Check these: changes an approved rule made on its own"
+        empty: "No rule clear is waiting for a check."
+        select: {kind: signal, facets: {back_office: queue, review: audit}}
+        fields:
+          - {field: what_checked, label: What the check saw}
+          - {field: our_books, label: "Our books (expected total for cash)"}
+          - {field: broker_says, label: IB says}
+          - {field: difference, label: Difference}
+          - {field: audit_rule, label: "Rule being audited"}
+          - {field: audit_reason, label: "Why the rule cleared it"}
+          - {field: audit_arithmetic, label: "Rule arithmetic"}
+          - {field: audit_evidence, label: "Rule evidence"}
+          - {field: audit_demoted, label: "Rule demoted"}
+          - {field: approval_journal, label: "Confirming would post (debit, credit, amount)"}
+          - {field: trading_day, label: Found on}
+          - {field: age_trading_days, label: Waiting (trading days)}
+        sort: -age_trading_days
+        limit: 200
+        act:
+          post: /back-office/decide
+          key: proposal_id
+          send: [tenant, supersedes]
+          choice_field: verdict
+          headline: headline
+          note: true
+          choices:
+            - {value: confirm, label: "The rule was right", primary: true}
+            - {value: reject, label: "The rule was wrong (say why in the note)"}
+      - type: text
+        title: What this page is
+        body: >-
+          Paper-account reconciliation exceptions await human review here (no automatic adjustments); filter with `?tenant=<id>`, review items before their three-trading-day expiry, and note that cash differences up to 5 cents are rounded, over 5 cents through $1 require review, and over $1 page.
+      - type: tiles
+        title: Queue (all tenants)
+        empty: "No data yet: crucible/trader/exception_scores/current.json is first filed by the trader.reconcile run after crucible-trader-PR84 is pinned"
+        tiles:
+          - {label: As of, field: trading_day, select: {facets: {back_office: summary}}}
+          - {label: Waiting for a decision, field: queue, select: {facets: {back_office: summary}}}
+          - {label: Overdue (over 3 trading days), field: overdue, select: {facets: {back_office: summary}}}
+          - {label: Oldest (trading days), field: oldest_age_trading_days, select: {facets: {back_office: summary}}}
+      - type: tiles
+        title: Agreement (all tenants)
+        empty: "No data yet: no decision has been recorded"
+        tiles:
+          - {label: Agreement (agreed / agreed + corrected), field: agreement, select: {facets: {back_office: summary}}}
+          - {label: Agreed, field: agree, select: {facets: {back_office: summary}}}
+          - {label: Corrected, field: correct, select: {facets: {back_office: summary}}}
+          - {label: Deferred, field: defer, select: {facets: {back_office: summary}}}
+          - {label: Auto-apply, field: auto_apply, select: {facets: {back_office: summary}}}
+      - type: table
+        title: "Technical details (codes, ids and cited records)"
+        empty: "Nothing waiting"
+        select: {kind: signal, facets: {back_office: queue}}
+        fields: [headline, class, nature, action, tier, expires, overdue, held, cited_records, tenant, proposal_id]
+        sort: -age_trading_days
+        limit: 200
+      - type: table
+        title: Decided, newest first (every recorded decision, superseded ones included)
+        empty: "No decision recorded yet"
+        select: {kind: decision, facets: {back_office: decision}}
+        fields: [decided_at, decided_by, verdict, rule_id, ruleset_version, class, trading_day, proposed_nature, proposed_action, decided_nature, decided_action, note, supersedes, tenant, proposal_id]
+        sort: -decided_at
+        limit: 200
+      - type: table
+        title: Agreement by class and rule-set version
+        empty: "No proposals yet"
+        select: {kind: signal, facets: {back_office: class}}
+        fields: [tenant, class, nature, promotable, proposals, agree, correct, defer, undecided, agreement, consecutive_agree, auto_apply, ruleset_version]
+        limit: 100

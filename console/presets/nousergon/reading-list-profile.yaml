@@ -1,0 +1,21 @@
+name: reading-list-profile
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/reading-list/
+  kind: run
+  question: What is the reading list for, in Brian's words?
+  key_pattern: "^ops/reading-list/index\\.json$"
+  records_path: profile
+  id_template: "reading-list:objective"
+  label_template: "Objective"
+  as_of_field: week
+  state_default: HEALTHY
+  facets:
+    pane: {value: reading-list}
+    record: {value: reading-profile}
+  fields:
+    objective: {path: objective, render: text}
+    edit: {path: sources_file, render: link}

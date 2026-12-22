@@ -1,0 +1,4 @@
+exceptions_baseline:
+  bucket: ${research_bucket}
+  key: ops/console/exceptions-{date}.json
+  trend_key: ops/console/exceptions-trend.json

@@ -33,13 +33,29 @@ known top-level and adapter keys (`config.unknown_keys`, so a stray key such
 as an adapter's `name:` in a `_`-prefixed file is named instead of vanishing),
 local paths, and every name and id unique (`config.repeated_names`).
 
-**Presets.** A top-level `presets: [<name>, ...]` adds the adapter fragments
-the package ships under `console/presets/<name>/`, ahead of the deployment's
-own. A preset named twice is an error; an adapter name a preset and the
-deployment both declare is refused like any other repeat. A
-preset carries only what any deployment of that platform wants and no
-deployment fact: `aws` is the Lambda, EventBridge and Step Functions
-CloudWatch instances, in the region the AWS SDK resolves for the process.
+**Presets.** A top-level `presets: [<name>, ...]` adds the fragments the
+package ships under `console/presets/<name>/`, ahead of the deployment's own,
+by the same rules as one directory: a base key has one owner across every
+preset and the deployment, `MERGED_KEYS` merge by id, and adapters come
+preset by preset, then the deployment's. A preset named twice is an error;
+an adapter name, page id or base key a preset and the deployment both
+declare is refused like any other repeat. A preset holds no private value
+and may not carry `presets:` or `values:`. `aws` is the Lambda, EventBridge
+and Step Functions CloudWatch instances, in the region the AWS SDK resolves
+for the process; `nousergon` is the Nous Ergon fleet's pages and sources,
+each private value named as `${name}`.
+
+**Values.** The deployment declares its private values once, as a top-level
+`values:` mapping of name to value, and any config string (a preset's or the
+deployment's own) names one as `${name}`: Compose's interpolation syntax in
+the role of a Helm values file, so the public definition ships in the
+package and the private overlay supplies only values. A string that is
+exactly `${name}` becomes the value, whatever its type (a list of prefixes);
+inside longer text the value must be text or an integer. `$${` is a literal
+`${`. Only values interpolate, never keys, and a value is never itself read
+for references. A reference `values:` does not declare is an error at its
+key path; a value no string names is reported as unused (`config check`
+refuses it, serve warns), so a value cannot outlive its last use.
 
 **Duplicate keys.** Every YAML document the console reads (each fragment, a
 single `config.yaml`, registry rows and registry documents) is read by one
@@ -62,8 +78,10 @@ deployment's own `x-` keys can hold them.
 """
 from __future__ import annotations
 
+import copy
 import os
-from collections.abc import Hashable, Mapping
+import re
+from collections.abc import Callable, Hashable, Mapping
 from typing import Any, cast
 
 import yaml
@@ -82,6 +100,15 @@ BASE_PREFIX = "_"
 #: is one so that each page set is its own file and two page sets built at
 #: once never edit the same file.
 MERGED_KEYS = frozenset({"pages"})
+
+#: Top-level keys only the deployment declares, never a preset.
+DEPLOYMENT_KEYS = frozenset({"presets", "values"})
+
+#: `${name}`, or `$${...}` (a literal `${...}`).
+_REFERENCE = re.compile(r"\$(\$)?\{([^}]*)\}")
+
+#: A value's name: Compose's variable-name rule.
+VALUE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 
 _MERGE_TAG = "tag:yaml.org,2002:merge"
@@ -197,15 +224,48 @@ def fragment_files(directory: str) -> tuple[list[str], list[str]]:
     return loaded, skipped
 
 
+class _Combined:
+    """Base fragments and adapters combined by the directory rules: a base
+    key has one owner, a `MERGED_KEYS` id one declaration, and adapters keep
+    their order."""
+
+    def __init__(self) -> None:
+        self.base: dict[str, object] = {}
+        self.merged: dict[str, dict[str, object]] = {}
+        self.owners: dict[tuple[str, str], str] = {}
+        self.adapters: list[object] = []
+
+    def add_base(self, label: str, doc: dict[str, object]) -> None:
+        overlap = sorted((set(doc) & set(self.base)) - MERGED_KEYS)
+        if overlap:
+            raise refused(FragmentError, f"{label} {overlap}", "redefined from an earlier base fragment")
+        doc = dict(doc)
+        for key in sorted(MERGED_KEYS & set(doc)):
+            part = doc.pop(key)
+            if not isinstance(part, dict):
+                raise refused(FragmentError, f"{label} {key}", "must be a mapping of id to declaration")
+            found = dict(entries(cast("dict[object, object]", part)))
+            into = self.merged.setdefault(key, {})
+            self.base.setdefault(key, into)
+            twice = sorted(set(found) & set(into))
+            if twice:
+                by = sorted({self.owners[(key, i)] for i in twice})
+                raise refused(FragmentError, f"{label} {key} {twice} (also in {', '.join(by)})",
+                              "already declared")
+            into.update(found)
+            self.owners.update({(key, i): label for i in found})
+        self.base.update(doc)
+
+    def config(self) -> dict[str, object]:
+        return {**self.base, "adapters": self.adapters}
+
+
 def assemble(directory: str) -> dict[str, object]:
     """The config a `config.d/` directory declares. Raises `FragmentError`."""
     names = fragment_files(directory)[0]
     if not names:
         raise refused(FragmentError, directory, "holds no *.yaml fragments")
-    base: dict[str, object] = {}
-    merged: dict[str, dict[str, object]] = {}
-    owners: dict[tuple[str, str], str] = {}
-    adapters: list[dict[str, object]] = []
+    combined = _Combined()
     for fname in names:
         raw = load_config_yaml(os.path.join(directory, fname))
         if not isinstance(raw, dict):
@@ -214,30 +274,13 @@ def assemble(directory: str) -> dict[str, object]:
         if fname.startswith(BASE_PREFIX):
             if "adapters" in doc:
                 raise refused(FragmentError, fname, 'a base fragment must not carry `adapters:`; declare each adapter in its own file')
-            overlap = sorted((set(doc) & set(base)) - MERGED_KEYS)
-            if overlap:
-                raise refused(FragmentError, f"{fname} {overlap}", "redefined from an earlier base fragment")
-            for key in sorted(MERGED_KEYS & set(doc)):
-                part = doc.pop(key)
-                if not isinstance(part, dict):
-                    raise refused(FragmentError, f"{fname} {key}", "must be a mapping of id to declaration")
-                found = dict(entries(cast("dict[object, object]", part)))
-                into = merged.setdefault(key, {})
-                base.setdefault(key, into)
-                twice = sorted(set(found) & set(into))
-                if twice:
-                    by = sorted({owners[(key, i)] for i in twice})
-                    raise refused(FragmentError, f"{fname} {key} {twice} (also in {', '.join(by)})",
-                                  "already declared")
-                into.update(found)
-                owners.update({(key, i): fname for i in found})
-            base.update(doc)
+            combined.add_base(fname, doc)
             continue
         name, kind = doc.get("name"), doc.get("kind")
         if not name or not kind:
             raise refused(FragmentError, fname, 'an adapter fragment needs `name` and `kind`')
-        adapters.append(doc)
-    return {**base, "adapters": adapters}
+        combined.adapters.append(doc)
+    return combined.config()
 
 
 def with_presets(config: dict[str, object]) -> dict[str, object]:
@@ -253,11 +296,67 @@ def with_presets(config: dict[str, object]) -> dict[str, object]:
     if twice:
         raise refused(FragmentError, "presets", "names a preset more than once")
     available = sorted(os.listdir(PRESETS_DIR))
-    preset_adapters: list[object] = []
+    combined = _Combined()
     for name in names:
         if name not in available:
             raise refused(FragmentError, "presets", "names a preset the package does not ship (see console/presets/)")
         preset = assemble(os.path.join(PRESETS_DIR, name))
-        preset_adapters.extend(cast("list[object]", preset["adapters"]))
-    own = cast("list[object]", config.get("adapters") or [])
-    return {**config, "adapters": [*preset_adapters, *own]}
+        held = sorted(DEPLOYMENT_KEYS & set(preset))
+        if held:
+            raise refused(FragmentError, f"preset {name} {held}", "only the deployment declares these")
+        combined.adapters.extend(cast("list[object]", preset.pop("adapters")))
+        combined.add_base(f"preset {name}", preset)
+    combined.add_base("the deployment", {k: v for k, v in config.items() if k != "adapters"})
+    combined.adapters.extend(cast("list[object]", config.get("adapters") or []))
+    return combined.config()
+
+
+def interpolate(config: dict[str, object]) -> tuple[dict[str, object], list[str]]:
+    """`config` without its `values:`, each `${name}` in a string replaced by
+    that value, and what `values:` declares that no string names (one line,
+    or none). Raises `FragmentError` on a malformed `values:`, a reference it
+    does not declare, or an embedded value that is not text or an integer."""
+    config = dict(config)
+    raw = config.pop("values", None)
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise refused(FragmentError, "values", "must be a mapping of name to value", raw)
+    values = dict(entries(cast("dict[object, object]", raw)))
+    bad = sorted(n for n in values if not VALUE_NAME.match(n))
+    if bad:
+        raise refused(FragmentError, f"values {bad}", "a name is a letter or _, then letters, digits or _")
+    used: set[str] = set()
+
+    def lookup(name: str, where: str) -> object:
+        if name not in values:
+            raise refused(FragmentError, where, "names a ${value} that `values:` does not declare")
+        used.add(name)
+        return values[name]
+
+    def one(where: str) -> Callable[[re.Match[str]], str]:
+        def substitute(match: re.Match[str]) -> str:
+            if match.group(1):
+                return "${" + match.group(2) + "}"
+            got = lookup(match.group(2), where)
+            if isinstance(got, bool) or not isinstance(got, (str, int)):
+                raise refused(FragmentError, where, "embeds a ${value} that is not text or an integer", got)
+            return str(got)
+        return substitute
+
+    def walk(node: object, where: str) -> object:
+        if isinstance(node, dict):
+            return {k: walk(v, f"{where}.{k}" if where else str(k))
+                    for k, v in cast("dict[object, object]", node).items()}
+        if isinstance(node, list):
+            return [walk(v, f"{where}[{i}]") for i, v in enumerate(cast("list[object]", node))]
+        if not isinstance(node, str):
+            return node
+        whole = _REFERENCE.fullmatch(node)
+        if whole and not whole.group(1):
+            return copy.deepcopy(lookup(whole.group(2), where))
+        return _REFERENCE.sub(one(where), node)
+
+    out = cast("dict[str, object]", walk(config, ""))
+    unused = sorted(set(values) - used)
+    return out, [f"values {unused}: declared but never named as ${{name}}"] if unused else []

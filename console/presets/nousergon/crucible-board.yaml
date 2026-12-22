@@ -1,0 +1,35 @@
+name: crucible-board
+kind: s3-records
+enabled: true
+produces: [decision]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/board/current.json
+  kind: decision
+  question: What does the Crucible v2 board say today, row by row, and what is red?
+  key_pattern: "crucible/board/current\\.json$"
+  records_path: rows
+  id_template: "crucible-board:{id}"
+  as_of_field: generated_at
+  state_field: console_state
+  facets:
+    pipeline: {value: crucible-board}
+    pane: {value: crucible-v2}
+    crucible_objective:
+      path: id
+      map:
+        "objective:autonomy": autonomy
+        "objective:one_command": one-command
+        "objective:no_third_state": two-statuses
+        "objective:attribution": attribution
+        "objective:alerting": alerting
+        "objective:transparency": transparency
+  fields:
+    board_state: {path: state}
+    source: {path: source}
+    section: {path: section}
+    title: {path: title}
+    detail: {path: detail}
+    artifact: {path: artifact}
+    last_read: {path: last_read}
+    means_when_red: {path: means_when_red}

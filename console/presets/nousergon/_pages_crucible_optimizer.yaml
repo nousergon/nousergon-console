@@ -1,0 +1,42 @@
+pages:
+  crucible-optimizer:
+    product: crucible
+    title: The optimizer over time
+    section: trading
+    question: How much does the optimizer trade each day, how much cash does it keep, and how many names does it hold?
+    range: all
+    links:
+      - title: The order book, one day at a time
+        url: /page/order-book
+    sections:
+      - type: chart
+        title: Turnover (one way) and cash weight per day
+        empty: No order book has been saved yet.
+        select: {facets: {crucible_trading: order-book-day}}
+        x: trading_day
+        fields: [turnover_one_way, cash_weight]
+      - type: chart
+        title: Portfolio volatility (annualised) and active share per day
+        empty: No order book has been saved yet.
+        select: {facets: {crucible_trading: order-book-day}}
+        x: trading_day
+        fields: [portfolio_vol_ann, active_share]
+      - type: chart
+        title: Names held per day
+        empty: No order book has been saved yet.
+        select: {facets: {crucible_trading: order-book-day}}
+        x: trading_day
+        fields: [positions]
+      - type: chart
+        title: Trading cost per day (bps)
+        empty: No order book has been saved yet.
+        select: {facets: {crucible_trading: order-book-day}}
+        x: trading_day
+        fields: [cost_bps]
+      - type: table
+        title: Every saved book
+        empty: No order book has been saved yet.
+        select: {facets: {crucible_trading: order-book-day}}
+        fields: [trading_day, positions, cash_weight, turnover_one_way, portfolio_vol_ann, active_share, risk_aversion, vol_target_annual, cost_bps, notional_usd, s_champion]
+        sort: -trading_day
+        limit: 30

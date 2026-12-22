@@ -1,0 +1,33 @@
+name: pipeline-reliability-weekly
+kind: pipeline-reliability
+enabled: true
+produces:
+- cycle
+- signal
+config:
+  region: us-east-1
+  role_field: pipeline_role
+  cadence_roles:
+  - weekly
+  recovery_roles:
+  - watch-rerun
+  - recovery
+  state_machines:
+  - arn: arn:aws:states:us-east-1:${aws_account_id}:stateMachine:${weekly_state_machine}
+    pipeline_key: weekly
+    cadence: weekday
+    cadence_weekdays: [5]
+    gate_skip_state_names: [WeeklyRunDaySkip]
+    degraded_error_names: [DegradedRun]
+    stage_states:
+    - WaitForCollectionManifests
+    - ResearchPredictorParallel
+    - PredictorTraining
+    - Evaluator
+    cutovers:
+    - date: '2026-08-15'
+      label: per-stage spot repoint
+      ref: nousergon-data#1269
+    - date: '2026-10-03'
+      label: data stages moved to standalone collection
+      ref: nousergon-data#1930

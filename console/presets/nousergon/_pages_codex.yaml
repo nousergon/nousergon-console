@@ -1,0 +1,90 @@
+pages:
+  codex:
+    title: Codex review
+    section: ops
+    question: How many findings has the Codex review raised, how many were confirmed or false positives, how many are still unverified, how did the draft pilot's attempts and patches fare, and how many Claude-authored items did the sweep validation pass?
+    links:
+      - title: The plan (verdict vocabulary, precision, the triage loop)
+        url: https://github.com/nousergon/nous-ergon-ops/blob/main/plans/2026-10-30-codex-reviewer.md
+      - title: Open Codex finding issues (alpha-engine-config, "Codex review" in the title)
+        url: https://github.com/nousergon/alpha-engine-config/issues?q=is%3Aissue+is%3Aopen+%22Codex+review%22+in%3Atitle
+      - title: "Source (ops/checks/codex_review/stats.json)"
+        url: https://us-east-1.console.aws.amazon.com/s3/object/${research_bucket}?region=us-east-1&prefix=ops/checks/codex_review/stats.json
+      - title: "Verdict ledger, review (ops/daily-summaries/codex-review/verdicts/)"
+        url: https://us-east-1.console.aws.amazon.com/s3/buckets/${research_bucket}?region=us-east-1&prefix=ops/daily-summaries/codex-review/verdicts/
+      - title: "Verdict ledger, draft pilot (ops/daily-summaries/codex-draft/verdicts/)"
+        url: https://us-east-1.console.aws.amazon.com/s3/buckets/${research_bucket}?region=us-east-1&prefix=ops/daily-summaries/codex-draft/verdicts/
+    sections:
+      - type: tiles
+        title: Review, running total
+        empty: "No data yet: ops/checks/codex_review/stats.json has not been published"
+        tiles:
+          - {label: Findings raised, field: found, select: {kind: signal, facets: {record: codex-stats, table: total}}}
+          - {label: Confirmed, field: confirmed, select: {kind: signal, facets: {record: codex-stats, table: total}}}
+          - {label: False positive, field: false_positive, select: {kind: signal, facets: {record: codex-stats, table: total}}}
+          - {label: Already fixed, field: already_fixed, select: {kind: signal, facets: {record: codex-stats, table: total}}}
+          - {label: Unverified, field: unverified, select: {kind: signal, facets: {record: codex-stats, table: total}}}
+          - {label: Precision (confirmed / judged), field: precision, select: {kind: signal, facets: {record: codex-stats, table: total}}}
+          - {label: Nights with findings and no verdicts file, field: nights_without_verdicts, select: {kind: signal, facets: {record: codex-stats, table: total}}}
+      - type: tiles
+        title: Draft pilot, running total
+        empty: "No draft verdicts yet"
+        tiles:
+          - {label: Issues attempted, field: draft_attempted, select: {kind: signal, facets: {record: codex-stats, table: total}}}
+          - {label: Patches drafted, field: draft_drafted, select: {kind: signal, facets: {record: codex-stats, table: total}}}
+          - {label: Patches judged, field: draft_patches, select: {kind: signal, facets: {record: codex-stats, table: total}}}
+          - {label: Pushed as is, field: draft_pushed_as_is, select: {kind: signal, facets: {record: codex-stats, table: total}}}
+          - {label: Pushed with edits, field: draft_pushed_with_edits, select: {kind: signal, facets: {record: codex-stats, table: total}}}
+          - {label: Rejected, field: draft_rejected, select: {kind: signal, facets: {record: codex-stats, table: total}}}
+          - {label: Declines confirmed (already fixed), field: draft_decline_confirmed, select: {kind: signal, facets: {record: codex-stats, table: total}}}
+      - type: tiles
+        title: Sweep validation, running total
+        empty: "No validation verdicts yet: nothing under ops/checks/codex_review/queue/"
+        tiles:
+          - {label: Cycles validated, field: validation_nights, select: {kind: signal, facets: {record: codex-stats, table: total}}}
+          - {label: Items reviewed, field: validation_items, select: {kind: signal, facets: {record: codex-stats, table: total}}}
+          - {label: Pass, field: validation_pass, select: {kind: signal, facets: {record: codex-stats, table: total}}}
+          - {label: Findings, field: validation_findings, select: {kind: signal, facets: {record: codex-stats, table: total}}}
+          - {label: "Unavailable (skipped, stale or failed)", field: validation_unavailable, select: {kind: signal, facets: {record: codex-stats, table: total}}}
+      - type: table
+        title: Per reviewer night (UTC run date), newest first
+        empty: "No reviewer nights published yet"
+        select: {kind: signal, facets: {pane: codex-stats, table: night}}
+        fields: [key, found, need_attention, confirmed, false_positive, already_fixed, unverified, precision, verdicts_file]
+        sort: -key
+        limit: 200
+      - type: table
+        title: By category (running)
+        empty: "No findings yet"
+        select: {kind: signal, facets: {pane: codex-stats, table: category}}
+        fields: [key, found, confirmed, false_positive, already_fixed, unverified, precision]
+        sort: -found
+        limit: 50
+      - type: table
+        title: By repo (running)
+        empty: "No findings yet"
+        select: {kind: signal, facets: {pane: codex-stats, table: repo}}
+        fields: [key, found, confirmed, false_positive, already_fixed, unverified, precision]
+        sort: -found
+        limit: 100
+      - type: table
+        title: Draft pilot per night
+        empty: "No draft verdicts yet"
+        select: {kind: signal, facets: {pane: codex-stats, table: draft}}
+        fields: [key, patches, pushed_as_is, pushed_with_edits, rejected, decline_confirmed]
+        sort: -key
+        limit: 100
+      - type: table
+        title: Sweep validation per cycle (the Codex verdict on each Claude-authored item)
+        empty: "No validation verdicts yet"
+        select: {kind: signal, facets: {pane: codex-stats, table: validation}}
+        fields: [key, items, pass, findings, unavailable]
+        sort: -key
+        limit: 100
+      - type: table
+        title: Draft pilot attempts per night (its own run record)
+        empty: "No draft-pilot run records yet"
+        select: {kind: signal, facets: {pane: codex-stats, table: draft_run}}
+        fields: [key, issues, drafted, declined, blocked, failed, status]
+        sort: -key
+        limit: 100

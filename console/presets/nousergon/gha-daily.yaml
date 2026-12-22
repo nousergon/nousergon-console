@@ -1,0 +1,32 @@
+name: gha-daily
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: ci/runner_mode/console/
+  kind: signal
+  question: How many GitHub Actions job-minutes did each UTC day use against the 1,150 line, and where did they go?
+  key_pattern: "^ci/runner_mode/console/gha-daily\\.json$"
+  records_path: rows
+  id_template: "gha-day:{day}"
+  label_template: "GHA {day}"
+  as_of_field: day
+  state_field: state
+  state_map: {under_cap: HEALTHY, over_cap: DEGRADED}
+  facets:
+    record: {value: gha-day}
+    pane: {value: gha}
+  fields:
+    day: {path: day, render: text}
+    total_minutes: {path: total_minutes, render: count, unit: minutes, baseline: none, of: cap_minutes}
+    cap_minutes: {path: cap_minutes, render: count, unit: minutes, baseline: none}
+    over_cap_by: {path: over_cap_by, render: count, unit: minutes, baseline: none}
+    batch_minutes: {path: batch_minutes, render: count, unit: minutes, baseline: none}
+    one_off_pr_minutes: {path: one_off_pr_minutes, render: count, unit: minutes, baseline: none}
+    main_minutes: {path: main_minutes, render: count, unit: minutes, baseline: none}
+    dependabot_minutes: {path: dependabot_minutes, render: count, unit: minutes, baseline: none}
+    codex_minutes: {path: codex_minutes, render: count, unit: minutes, baseline: none}
+    by_event: {path: by_event_text, render: text}
+    by_branch_class: {path: by_branch_class_text, render: text}
+    by_repo: {path: by_repo_text, render: text}

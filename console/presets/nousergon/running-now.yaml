@@ -1,0 +1,34 @@
+name: running-now
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/checks/running-now/
+  kind: signal
+  question: What is running right now, and since when?
+  key_pattern: "^ops/checks/running-now/latest\\.json$"
+  records_path: rows
+  id_template: "running-now:{table}:{key}"
+  as_of_field: generated_utc
+  cadence: 2m
+  facets:
+    pane: {value: running-now}
+    table: {path: table}
+  fields:
+    key: {path: key, render: text}
+    running: {path: running, render: count, unit: running, baseline: none}
+    box_jobs: {path: box_jobs, render: count, unit: jobs, baseline: none}
+    engines: {path: engines, render: count, unit: units, baseline: none}
+    agents: {path: agents, render: count, unit: agents, baseline: none}
+    agents_stale: {path: agents_stale, render: count, unit: agents, baseline: none}
+    sources: {path: sources, render: text}
+    kind: {path: kind, render: text}
+    name: {path: name, render: text}
+    doing: {path: doing, render: text}
+    status: {path: status, render: text}
+    started: {path: started, render: text}
+    last_seen: {path: last_seen, render: text}
+    changed: {path: changed, render: text}
+    freshness: {path: freshness, render: text}
+    link: {path: link, render: link}

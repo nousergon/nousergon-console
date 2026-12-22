@@ -1,0 +1,29 @@
+name: features-summary
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/checks/nous-ergon-ops-feature-catalog/
+  kind: signal
+  question: How many features have their runbooks, and how many alerting components belong to no feature?
+  key_pattern: "^ops/checks/nous-ergon-ops-feature-catalog/summary\\.json$"
+  id_template: "features:summary"
+  label_template: "Feature catalog coverage"
+  as_of_field: generated_utc
+  state_field: status
+  state_map: {ok: HEALTHY, attention: DEGRADED}
+  facets:
+    record: {value: features-summary}
+    pane: {value: features}
+  fields:
+    features: {path: features, render: count, unit: features, baseline: none}
+    in_service: {path: in_service, render: count, unit: features, baseline: none}
+    features_with_gaps: {path: features_with_gaps, render: count, unit: features, baseline: none}
+    runbooks: {path: runbooks, render: count, unit: runbooks, baseline: none}
+    runbooks_without_front_matter: {path: runbooks_without_front_matter, render: count, unit: runbooks, baseline: none}
+    stale_runbooks: {path: stale_runbooks, render: count, unit: runbooks, baseline: none}
+    pageable_components: {path: pageable_components, render: count, unit: components, baseline: none}
+    uncovered_pageable: {path: uncovered_pageable, render: count, unit: components, baseline: none}
+    uncovered_pageable_list: {path: uncovered_pageable_list, render: text}
+    status_summary: {path: status_summary, render: text}

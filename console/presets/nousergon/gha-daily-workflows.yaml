@@ -1,0 +1,26 @@
+name: gha-daily-workflows
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: ci/runner_mode/console/
+  kind: signal
+  question: Which workflows used the most GitHub Actions job-minutes on the newest full UTC day, and on which events?
+  key_pattern: "^ci/runner_mode/console/gha-daily\\.json$"
+  records_path: workflows
+  id_template: "gha-workflow:{rank}"
+  label_template: "{workflow}"
+  as_of_field: day
+  state_field: state
+  state_map: {measured: HEALTHY}
+  facets:
+    record: {value: gha-workflow}
+    pane: {value: gha}
+  fields:
+    rank: {path: rank, render: count, unit: rank, baseline: none}
+    day: {path: day, render: text}
+    workflow: {path: workflow, render: text}
+    minutes: {path: minutes, render: count, unit: minutes, baseline: none}
+    runs: {path: runs, render: count, unit: runs, baseline: none}
+    by_event: {path: by_event_text, render: text}

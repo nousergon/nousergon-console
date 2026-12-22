@@ -1,0 +1,167 @@
+pages:
+  sprint-history:
+    title: Sprint history
+    section: ops
+    question: What is the current sprint's plan, how did the latest measured sprint go, and how do the sprints compare?
+    variables: [project]
+    links:
+      - title: Sprint records (nous-ergon-ops sprints/)
+        url: https://github.com/nousergon/nous-ergon-ops/tree/main/sprints
+      - title: "Source (ops/console/sprints/history.json)"
+        url: https://us-east-1.console.aws.amazon.com/s3/object/${research_bucket}?region=us-east-1&prefix=ops/console/sprints/history.json
+    sections:
+      - type: tiles
+        title: Current sprint
+        empty: "No data yet: ops/console/sprints/history.json has not been published"
+        tiles:
+          - {label: Sprint, field: sprint_label, select: {kind: signal, facets: {record: sprint-history, table: current}}}
+          - {label: State, field: state, select: {kind: signal, facets: {record: sprint-history, table: current}}}
+          - {label: Start, field: start, select: {kind: signal, facets: {record: sprint-history, table: current}}}
+          - {label: End, field: end, select: {kind: signal, facets: {record: sprint-history, table: current}}}
+          - {label: Committed items, field: committed, select: {kind: signal, facets: {record: sprint-history, table: current}}}
+          - {label: Committed closed, field: committed_closed, select: {kind: signal, facets: {record: sprint-history, table: current}}}
+      - type: table
+        title: Committed items (plan, newest sprint with a plan)
+        empty: "No sprint plan published yet"
+        select: {kind: signal, facets: {pane: sprint-history, table: plan, plan_kind: committed}}
+        fields: [issue, title, project, state, closes_when, due, overdue, red_line]
+        sort: project
+        sortable: [project, issue, state, due, overdue, red_line]
+        limit: 200
+      - type: table
+        title: Stretch items (plan, newest sprint with a plan)
+        empty: "No stretch items published yet"
+        select: {kind: signal, facets: {pane: sprint-history, table: plan, plan_kind: stretch}}
+        fields: [issue, title, project, state, closes_when, due, overdue, red_line]
+        sort: project
+        sortable: [project, issue, state, due, overdue, red_line]
+        limit: 200
+      - type: tiles
+        title: Sprint progress, newest measured day
+        empty: "No sprint day measured yet"
+        tiles:
+          - {label: Day, field: day_label, select: {kind: signal, facets: {record: sprint-history, table: daily_current}}}
+          - {label: Committed closed, field: closed_of_total, select: {kind: signal, facets: {record: sprint-history, table: daily_current}}}
+          - {label: Against the line, field: against_line, select: {kind: signal, facets: {record: sprint-history, table: daily_current}}}
+          - {label: "Claude usage against its line", field: claude_against_line, select: {kind: signal, facets: {record: sprint-history, table: daily_current}}}
+          - {label: "Codex usage against its line", field: codex_against_line, select: {kind: signal, facets: {record: sprint-history, table: daily_current}}}
+          - {label: Open pull requests, field: open_prs, select: {kind: signal, facets: {record: sprint-history, table: daily_current}}}
+          - {label: Brian touches so far, field: brian_touches_total, select: {kind: signal, facets: {record: sprint-history, table: daily_current}}}
+      - type: chart
+        title: Committed remaining per day against the ideal line
+        empty: "No sprint day measured yet"
+        select: {kind: signal, facets: {pane: sprint-history, table: daily}}
+        x: date
+        sort: date
+        fields: [remaining, ideal_remaining]
+      - type: chart
+        title: Claude weekly usage at sweep end against its backstop line, per day
+        empty: "No usage meter recorded for a sprint day yet"
+        select: {kind: signal, facets: {pane: sprint-history, table: daily}}
+        x: date
+        sort: date
+        fields: [claude_meter_end, claude_line]
+      - type: chart
+        title: Codex weekly usage at sweep end against its backstop line, per day
+        empty: "No usage meter recorded for a sprint day yet"
+        select: {kind: signal, facets: {pane: sprint-history, table: daily}}
+        x: date
+        sort: date
+        fields: [codex_meter_end, codex_line]
+      - type: chart
+        title: Pull requests merged per day, by model family
+        empty: "No merges measured by day yet"
+        select: {kind: signal, facets: {pane: sprint-history, table: daily}}
+        x: date
+        sort: date
+        fields: [merged_claude, merged_codex]
+      - type: chart
+        title: Planned against delivered per day
+        empty: "No planned or delivered counts yet"
+        select: {kind: signal, facets: {pane: sprint-history, table: daily}}
+        x: date
+        sort: date
+        fields: [planned_n, delivered]
+      - type: chart
+        title: Codex chain per night
+        empty: "No Codex chain counts recorded for a sprint day yet"
+        select: {kind: signal, facets: {pane: sprint-history, table: daily}}
+        x: date
+        sort: date
+        fields: [started, chain_delivered, judged, clean, landed]
+      - type: table
+        title: Every sprint day (newest first)
+        empty: "No sprint day measured yet"
+        select: {kind: signal, facets: {pane: sprint-history, table: daily}}
+        fields: [date, day_label, committed_closed, remaining, ideal_remaining, ahead_by, closed_today, stretch_closed, pulled_in_closed, merged_claude, merged_codex, red_line_merges, open_prs_start, open_prs, open_issues_start, open_issues, claude_meter_start, claude_meter_end, claude_line, claude_usage_pct_of_line, codex_meter_start, codex_meter_end, codex_line, codex_usage_pct_of_line, brian_touches, planned_n, delivered, hit_rate_pct, review_notes, started, chain_delivered, judged, clean, landed, clean_rate, canary]
+        sort: -date
+        sortable: [date, remaining, delivered]
+        limit: 31
+      - type: table
+        title: Each project per day (closed of committed)
+        empty: "No sprint day measured yet"
+        select: {kind: signal, facets: {pane: sprint-history, table: project_day}}
+        fields: [project, date, closed_of_total]
+        sort: project
+        sortable: [project, date]
+        limit: 500
+      - type: tiles
+        title: Newest measured sprint
+        empty: "No measured sprint yet"
+        tiles:
+          - {label: Sprint, field: sprint_label, select: {kind: signal, facets: {record: sprint-history, table: latest_measured}}}
+          - {label: Committed, field: committed, select: {kind: signal, facets: {record: sprint-history, table: latest_measured}}}
+          - {label: Delivered, field: delivered, select: {kind: signal, facets: {record: sprint-history, table: latest_measured}}}
+          - {label: Delivered percent, field: delivered_pct, select: {kind: signal, facets: {record: sprint-history, table: latest_measured}}}
+          - {label: Carried, field: carried, select: {kind: signal, facets: {record: sprint-history, table: latest_measured}}}
+          - {label: Longest untouched hours, field: untouched_hours_longest, select: {kind: signal, facets: {record: sprint-history, table: latest_measured}}}
+          - {label: Times Brian had to act, field: brian_touches, select: {kind: signal, facets: {record: sprint-history, table: latest_measured}}}
+      - type: chart
+        title: Delivered percent per sprint
+        empty: "No measured sprint yet"
+        select: {kind: signal, facets: {pane: sprint-history, table: sprint}}
+        x: sprint_label
+        sort: sprint
+        fields: [delivered_pct]
+      - type: chart
+        title: Drafted per sprint, by model family
+        empty: "No drafted counts measured yet"
+        select: {kind: signal, facets: {pane: sprint-history, table: sprint}}
+        x: sprint_label
+        sort: sprint
+        fields: [claude_drafted, codex_drafted]
+      - type: chart
+        title: Reviewed per sprint, by model family
+        empty: "No reviewed counts measured yet"
+        select: {kind: signal, facets: {pane: sprint-history, table: sprint}}
+        x: sprint_label
+        sort: sprint
+        fields: [claude_reviewed, codex_reviewed]
+      - type: chart
+        title: Merged per sprint, by model family
+        empty: "No merged counts measured yet"
+        select: {kind: signal, facets: {pane: sprint-history, table: sprint}}
+        x: sprint_label
+        sort: sprint
+        fields: [claude_merged, codex_merged]
+      - type: chart
+        title: Usage percent of line per sprint (average), by model family
+        empty: "No usage measured yet"
+        select: {kind: signal, facets: {pane: sprint-history, table: sprint}}
+        x: sprint_label
+        sort: sprint
+        fields: [claude_usage_pct_of_line_avg, codex_usage_pct_of_line_avg]
+      - type: table
+        title: Every sprint
+        empty: "No sprints published yet"
+        select: {kind: signal, facets: {pane: sprint-history, table: sprint}}
+        fields: [sprint, start, end, state, committed, delivered, delivered_pct, delivered_pct_change, carried, untouched_hours_longest, brian_touches, summary]
+        sort: -sprint
+        limit: 100
+      - type: table
+        title: Each project across sprints
+        empty: "No project results published yet"
+        select: {kind: signal, facets: {pane: sprint-history, table: project}}
+        fields: [series, committed, delivered, delivered_pct, delivered_pct_change, carried, new_date, miss_reason]
+        sort: series
+        limit: 500

@@ -1,0 +1,20 @@
+reports:
+  feeds:
+    - id: operator-report
+      title: Operator report
+      kind: run
+      facets: {pane: reports, report: operator-report}
+      recent_days: 14
+      archive: s3://${research_bucket}/ops/checks/console_review/reports/YYYY-MM-DD.md
+    - id: reading-list
+      title: Reading list
+      kind: run
+      facets: {pane: reports, report: reading-list}
+      recent_days: 56
+      archive: s3://${research_bucket}/ops/reading-list/week-YYYY-MM-DD.md
+    - id: watch-list
+      title: Courses, videos and podcasts
+      kind: run
+      facets: {pane: reports, report: watch-list}
+      recent_days: 56
+      archive: s3://${research_bucket}/ops/reading-list/watch/week-YYYY-MM-DD.md

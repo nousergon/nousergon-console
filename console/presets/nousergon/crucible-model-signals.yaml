@@ -1,0 +1,22 @@
+name: crucible-model-signals
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/signals/
+  kind: signal
+  question: Which names did the Research slot's champion hand to the next stage each week?
+  key_pattern: "^crucible/signals/(?P<day>\\d{4}-\\d{2}-\\d{2})/signals\\.json$"
+  id_template: "crucible-signals:{day}"
+  state_default: published
+  window_days: 120
+  facets:
+    pane: {value: crucible-v2}
+    crucible_models: {value: signals}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    slot: {path: slot, render: text}
+    champion: {path: champion, render: text}
+    names: {path: members, render: count, format: length, unit: names, baseline: none}
+    members: {path: members, render: text}

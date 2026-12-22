@@ -1,0 +1,26 @@
+name: thread-feed-recent
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/console/thread-feed/
+  kind: run
+  question: What have the project threads reported most recently, across all of them?
+  key_pattern: "^ops/console/thread-feed/index\\.json$"
+  records_path: recent
+  id_template: "thread-feed:report:{thread}:{at}"
+  label_template: "{title}"
+  as_of_field: at
+  state_default: HEALTHY
+  facets:
+    pane: {value: thread-updates}
+    record: {value: thread-feed-report}
+  fields:
+    title: {path: title, render: text}
+    status: {path: status, render: text}
+    update: {path: update, render: text}
+    ask: {path: ask, render: text}
+    link: {path: link, render: link}
+    age: {path: age, render: text}
+    at: {path: at, render: text}

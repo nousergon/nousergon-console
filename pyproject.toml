@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=68", "setuptools-scm>=9.2,<10"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "nousergon-console"
-version = "0.1.0"
+dynamic = ["version"]
 description = "A read-only fleet index that persists nothing and reports what it cannot see."
 readme = "README.md"
 license = {text = "AGPL-3.0-only"}
@@ -19,7 +19,7 @@ dependencies = [
     # it): every rule about which files a registry folder may hold and which
     # ids may repeat lives there, not here. Exact release: a newer loader is a
     # deliberate bump, not a drift.
-    "nousergon-lib==0.124.286",
+    "nousergon-lib==0.124.294",
 ]
 
 [project.optional-dependencies]
@@ -35,6 +35,14 @@ aws = ["boto3>=1.34"]
 # fleet-specific dependency; see console/adapters/pipeline_reliability.py.
 calendar = ["pandas-market-calendars>=4.0"]
 
+# PEP 735 groups: the one home of the release-channel pin. test.yml and release.yml install
+# them with `pip install --group` (pip >= 25.1; their venvs use --upgrade-deps), so neither
+# workflow types the pin.
+[dependency-groups]
+release = ["nousergon-lib==0.124.294"]
+# test.yml also compiles the host lock with uv.
+release-build = [{include-group = "release"}, "uv==0.12.24"]
+
 [project.scripts]
 nousergon-console = "console.__main__:main"
 
@@ -46,6 +54,33 @@ include = ["console*"]
 # §2.6), not a build artifact — an installed console must be able to hand it to
 # an emitter that wants to validate against it.
 console = ["schemas/*.json", "static/*.css", "static/*.js", "static/vendor/*/*", "presets/*/*.yaml", "bases/*/*.yaml"]
+
+# Every main commit is a release: `console-version/X.Y.Z` anchors the version and each
+# commit after it adds `.postN`. The release channel restores the first anchor in CI.
+# A checkout with no reachable anchor (the box's editable install) builds as 0.0.0,
+# which the release channel refuses to publish.
+[tool.setuptools_scm]
+tag_regex = "^console-version/(?P<version>[0-9]+[.][0-9]+[.][0-9]+)$"
+version_scheme = "post-release"
+local_scheme = "no-local-version"
+fallback_version = "0.0.0"
+
+[tool.setuptools_scm.scm.git]
+describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "console-version/*"]
+
+# The hash-locked GitHub release that nousergon_lib.host_release installs
+# (nousergon_lib.release_channel; system-ops pins version + lock SHA-256). The one home
+# of the asset names, the anchor prefix and the host's extras: test.yml and release.yml
+# read them from `nousergon-release-channel metadata`, and the channel refuses a
+# [tool.setuptools_scm] above whose tag_regex or describe --match names other anchors.
+[tool.nousergon-release]
+package = "nousergon-console"
+manifest = "nousergon-console-wheel.json"
+host-lock = "nousergon-console-host.lock"
+tag-prefix = "console-version"
+first-anchor = "0.1.0"
+first-anchor-commit = "7fd3c4e1d482f08ec5b2f3a68a49e922b44e4fcb"
+extras = ["aws", "calendar"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

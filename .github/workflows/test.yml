@@ -18,9 +18,13 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # Full history: the release candidate step's ensure-version-anchor checks the first
+          # anchor commit is an ancestor, and setuptools-scm counts the commits since it.
+          fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.12"
+          python-version-file: .python-version
       - name: Install
         run: pip install -e ".[test]"
       - name: Audit dependencies
@@ -144,3 +148,55 @@ jobs:
         # `metrics` binding the schema does not have, so it counts only for ids
         # and aliases.
         run: python -m nousergon_lib.component_registry example/registry.d --beside example/bindings.d
+
+      # The release candidate (row C-1, console to system-ops). The box installs the
+      # host lock with `pip install --no-deps --require-hashes` (nousergon_lib.host_release),
+      # so the lock must hold every transitive pin of the install with the channel's extras
+      # and then this wheel at its release URL. The smoke installs that complete lock the
+      # same way, with only the wheel's URL pointed at the local build, after checking the
+      # URL is this repository's release download for the tag. On main, release.yml
+      # publishes these files. Every name comes from the channel's metadata.
+      - name: Build the wheel, compile the host lock and install the lock hash-checked
+        id: candidate
+        run: |
+          set -euo pipefail
+          python -m venv --upgrade-deps "$RUNNER_TEMP/channel"
+          "$RUNNER_TEMP/channel/bin/pip" install --quiet --group release-build
+          channel="$RUNNER_TEMP/channel/bin/nousergon-release-channel"
+          meta=$("$channel" metadata)
+          lock=$(jq -r .host_lock <<< "$meta")
+          requirement=$(jq -r .requirement <<< "$meta")
+          mapfile -t extras < <(jq -r '.extras[] | "--extra", .' <<< "$meta")
+          "$channel" ensure-version-anchor
+          python -m pip wheel --quiet --no-deps --wheel-dir dist .
+          "$RUNNER_TEMP/channel/bin/uv" pip compile pyproject.toml "${extras[@]}" \
+            --universal --python-version "$(< .python-version)" --generate-hashes --no-header -o dist/host-deps.txt
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          view=$("$channel" record dist "$GITHUB_SHA")
+          wheel=$(jq -r .wheel <<< "$view")
+          url=$(jq -r .wheel_url <<< "$view")
+          test "$url" = "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$(jq -r .tag <<< "$view")/$wheel"
+          test "$(grep -cF "$requirement @ $url " "dist/$lock")" = 1
+          locked=$(< "dist/$lock")
+          printf '%s\n' "${locked/"$requirement @ $url "/"$requirement @ file://$PWD/dist/$wheel "}" > "$RUNNER_TEMP/smoke.lock"
+          python -m venv "$RUNNER_TEMP/host"
+          "$RUNNER_TEMP/host/bin/pip" install --quiet --no-deps --require-hashes -r "$RUNNER_TEMP/smoke.lock"
+          "$RUNNER_TEMP/host/bin/pip" check
+          # pip check ignores extras; resolving them offline fails if any extra's dependency is absent.
+          "$RUNNER_TEMP/host/bin/pip" install --quiet --no-index --dry-run "$requirement"
+          "$RUNNER_TEMP/host/bin/nousergon-console" --help >/dev/null
+          {
+            echo "artifact=$(jq -r .ci_artifact <<< "$meta")"
+            echo "manifest=$(jq -r .manifest <<< "$meta")"
+            echo "lock=$lock"
+            echo "wheel=$wheel"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: ${{ steps.candidate.outputs.artifact }}-${{ github.run_attempt }}
+          path: |
+            dist/${{ steps.candidate.outputs.wheel }}
+            dist/${{ steps.candidate.outputs.manifest }}
+            dist/${{ steps.candidate.outputs.lock }}
+          if-no-files-found: error

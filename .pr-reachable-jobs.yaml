@@ -6,8 +6,10 @@ schema_version: 1
 pr_reachable:
   test.yml:pytest: >-
     Installs this checkout and runs its unit tests, a lint step and the
-    example-config index build, all over the tree. The one token-using step
-    (coverage badge) is gated to push on main.
+    example-config index build, all over the tree, then builds this tree's
+    wheel and host lock and installs them hash-checked in a fresh venv. The
+    token-using steps (coverage badge, release-candidate upload) are gated to
+    push on main.
   cost-gate.yml:cost-gate: >-
     Grades the diff between base and head with the pinned nousergon-lib cost
     gate; reads only the checkout.

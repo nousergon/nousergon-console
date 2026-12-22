@@ -867,7 +867,6 @@ def test_the_build_never_dies_because_the_journal_could_not_be_written():
     index, which is louder than a stack trace in a log nobody reads."""
     idx = build_index({
         "milestones": _journalled(),
-        "console": {"repo_root": "."},
     })
     [report] = M.journal_report(idx)
     # No credentials in the test environment: the default reader raises, and

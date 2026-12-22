@@ -15,6 +15,11 @@ dependencies = [
     # markdown.py) with raw HTML off — CommonMark-compliant, GFM tables built
     # in, pure Python, one dependency (`mdurl`).
     "markdown-it-py>=3.0,<5",
+    # The one loader for component registries (`yaml-directory` reads through
+    # it): every rule about which files a registry folder may hold and which
+    # ids may repeat lives there, not here. Exact release: a newer loader is a
+    # deliberate bump, not a drift.
+    "nousergon-lib==0.124.286",
 ]
 
 [project.optional-dependencies]
@@ -29,10 +34,6 @@ aws = ["boto3>=1.34"]
 # default TradingDayChecker. A generic, unaffiliated OSS library — not a
 # fleet-specific dependency; see console/adapters/pipeline_reliability.py.
 calendar = ["pandas-market-calendars>=4.0"]
-# The host deploy: nousergon_lib.host_deploy runs the console's `units`, `qualify` and
-# `probe` commands (console/host_units.py, qualify.py, probe.py) and owns everything else.
-# 0.124.286 is the first nousergon-lib release with host_deploy (lib#657).
-deploy = ["nousergon-lib==0.124.286"]
 
 [project.scripts]
 nousergon-console = "console.__main__:main"
@@ -71,7 +72,7 @@ host-lock = "nousergon-console-host.lock"
 tag-prefix = "console-version"
 first-anchor = "0.1.0"
 first-anchor-commit = "7fd3c4e1d482f08ec5b2f3a68a49e922b44e4fcb"
-extras = ["aws", "calendar", "deploy"]
+extras = ["aws", "calendar"]
 ci-workflow = ".github/workflows/test.yml"
 ci-job = "pytest"
 

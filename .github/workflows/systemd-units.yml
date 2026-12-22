@@ -36,7 +36,7 @@ jobs:
         # tests/systemd/test_live_deploy.py hash-locks these and host_deploy installs them with
         # `pip install --no-deps --require-hashes`, as it installs a release on the box.
         run: |
-          pip wheel --quiet --wheel-dir "$RUNNER_TEMP/wheels" ".[aws,calendar,deploy]"
+          pip wheel --quiet --wheel-dir "$RUNNER_TEMP/wheels" ".[aws,calendar]"
           ls "$RUNNER_TEMP/wheels" | wc -l
       - name: Build a bootable Ubuntu rootfs for the reboot test
         if: matrix.host == 'ubuntu-24.04'
@@ -65,6 +65,6 @@ jobs:
             python="$RUNNER_TEMP/venv/bin/python"
           fi
           "${on[@]}" systemctl --version
-          "${on[@]}" "$python" -m pip install --quiet -e ".[test,deploy]" "moto[s3,cloudwatch]==5.1.18"
+          "${on[@]}" "$python" -m pip install --quiet -e ".[test]" "moto[s3,cloudwatch]==5.1.18"
           "${on[@]}" NOUSERGON_CONSOLE_SYSTEMD_TESTS=1 "$python" -m pytest tests/systemd -v \
             -p no:cacheprovider -rs --durations=5

@@ -12,12 +12,10 @@ import pytest
 import yaml
 
 from console.__main__ import main
-from console.adapters import yaml_directory
 from console.config import (TOP_LEVEL_KEYS, ConfigError, build_index, check_config, construct,
                             load_config, named_collections, serve_settings)
 from console.index.graph import Index
 from console.server.app import serve
-from console.model.envelope import AdapterStatus
 
 PAGE = {"title": "T", "question": "Q?", "sections": [{"type": "text", "body": "x"}]}
 SRC = {"src.yaml": {"name": "src", "kind": "object-store"}}
@@ -80,13 +78,13 @@ def test_directory_loads_as_the_one_file_it_declares(tmp_path):
     # A registry the serving build fails one source over (and `index` used to
     # crash on): every declared registry is read as its adapter reads it.
     ({"_a.yaml": {"registry": {"adapter": "yaml-directory", "path": "reg"}}, **SRC,
-      "reg/r.yaml": "component_id: a\ncomponent_id: b\n"}, "r.yaml: DuplicateKeyError in "),
+      "reg/r.yaml": "[1, 2]\n"}, "r.yaml: not a mapping with a component_id"),
     ({"d.yaml": {"name": "d", "kind": "declared-registry", "config": {"path": "docs/r.yaml"}},
       "docs/r.yaml": "rows: {}\nrows: {}\n"}, "r.yaml: DuplicateKeyError in "),
     # check read a yaml-directory path that is a file as one document; the
     # adapter reads a directory and failed the source (#408 r5)
     ({"_a.yaml": {"registry": {"adapter": "yaml-directory", "path": "reg.txt"}}, **SRC,
-      "reg.txt": "component_id: a\n"}, "reg.txt: is not a directory of registry rows"),
+      "reg.txt": "component_id: a\n"}, "reg.txt: unreadable: NotADirectoryError"),
     # safe_load kept the second `p` and lost the first, check green (#408 review)
     ({"_a.yaml": "pages:\n  p: {title: A}\n  p: {title: B}\n"}, "DuplicateKeyError in "),
     # two keys to YAML, one to a Python dict: refused by what it is (#408 r3)
@@ -99,6 +97,8 @@ def test_directory_loads_as_the_one_file_it_declares(tmp_path):
     # serve died on int("80a") after check passed (#408 review)
     ({"_a.yaml": {"console": {"port": "80a"}}, **SRC}, "console.port: must be an integer"),
     ({"_a.yaml": {"console": {"refresh_seconds": "5m"}}, **SRC}, "console.refresh_seconds: must be"),
+    # A deployment still naming the retired git-history root is told to delete it.
+    ({"_a.yaml": {"console": {"repo_root": "."}}, **SRC}, "retired key(s) ['repo_root']"),
 ])
 def test_check_refuses_a_tree_that_would_override_or_lose_a_declaration(
         tmp_path, capsys, files, says):
@@ -107,7 +107,6 @@ def test_check_refuses_a_tree_that_would_override_or_lose_a_declaration(
 
 
 @pytest.mark.parametrize("config", [
-    {"console": {"repo_root": 5}},
     {"console": {"liveness_watcher": [1]}},
     {"sql_credentials": ["x"]},
     {"adapters": [{"name": "a", "kind": "cloudwatch-metric", "enabled": True}]},
@@ -356,17 +355,6 @@ def test_serve_warns_where_check_refuses(tmp_path, caplog):
         f"{sorted(TOP_LEVEL_KEYS)} or an `x-` key"]
 
 
-def test_an_unreadable_registry_row_fails_its_source_not_the_build(tmp_path):
-    reg = tmp_path / "reg"
-    reg.mkdir()
-    (reg / "a.yaml").write_text("component_id: a\n")
-    (reg / "b.yaml").write_text("component_id: b\ncomponent_id: c\n")
-    result = yaml_directory.fetch({"path": str(reg)})
-    assert result.status is AdapterStatus.FAILED
-    assert [e.id for e in result.entities] == ["a"]
-    assert result.unavailable == (f"b.yaml: DuplicateKeyError in {reg / 'b.yaml'}, line 2, column 1",)
-
-
 def test_a_preset_adds_the_packaged_adapters_ahead_of_the_deployments(tmp_path):
     d = _tree(tmp_path, {"_base.yaml": {"presets": ["aws"]},
                          "own.yaml": {"name": "own", "kind": "object-store"}})
@@ -377,15 +365,13 @@ def test_a_preset_adds_the_packaged_adapters_ahead_of_the_deployments(tmp_path):
 def test_relative_local_paths_read_the_copy_beside_the_config(tmp_path, monkeypatch):
     """A release copies its config tree; a relative path read against the
     working directory would follow the mutable checkout instead (system-ops#17).
-    One rule for every declared path: an adapter's `LOCAL_PATHS`, a registry
-    block's, and `console.repo_root`."""
+    One rule for every declared path: an adapter's `LOCAL_PATHS` and a
+    registry block's."""
     d = _tree(tmp_path, {
-        "_base.yaml": {"console": {"repo_root": ".."},
-                       "registry": {"adapter": "yaml-directory", "path": "registry.d"}},
+        "_base.yaml": {"registry": {"adapter": "yaml-directory", "path": "registry.d"}},
         "r.yaml": {"name": "r", "kind": "sql-source", "config": {"database": "../x.db"}}})
     (tmp_path / "elsewhere").mkdir()
     monkeypatch.chdir(tmp_path / "elsewhere")
     config = load_config(str(d))
     assert config["adapters"][0]["config"]["database"] == str(tmp_path / "x.db")
     assert config["registry"]["path"] == str(d / "registry.d")
-    assert config["console"]["repo_root"] == str(tmp_path)

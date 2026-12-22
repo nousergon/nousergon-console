@@ -18,26 +18,11 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          # Full history, not the default shallow clone: §9.8 (onboarding
-          # cost) reads this repo's own git log to find when each registry
-          # row was added (console/index/onboarding.py), and a shallow clone
-          # would truncate that history and misattribute the finding — the
-          # code detects and degrades honestly rather than lying, but a
-          # shallow CI clone would mean §9.8 is never actually exercised here.
-          fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
       - name: Install
-        # The `deploy` extra (nousergon-lib, for console/host_units.py and its tests) goes in
-        # without its dependencies but pydantic, which host_deploy needs to import: the lib's
-        # boto3 would turn every baselined untyped `import boto3` into a new missing-stub error.
-        run: |
-          pip install -e ".[test]"
-          python -c "import tomllib; print(*tomllib.load(open('pyproject.toml', 'rb'))['project']['optional-dependencies']['deploy'], sep='\n')" > /tmp/deploy-extra.txt
-          pip install --no-deps -r /tmp/deploy-extra.txt
-          pip install pydantic
+        run: pip install -e ".[test]"
       - name: Audit dependencies
         run: |
           python -m pip install pip-audit
@@ -151,6 +136,15 @@ jobs:
         # unique, and fails the PR that introduces a duplicate.
         run: python -m console check-namespace --config config.example.yaml
 
+      - name: Check the example registry against the shared component schema
+        # The reader (`load`, used by the adapter and check-namespace) accepts
+        # an alias that equals another row's id within one folder. The strict
+        # rule, and the whole row schema, live in the lib's `check`, run here
+        # on the example registry. `bindings.d` holds a row with a console
+        # `metrics` binding the schema does not have, so it counts only for ids
+        # and aliases.
+        run: python -m nousergon_lib.component_registry example/registry.d --beside example/bindings.d
+
       # The release candidate (row C-1, console to system-ops). The box installs the
       # host lock with `pip install --no-deps --require-hashes` (nousergon_lib.host_release),
       # so the lock must hold every transitive pin of the install with the channel's extras
@@ -187,13 +181,8 @@ jobs:
           python -m venv "$RUNNER_TEMP/host"
           "$RUNNER_TEMP/host/bin/pip" install --quiet --no-deps --require-hashes -r "$RUNNER_TEMP/smoke.lock"
           "$RUNNER_TEMP/host/bin/pip" check
-          # pip check ignores extras, and pip rebuilds a URL requirement even when it is
-          # installed, so an offline pip dry-run cannot pass. uv honours an installed
-          # direct_url; with the compiled deps as constraints it reports any extra's missing
-          # dependency as one it would install.
-          plan=$("$RUNNER_TEMP/channel/bin/uv" pip install --dry-run --offline \
-            --python "$RUNNER_TEMP/host/bin/python" -c dist/host-deps.txt "$requirement" 2>&1)
-          grep -qx "Would make no changes" <<< "$plan" || { echo "$plan"; exit 1; }
+          # pip check ignores extras; resolving them offline fails if any extra's dependency is absent.
+          "$RUNNER_TEMP/host/bin/pip" install --quiet --no-index --dry-run "$requirement"
           "$RUNNER_TEMP/host/bin/nousergon-console" --help >/dev/null
           {
             echo "artifact=$(jq -r .ci_artifact <<< "$meta")"

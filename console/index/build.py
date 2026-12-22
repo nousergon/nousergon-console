@@ -98,7 +98,7 @@ STAGE_DEFINITIONS: dict[str, str] = {
     "triage_overlay_read": "Read the triage overlay. Null when not declared.",
     "exceptions_baseline_read": (
         "Read the exceptions baseline and its trend. Null when not declared."),
-    "onboarding_cost": "Compute section 9.8's onboarding cost (git history).",
+    "onboarding_cost": "Compute section 9.8's onboarding cost (declared dates).",
     "answer_latency": (
         "Run the standing question set against the index just built "
         "(section 9.4). Any graph fold it triggers is inside this span."),

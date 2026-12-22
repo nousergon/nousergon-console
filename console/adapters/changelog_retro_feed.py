@@ -189,8 +189,8 @@ def _default_reader() -> BodyReader | None:
     try:
         import json
 
-        import boto3  # type: ignore
-        from botocore.exceptions import BotoCoreError, ClientError  # type: ignore
+        import boto3  # type: ignore  # pyright: ignore[reportMissingTypeStubs]
+        from botocore.exceptions import BotoCoreError, ClientError  # type: ignore  # pyright: ignore[reportMissingTypeStubs]
     except ImportError:
         return None
 

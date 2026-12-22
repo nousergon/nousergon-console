@@ -10,6 +10,12 @@ pages:
       - title: "Source (ops/console/sprints/history.json)"
         url: https://us-east-1.console.aws.amazon.com/s3/object/${research_bucket}?region=us-east-1&prefix=ops/console/sprints/history.json
     sections:
+      - type: text
+        title: Publishing paused since 2026-12-22
+        body: >-
+          This page is not current. Since 2026-12-22 nothing republishes ops/console/sprints/history.json:
+          the workflow that did is off while the console moves out of nous-ergon-ops, and the sprint
+          records there last changed on 2026-12-11. Everything below is the last published file.
       - type: tiles
         title: Current sprint
         empty: "No data yet: ops/console/sprints/history.json has not been published"

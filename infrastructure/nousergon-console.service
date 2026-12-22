@@ -9,8 +9,10 @@ Type=simple
 User=ec2-user
 Group=ec2-user
 WorkingDirectory=/home/ec2-user/nousergon-console
-# Real config.yaml is delivered to this path by deploy-on-merge.sh from SSM
-# (never baked into the repo). The process binds loopback only — nginx is the
+# The legacy unit, kept only for rollback: host_deploy's converge(None) re-enables it
+# until the ops switch-off deletes it and its checkout. Its push deployer is gone, so
+# config.yaml at this path is whatever the last legacy deploy wrote (never baked into
+# the repo). The process binds loopback only — nginx is the
 # sole ingress; Cloudflare Access is the sole authenticator (console-policy §1.2).
 Environment=AWS_REGION=us-east-1
 # Two malloc arenas, not glibc's 8 per core: the build's fetch threads each

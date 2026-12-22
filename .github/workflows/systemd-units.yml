@@ -15,7 +15,7 @@ permissions:
 jobs:
   systemd:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -26,7 +26,13 @@ jobs:
       - name: Install the console with the deploy extra
         run: |
           python -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --quiet -e ".[test,deploy]"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet -e ".[test,deploy]" "moto[s3,cloudwatch]==5.1.18"
+      - name: Build this checkout and every dependency as local wheels for the live deploy tests
+        # tests/systemd/test_live_deploy.py hash-locks these and host_deploy installs them with
+        # `pip install --no-deps --require-hashes`, as it installs a release on the box.
+        run: |
+          "$RUNNER_TEMP/venv/bin/pip" wheel --quiet --wheel-dir "$RUNNER_TEMP/wheels" ".[aws,calendar,deploy]"
+          ls "$RUNNER_TEMP/wheels" | wc -l
       - name: Build a bootable Ubuntu rootfs for the reboot test
         run: |
           sudo apt-get update -q
@@ -36,5 +42,5 @@ jobs:
           systemctl --version | head -1
       - name: Injected-failure tests on real systemd
         run: |
-          sudo NOUSERGON_CONSOLE_SYSTEMD_TESTS=1 "$RUNNER_TEMP/venv/bin/python" -m pytest \
-            tests/systemd -v -p no:cacheprovider -rs
+          sudo NOUSERGON_CONSOLE_SYSTEMD_TESTS=1 NOUSERGON_CONSOLE_WHEELS="$RUNNER_TEMP/wheels" \
+            "$RUNNER_TEMP/venv/bin/python" -m pytest tests/systemd -v -p no:cacheprovider -rs --durations=0

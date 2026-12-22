@@ -31,10 +31,11 @@ aws = ["boto3>=1.34"]
 calendar = ["pandas-market-calendars>=4.0"]
 # The host deploy: nousergon_lib.host_deploy runs the console's `units`, `qualify` and
 # `probe` commands (console/host_units.py, qualify.py, probe.py) and owns everything else.
-# A hash-pinned archive of nousergon-lib PR 657's head so the host lock can carry it.
+# A hash-pinned archive of nousergon-lib PR 657's head (provisional: the head may move
+# again for systemd 252) so the host lock can carry it.
 # TODO(nousergon-lib#657): pin the first nousergon-lib release that contains #657 once it
 # merges; required before the box's release is unstaged.
-deploy = ["nousergon-lib @ https://github.com/nousergon/nousergon-lib/archive/902fcaecb8c341b3e322052476501f12af4b55f0.tar.gz#sha256=ad1f337b12524c9be8a595bc521313fd6f173f91b622d081299e45427b1239d4"]
+deploy = ["nousergon-lib @ https://github.com/nousergon/nousergon-lib/archive/c6f9b469d73298b1f59f4f3bac034b15ce3339f7.tar.gz#sha256=ef0cc57c50b4bfb5e19c96b81b37ea9ebeca4b9636115c9e88623f88ee0d828a"]
 
 [project.scripts]
 nousergon-console = "console.__main__:main"

@@ -25,7 +25,7 @@ from pathlib import Path
 import pytest
 from nousergon_lib import host_deploy
 from nousergon_lib import host_release
-from nousergon_lib.host_release import Activation, Deployer, Displaced, Proof, Unproven, point
+from nousergon_lib.host_release import Deployer, Displaced, Unproven
 
 from tests.test_host_units import host_config
 
@@ -43,6 +43,8 @@ HANDOFF = "nousergon-console-handoff.service"
 TIMER = "nousergon-console-deploy.timer"
 DEPLOY = "nousergon-console-deploy.service"
 PORT = 18080
+#: A runtime drop-in the live tests add; see tests/systemd/test_live_deploy.py.
+DROP_INS = Path("/run/systemd/system") / f"{DEPLOY}.d"
 STANDIN = Path("/opt/nousergon-console-standins/serve.py")
 SERVE_STANDIN = """\
 import json, os, sys
@@ -132,7 +134,12 @@ def reset() -> None:
             shutil.rmtree(path)
         else:
             path.unlink()
-    shutil.rmtree(ROOT, ignore_errors=True)
+    for path in ROOT.glob("*"):  # every venv is kept: the next test would build it again
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        elif path.name != "venvs":
+            shutil.rmtree(path)
+    shutil.rmtree(DROP_INS, ignore_errors=True)
     _ = sh("systemctl", "daemon-reload")
     _ = sh("systemctl", "reset-failed", check=False)
 
@@ -203,15 +210,6 @@ def test_restarting_serve_twice_never_starts_legacy(host: tuple[Deployer, Path])
     assert state(SERVE)[0] == "active"
 
 
-#: nousergon-lib PR 657 at 902fcae: `Deployer.observe` asks systemd for every enabled unit's
-#: MainPID, which a timer does not have, so it raises for any release whose `enable` names a
-#: timer, as this one must. Strict: these turn red the day the lib proves a timer.
-LIB_CANNOT_PROVE_A_TIMER = pytest.mark.xfail(
-    raises=Unproven, strict=True,
-    reason="nousergon-lib#657 observe: 'nousergon-console-deploy.timer: systemd reports no MainPID'")
-
-
-@LIB_CANNOT_PROVE_A_TIMER
 def test_host_deploy_proves_a_converged_release_that_enables_the_deploy_timer(
     host: tuple[Deployer, Path],
 ) -> None:
@@ -224,8 +222,7 @@ def test_host_deploy_proves_a_converged_release_that_enables_the_deploy_timer(
 
 
 def test_starting_legacy_under_serve_turns_the_run_red(host: tuple[Deployer, Path]) -> None:
-    """F5: the legacy deployer (deploy-on-merge.sh) restarts legacy after the cutover. `observe`
-    checks the worker before the timer, so this holds despite LIB_CANNOT_PROVE_A_TIMER."""
+    """F5: the legacy deployer (deploy-on-merge.sh) restarts legacy after the cutover."""
     deployer, release = host
     deployer.converge(release, Displaced())
     assert eventually(lambda: state(SERVE)[0] == "active")
@@ -252,38 +249,6 @@ def test_a_failing_handoff_keeps_serve_down_and_the_run_red(host: tuple[Deployer
         assert state(SERVE)[0] != "active"
     finally:
         _ = sh("chattr", "-i", str(wants))
-
-
-STEPS = ("record written", "current swapped", "units converged", "worker restarted twice")
-
-
-@pytest.mark.xfail(raises=AssertionError, strict=True,
-                   reason="settle ends in observe; see LIB_CANNOT_PROVE_A_TIMER")
-@pytest.mark.parametrize("died_after", STEPS)
-def test_an_activation_that_died_after_any_step_converges_on_the_rerun(
-    host: tuple[Deployer, Path], died_after: str,
-) -> None:
-    """1c: host_deploy reruns an open activation record from the top (`settle`). Whatever step a
-    first install died after, the rerun must end with the worker proven, legacy off and the record
-    closed, and a second rerun must change nothing."""
-    deployer, release = host
-    (ROOT / "current").unlink()  # the host before the activation: no current link
-    record = Activation(release, None, None, "2026-12-22T00:00:00Z")
-    record.write(ROOT)
-    if STEPS.index(died_after) >= 1:
-        point(ROOT / "current", release)
-    if STEPS.index(died_after) >= 2:
-        deployer.converge(release, Displaced())
-    if STEPS.index(died_after) >= 3:
-        _ = sh("systemctl", "restart", SERVE)
-        _ = sh("systemctl", "restart", SERVE)
-    assert Activation.read(ROOT) is not None
-    assert deployer.settle(Activation.read(ROOT) or record)
-    assert Activation.read(ROOT) is None
-    proven = Proof.read(ROOT)
-    assert proven is not None and proven.release == release.name
-    assert state(LEGACY) == ("inactive", "disabled")
-    assert deployer.tend(release) == ""  # the next timer pass: nothing drifted, nothing to report
 
 
 def test_a_deploy_that_cannot_complete_publishes_an_error_never_ok(

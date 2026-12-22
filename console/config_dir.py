@@ -67,6 +67,16 @@ reference `values:` does not declare is an error at its key path; a value no
 string names is reported as unused (`config check` refuses it, serve warns),
 so a value cannot outlive its last use.
 
+**No value in a public base.** `config check` refuses a base that restates
+one of the deployment's values (`base_leaks`), naming the base file and the
+value's name, never the value: a private value written into the public base
+is published the moment the package is. Each value (each item of a list
+value) is matched, ignoring case, against the raw text of every base file,
+comments included, and against every key and string the file parses to, so
+another YAML spelling (an escaped double-quoted string, a block scalar, a
+key) is still found. Text inside a `github.com/nousergon/` URL is removed
+first: it is the public org path, which a namespace value can share.
+
 **Duplicate keys.** Every YAML document the console reads (each fragment, a
 single `config.yaml`, registry rows and registry documents) is read by one
 loader, which refuses a mapping holding two keys that are one key. PyYAML's
@@ -91,7 +101,7 @@ from __future__ import annotations
 import copy
 import os
 import re
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable, Iterator, Mapping
 from typing import Any, cast
 
 import yaml
@@ -122,6 +132,9 @@ _REFERENCE = re.compile(r"\$(?:(\$)|\{([^}]*)\}|\{)")
 
 #: A value's name: Compose's variable-name rule.
 VALUE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+
+#: The public org path, in text or regex spelling: never a value's leak.
+_ORG_URL = re.compile(r"github(\\?\.)com/nousergon/", re.IGNORECASE)
 
 
 _MERGE_TAG = "tag:yaml.org,2002:merge"
@@ -392,3 +405,38 @@ def interpolate(config: dict[str, object]) -> tuple[dict[str, object], list[str]
     out = cast("dict[str, object]", walk(config, ""))
     unused = sorted(set(values) - used)
     return out, [f"values {unused}: declared but never named as ${{name}}"] if unused else []
+
+
+def _strings(node: object) -> Iterator[str]:
+    if isinstance(node, dict):
+        for k, v in cast("dict[object, object]", node).items():
+            yield from _strings(k)
+            yield from _strings(v)
+    elif isinstance(node, list):
+        for v in cast("list[object]", node):
+            yield from _strings(v)
+    elif isinstance(node, str):
+        yield node
+
+
+def base_leaks(bases: list[str], values: Mapping[str, object]) -> list[str]:
+    """One line per base file that restates a value of `values` (each item
+    of a list value), naming the file and the value's name, never the value.
+    `bases` are names `with_presets` already accepted."""
+    literals = [(name, str(item).casefold()) for name, value in values.items()
+                for item in (cast("list[object]", value) if isinstance(value, list) else [value])]
+    found: list[str] = []
+    for base in bases:
+        root = os.path.join(BASES_DIR, base)
+        for directory, subdirs, _ in os.walk(root):
+            subdirs.sort()
+            for fname in fragment_files(directory)[0]:
+                path = os.path.join(directory, fname)
+                with open(path) as fh:
+                    raw = fh.read()
+                texts = [_ORG_URL.sub("", t).casefold()
+                         for t in (raw, *_strings(list(yaml.safe_load_all(raw))))]
+                rel = os.path.relpath(path, BASES_DIR)
+                found += sorted({f"bases/{rel}: restates the value of values.{name}"
+                                 for name, lit in literals if any(lit in t for t in texts)})
+    return found

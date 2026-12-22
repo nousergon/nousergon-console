@@ -84,7 +84,8 @@ def test_a_base_key_the_deployment_also_sets_is_refused(tmp_path, monkeypatch):
 
 def test_the_nousergon_base_builds_given_a_value_for_each_name_it_references(tmp_path):
     """The public base fails here, not on the box, when a fragment breaks or
-    names a value no deployment can know about; and it holds no account id."""
+    names a value no deployment can know about; and it holds no account id
+    and restates none of the (invented) values `config check` compares it with."""
     names: set[str] = set()
     for path in sorted((Path(config_dir.BASES_DIR) / "nousergon").glob("*.yaml")):
         text = path.read_text()
@@ -92,4 +93,48 @@ def test_the_nousergon_base_builds_given_a_value_for_each_name_it_references(tmp
         names.update(re.findall(r"(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)\}", text))
     values = {n: (["/p/"] if n.endswith("_prefixes") else f"v-{n}".replace("_", "-")) for n in sorted(names)}
     d = _tree(tmp_path, {"_base.yaml": {"presets": ["aws"], "bases": ["nousergon"], "values": values}})
+    assert check_config(str(d)) == []
+
+
+def _base_with(tmp_path, monkeypatch, files: dict[str, str]):
+    bases = tmp_path / "bases"
+    (bases / "b").mkdir(parents=True)
+    for name, text in files.items():
+        (bases / "b" / name).write_text(text)
+    monkeypatch.setattr(config_dir, "BASES_DIR", str(bases))
+
+
+def test_check_refuses_a_private_value_restated_in_a_public_base(tmp_path, monkeypatch, capsys):
+    """A value the overlay keeps private, written into the public base in any
+    YAML spelling or case, would ship in the package: refused by file and
+    value name, and the refusal never prints the value."""
+    _base_with(tmp_path, monkeypatch, {
+        "_a.yaml": "home: {areas: []}\nx-a: '^Q\\d{7}$'\n",              # plain
+        "_b.yaml": 'x-b: "^Q\\\\d{7}$"\n',                                # escaped double-quoted
+        "_c.yaml": '"^Q\\\\d{7}$": 1\n',                                  # a key
+        "_d.yaml": "# see /zz-space/\nx-d: 1\n",                          # a comment
+        "_e.yml": "x-e: |\n  owner ZEDOPS\n",                             # a .yml block scalar
+        "src.yaml": "name: src\nkind: object-store\nconfig: {u: '${pattern}${who}', p: '${ns}'}\n"})
+    d = _tree(tmp_path, {"_base.yaml": {"bases": ["b"], "values": {
+        "pattern": r"^Q\d{7}$", "ns": ["/zz-space/"], "who": "ZedOps"}}})
+    assert main(["config", "check", str(d)]) == 1
+    out = capsys.readouterr().out
+    for line in ("bases/b/_a.yaml: restates the value of values.pattern",
+                 "bases/b/_b.yaml: restates the value of values.pattern",
+                 "bases/b/_c.yaml: restates the value of values.pattern",
+                 "bases/b/_d.yaml: restates the value of values.ns",
+                 "bases/b/_e.yml: restates the value of values.who"):
+        assert line in out
+    for secret in ("^Q", "zz-space", "zedops"):
+        assert secret not in out.lower()
+    assert load_config(str(d))["adapters"][0]["config"]["u"]  # serve does not run the check
+
+
+def test_the_public_org_url_is_not_a_namespace_value_leak(tmp_path, monkeypatch):
+    """A namespace value that is also the public org path is not found in the
+    org's own URL, in text or regex spelling."""
+    _base_with(tmp_path, monkeypatch, {
+        "_a.yaml": "home: {areas: []}\nx-u: https://github.com/nousergon/x\nx-r: 'github\\.com/nousergon/'\n",
+        "src.yaml": "name: src\nkind: object-store\nconfig: {p: '${ns}'}\n"})
+    d = _tree(tmp_path, {"_base.yaml": {"bases": ["b"], "values": {"ns": "/nousergon/"}}})
     assert check_config(str(d)) == []

@@ -187,10 +187,10 @@ jobs:
           python -m venv "$RUNNER_TEMP/host"
           "$RUNNER_TEMP/host/bin/pip" install --quiet --no-deps --require-hashes -r "$RUNNER_TEMP/smoke.lock"
           "$RUNNER_TEMP/host/bin/pip" check
-          # pip check ignores extras, and pip rebuilds a URL requirement (the deploy extra's
-          # nousergon-lib archive) even when it is installed, so an offline pip dry-run cannot
-          # pass. uv honours the installed archive's direct_url; with the compiled deps as
-          # constraints it reports any extra's missing dependency as one it would install.
+          # pip check ignores extras, and pip rebuilds a URL requirement even when it is
+          # installed, so an offline pip dry-run cannot pass. uv honours an installed
+          # direct_url; with the compiled deps as constraints it reports any extra's missing
+          # dependency as one it would install.
           plan=$("$RUNNER_TEMP/channel/bin/uv" pip install --dry-run --offline \
             --python "$RUNNER_TEMP/host/bin/python" -c dist/host-deps.txt "$requirement" 2>&1)
           grep -qx "Would make no changes" <<< "$plan" || { echo "$plan"; exit 1; }

@@ -28,7 +28,7 @@ from pathlib import Path
 import pytest
 from nousergon_lib import host_deploy
 from nousergon_lib import host_release
-from nousergon_lib.host_release import Deployer, Displaced, Unproven
+from nousergon_lib.host_release import Deployer, Unproven
 
 from tests.test_host_units import host_config
 
@@ -173,7 +173,7 @@ def test_the_rendered_units_pass_systemd_analyze_verify(host: tuple[Deployer, Pa
 def test_with_both_enabled_the_boot_transaction_starts_serve_not_legacy(host: tuple[Deployer, Path]) -> None:
     """F1: a run that died after `enable` (S7) and a reboot leave both units enabled."""
     deployer, release = host
-    deployer.converge(release, Displaced())
+    deployer.converge(release)
     _ = sh("systemctl", "stop", HANDOFF)  # serve first, then ExecStopPost enables and starts legacy
     assert eventually(lambda: state(LEGACY) == ("active", "enabled"))
     _ = sh("systemctl", "stop", LEGACY)
@@ -192,10 +192,10 @@ def test_converging_to_nothing_brings_the_legacy_unit_back_enabled_and_serving(
 ) -> None:
     """F2: a first-install rollback, or `staged: true` on an installed host."""
     deployer, release = host
-    deployer.converge(release, Displaced())
+    deployer.converge(release)
     assert eventually(lambda: state(SERVE)[0] == "active")
     assert state(LEGACY) == ("inactive", "disabled")
-    deployer.converge(None, Displaced())
+    deployer.converge(None)
     (ROOT / "current").unlink()  # host_release.restore's order after a first install
     assert eventually(lambda: state(LEGACY) == ("active", "enabled"))
     assert not [p for p in UNITS.rglob("nousergon-console-*") if p.is_symlink()]
@@ -205,7 +205,7 @@ def test_converging_to_nothing_brings_the_legacy_unit_back_enabled_and_serving(
 def test_restarting_serve_twice_never_starts_legacy(host: tuple[Deployer, Path]) -> None:
     """F4: host_deploy restarts the worker on every activation; the handoff must not re-run."""
     deployer, release = host
-    deployer.converge(release, Displaced())
+    deployer.converge(release)
     first = sh("systemctl", "show", HANDOFF, "--property=InvocationID", "--value")
     for _ in range(2):
         _ = sh("systemctl", "restart", SERVE)
@@ -221,7 +221,7 @@ def test_host_deploy_proves_a_converged_release_that_enables_the_deploy_timer(
     """Every activation and every timer pass ends in `observe`; a release it cannot prove is
     rolled back, so the console could never be activated."""
     deployer, release = host
-    deployer.converge(release, Displaced())
+    deployer.converge(release)
     assert eventually(lambda: state(SERVE)[0] == "active")
     _ = deployer.observe(release)
 
@@ -229,7 +229,7 @@ def test_host_deploy_proves_a_converged_release_that_enables_the_deploy_timer(
 def test_starting_legacy_under_serve_turns_the_run_red(host: tuple[Deployer, Path]) -> None:
     """F5: the legacy deployer (deploy-on-merge.sh) restarts legacy after the cutover."""
     deployer, release = host
-    deployer.converge(release, Displaced())
+    deployer.converge(release)
     assert eventually(lambda: state(SERVE)[0] == "active")
     _ = sh("systemctl", "start", LEGACY)
     assert eventually(lambda: state(SERVE)[0] != "active")
@@ -249,7 +249,7 @@ def test_a_failing_handoff_keeps_serve_down_and_the_run_red(host: tuple[Deployer
     _ = sh("mount", "-o", "remount,ro,bind", str(wants))
     try:
         with pytest.raises(Exception):  # noqa: B017 -- `systemctl restart` of the worker fails
-            deployer.converge(release, Displaced())
+            deployer.converge(release)
         assert state(HANDOFF)[0] == "failed"
         assert eventually(lambda: state(LEGACY) == ("active", "enabled"))
         assert state(SERVE)[0] != "active"

@@ -11,7 +11,7 @@ import yaml
 
 from console.__main__ import main
 from console.adapters import yaml_directory
-from console.config import TOP_LEVEL_KEYS, check_config, load_config
+from console.config import TOP_LEVEL_KEYS, ConfigError, build_index, check_config, load_config
 from console.model.envelope import AdapterStatus
 
 PAGE = {"title": "T", "question": "Q?", "sections": [{"type": "text", "body": "x"}]}
@@ -82,6 +82,11 @@ def test_directory_loads_as_the_one_file_it_declares(tmp_path):
     ({"_a.yaml": "pages:\n  p: {title: A}\n  p: {title: B}\n"}, "DuplicateKeyError in "),
     # two keys to YAML, one to a Python dict: refused by what it is (#408 r3)
     ({"_a.yaml": "demo:\n  1: a\n  true: b\n"}, "_a.yaml, line 3, column 3"),
+    # pages are keyed by their id as text, so `1` and `'1'` are one page and
+    # one of them was silently lost while check passed (#408 r4, B3)
+    ({"_a.yaml": {"pages": {1: PAGE}}, "_b.yaml": {"pages": {"1": PAGE}}, **SRC},
+     "_b.yaml pages ['1'] (also in _a.yaml): already declared"),
+    ({"_a.yaml": {"pages": {1: PAGE, "1": PAGE}}, **SRC}, "_a.yaml pages: declares one id twice"),
     # serve died on int("80a") after check passed (#408 review)
     ({"_a.yaml": {"console": {"port": "80a"}}, **SRC}, "console.port: must be an integer"),
     ({"_a.yaml": {"console": {"refresh_seconds": "5m"}}, **SRC}, "console.refresh_seconds: must be"),
@@ -90,6 +95,39 @@ def test_check_refuses_a_tree_that_would_override_or_lose_a_declaration(
         tmp_path, capsys, files, says):
     assert main(["config", "check", str(_tree(tmp_path, files))]) == 1
     assert says in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("config", [
+    {"console": {"repo_root": 5}},
+    {"console": {"liveness_watcher": [1]}},
+    {"sql_credentials": ["x"]},
+    {"adapters": [{"name": "a", "kind": "cloudwatch-metric", "enabled": True}]},
+    {"adapters": [{"name": "a", "kind": "declared-registry", "enabled": True, "config": [1]}]},
+    {"registry": {"adapter": "yaml-directory", "path": 5}},
+    {"registries": [{"name": "r"}]},
+])
+def test_check_refuses_what_serve_cannot_build(tmp_path, capsys, config):
+    """Check passed each of these while serve's build crashed or failed a
+    source over it, and one printed a raw AttributeError (#408 r3). Check now
+    runs serve's own construction (`config.construct`), so whatever serve
+    cannot build, check refuses, by key path and never by the value."""
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(config))
+    assert main(["config", "check", str(path)]) == 1
+    out = capsys.readouterr()
+    assert out.err == "" and "attribute" not in out.out
+    try:  # serve's build: refused whole, or the source shown FAILED
+        index = build_index(load_config(str(path)))
+    except ConfigError:
+        return
+    assert [a.status for a in index.finalize().build_info.adapters] == ["failed"]
+
+
+def test_a_page_id_given_as_1_and_as_text_1_in_one_file_is_refused_not_lost(tmp_path):
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump({"adapters": [], "pages": {1: PAGE, "1": PAGE}}))
+    assert check_config(str(path)) == [
+        "page '1': declared twice (ids compare as text: 1 and '1' are one id)"]
 
 
 def test_check_fails_on_a_page_serve_would_refuse(tmp_path, capsys):

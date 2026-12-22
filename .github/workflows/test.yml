@@ -114,8 +114,9 @@ jobs:
 
       - name: Check the example config loads as serve would load it
         # `config check` runs the one loader (duplicate keys refused,
-        # presets, local paths), `validate_config`, serve's settings parse,
-        # every declared block's parser and every declared registry read, and
+        # presets, local paths), then serve's own construction of every
+        # source, page and setting (`config.construct`, no source read), the
+        # strict-only rules, and every declared registry read, and
         # also refuses what serve only warns about (unknown keys, files a
         # config.d/ does not load). It exits 1 naming each error, so a change
         # that makes the example config one serve would refuse fails here.

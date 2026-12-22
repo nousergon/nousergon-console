@@ -80,6 +80,14 @@ MERGED_KEYS = frozenset({"pages"})
 _MERGE_TAG = "tag:yaml.org,2002:merge"
 
 
+def entry_id(key: object) -> str:
+    """The id of an entry in a mapping of id to declaration (`pages:`): its key
+    as text, the form a page is keyed and routed by (`/page/<id>`). Every
+    comparison of two ids uses this, so `1` and `'1'`, two YAML keys, are one
+    id and refused as a repeat rather than one silently replacing the other."""
+    return str(key)
+
+
 class FragmentError(ValueError):
     """A config directory that cannot be assembled. The message names the file."""
 
@@ -153,8 +161,8 @@ def assemble(directory: str) -> dict[str, object]:
     if not names:
         raise refused(FragmentError, directory, "holds no *.yaml fragments")
     base: dict[str, object] = {}
-    merged: dict[str, dict[object, object]] = {}
-    owners: dict[tuple[str, object], str] = {}
+    merged: dict[str, dict[str, object]] = {}
+    owners: dict[tuple[str, str], str] = {}
     adapters: list[dict[str, object]] = []
     for fname in names:
         raw = load_yaml(os.path.join(directory, fname))
@@ -171,12 +179,14 @@ def assemble(directory: str) -> dict[str, object]:
                 part = doc.pop(key)
                 if not isinstance(part, dict):
                     raise refused(FragmentError, f"{fname} {key}", "must be a mapping of id to declaration")
-                entries = cast("dict[object, object]", part)
+                entries = {entry_id(i): v for i, v in cast("dict[object, object]", part).items()}
+                if len(entries) < len(cast("dict[object, object]", part)):
+                    raise refused(FragmentError, f"{fname} {key}", "declares one id twice (ids compare as text: 1 and '1' are one id)")
                 into = merged.setdefault(key, {})
                 base.setdefault(key, into)
-                twice = sorted(str(i) for i in set(entries) & set(into))
+                twice = sorted(set(entries) & set(into))
                 if twice:
-                    by = sorted({owners[(key, i)] for i in entries if i in into})
+                    by = sorted({owners[(key, i)] for i in twice})
                     raise refused(FragmentError, f"{fname} {key} {twice} (also in {', '.join(by)})",
                                   "already declared")
                 into.update(entries)

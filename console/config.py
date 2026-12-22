@@ -16,7 +16,7 @@ import time
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from collections.abc import Collection, Iterator
-from typing import Any, Callable, ParamSpec, cast
+from typing import Any, Callable, ParamSpec, TypeVar, cast
 
 import yaml
 
@@ -195,6 +195,14 @@ def unknown_keys(config: dict[str, object], path: str) -> list[str]:
     return found
 
 
+def _declared_paths(kind: object) -> Iterator[tuple[tuple[str, ...], bool]]:
+    """(keys, is_registry) for each local path adapter `kind` declares."""
+    module = ADAPTERS.get(str(kind))
+    for attr, registry in (("LOCAL_PATHS", False), ("REGISTRY_PATHS", True)):
+        for keys in cast("tuple[tuple[str, ...], ...]", getattr(module, attr, ())):
+            yield keys, registry
+
+
 def _local_path_slots(config: dict[str, object]) -> Iterator[tuple[dict[str, object], str, bool]]:
     """(holder, key, is_registry) for every declared local path the config
     sets: `CONSOLE_LOCAL_PATHS`, and each adapter module's `LOCAL_PATHS` and
@@ -209,22 +217,16 @@ def _local_path_slots(config: dict[str, object]) -> Iterator[tuple[dict[str, obj
         value = doc.get(keys[-1])
         return (doc, keys[-1]) if isinstance(value, str) and value else None
 
-    def declared(kind: object) -> Iterator[tuple[tuple[str, ...], bool]]:
-        module = ADAPTERS.get(str(kind))
-        for attr, registry in (("LOCAL_PATHS", False), ("REGISTRY_PATHS", True)):
-            for keys in cast("tuple[tuple[str, ...], ...]", getattr(module, attr, ())):
-                yield keys, registry
-
     holders: list[tuple[object, list[tuple[tuple[str, ...], bool]]]] = [
         (config.get("console"), [(keys, False) for keys in CONSOLE_LOCAL_PATHS])]
     for block in [config.get("registry"), *cast("list[object]", config.get("registries") or [])]:
         if isinstance(block, dict):
             doc = cast("dict[str, object]", block)
-            holders.append((doc, list(declared(doc.get("adapter")))))
+            holders.append((doc, list(_declared_paths(doc.get("adapter")))))
     for adapter in cast("list[object]", config.get("adapters") or []):
         if isinstance(adapter, dict):
             doc = cast("dict[str, object]", adapter)
-            holders.append((doc.get("config"), list(declared(doc.get("kind")))))
+            holders.append((doc.get("config"), list(_declared_paths(doc.get("kind")))))
     for holder, paths in holders:
         for keys, registry in paths:
             found = slot(holder, keys)
@@ -258,16 +260,28 @@ class ServeSettings:
     port: int
     refresh_seconds: float
     staleness_factor: float
+    #: The git repository whose history dates the registry rows (§9.8);
+    #: `None` is the process's working directory.
+    repo_root: str | None
+    #: The component that watches this surface from outside it (§9.7).
+    liveness_watcher: str | None
 
 
 def serve_settings(config: dict[str, Any]) -> ServeSettings:  # pyright: ignore[reportExplicitAny] - raw YAML
-    """The one parse of `console.bind`, `port`, `refresh_seconds` and
-    `staleness_factor`, shared by `serve` and `config check` so a value serve
-    would refuse cannot pass the check. Raises `ConfigError` naming the key."""
+    """The one parse of the `console:` block, read by `serve` before it binds
+    and by every build (`construct`). Raises `ConfigError` naming the key."""
     raw: object = config.get("console") or {}
     if not isinstance(raw, dict):
-        raise ConfigError("console: must be a mapping")
+        raise refused(ConfigError, "console", "must be a mapping", raw)
     cfg = cast("dict[str, object]", raw)
+
+    def text(key: str) -> str | None:
+        value = cfg.get(key)
+        if value is None:
+            return None
+        if not isinstance(value, str) or not value:
+            raise refused(ConfigError, f"console.{key}", "must be a non-empty string", value)
+        return value
 
     def number(key: str, default: float) -> float:
         value = cfg.get(key)
@@ -286,7 +300,8 @@ def serve_settings(config: dict[str, Any]) -> ServeSettings:  # pyright: ignore[
     return ServeSettings(
         bind=bind, port=port,
         refresh_seconds=number("refresh_seconds", DEFAULT_REFRESH_SECONDS),
-        staleness_factor=number("staleness_factor", 1.5))
+        staleness_factor=number("staleness_factor", 1.5),
+        repo_root=text("repo_root"), liveness_watcher=text("liveness_watcher"))
 
 
 class ConfigError(Exception):
@@ -350,33 +365,39 @@ def _retention_gaps(config: dict[str, Any]) -> list[str]:  # pyright: ignore[rep
 
 
 def validate_config(config: dict[str, Any]) -> None:
-    """Refuse a config whose declarations would manufacture findings.
+    """Refuse a config `config_errors` names anything in, raised whole.
 
-    **One rule so far** (alpha-engine-config-I8765): a `declared-registry` may
-    not set `default_state` to a member of `EXCEPTION_VALUES`. That default is
-    by construction the state of every row NOTHING OBSERVED, so naming an
-    exception there asserts a finding about each of them off no reading at all
-    — `observability-policy.md` §8.3's "a state derived from the absence of
-    evidence", and the exact defect `index/graph.py::_reconcile` already
-    refuses for Components ("ABSENT requires a successful discovery pass").
-    Live cost of the config edit nobody could flag: 177 of 508 exception rows
-    on 2026-08-27.
-
-    Raised, not logged — but only reachable from two places now
-    (alpha-engine-config-I8778): the `console index` / `console
-    check-namespace` CLI pre-flight (`__main__.py`), which is the strict
-    build-time gate CI runs, and `_check_declared_registry_default_state`
-    below, which `build_index` calls PER FRAGMENT so one bad fragment fails
-    only its own source rather than raising here and emptying the whole
-    index (`nousergon-console-PR112`/`PR113` shipped the blanket call that
-    did that — measured live 2026-08-27 22:43-22:5xZ: `sources: []`,
-    `exceptions: 0`, a blank all-clear-looking surface for ~10 minutes).
-    The message names the FRAGMENT so the fix is a one-line edit in a file
-    the operator already has open.
+    The strict pre-flight `console index` and `console check-namespace` run
+    (`__main__.py`, the build-time gate CI runs), before any adapter. The
+    SERVING build never calls it: there one source that cannot be built is
+    one FAILED source (`build_index`), because a blanket raise in the build
+    emptied the whole index (`nousergon-console-PR112`/`PR113`, measured live
+    2026-08-27: `sources: []`, a blank all-clear-looking surface for ~10
+    minutes, alpha-engine-config-I8778).
     """
+    errors = config_errors(config)
+    if errors:
+        raise ConfigError("; ".join(errors))
+
+
+def config_errors(config: dict[str, Any]) -> list[str]:  # pyright: ignore[reportExplicitAny] - raw YAML
+    """Every refusal of a loaded config, without reading any source.
+
+    The whole of it is `construct`, serve's own construction of every source,
+    page and setting: what it raises (reported as `refusal.describe` prints
+    it, so an exception that is not a refusal is its type and code location
+    only), and each source it could not build. That is the `nginx -t` /
+    `terraform validate` rule: the check runs the program's own construction
+    path, not a second description of it, so a key serve learns to read is
+    checked the day it does. Two rules only the strict gate holds are added:
+    the dated `s3-records` retention rule (`CONSOLE_RETENTION_CHECK`), and
+    adapter names declared once (a repeated name would share one adapter
+    cache slot and one source row, `_name`).
+    """
+    errors: list[str] = []
     retention_mode = os.environ.get("CONSOLE_RETENTION_CHECK", "warn")
     if retention_mode not in ("warn", "enforce"):
-        raise refused(ConfigError, "CONSOLE_RETENTION_CHECK", "must be 'warn' or 'enforce'")
+        errors.append(str(refused(ConfigError, "CONSOLE_RETENTION_CHECK", "must be 'warn' or 'enforce'")))
     missing_retention = _retention_gaps(config)
     if missing_retention:
         message = (
@@ -384,37 +405,35 @@ def validate_config(config: dict[str, Any]) -> None:
             "or keep_days: all with keep_reason: " + ", ".join(missing_retention)
         )
         if retention_mode == "enforce":
-            raise ConfigError(message)
-        print(message)
-
-    # Adapter names are unique, whatever declared them: one file, two
-    # `config.d/` fragments, or a preset and the deployment. A repeated name
-    # would share one adapter cache slot and one source row (`_name`).
+            errors.append(message)
+        else:
+            print(message)
     names = [str(cast("dict[str, object]", a).get("name"))
              for a in cast("list[object]", config.get("adapters") or []) if isinstance(a, dict)]
     twice = sorted({n for n in names if names.count(n) > 1})
     if twice:
-        raise refused(ConfigError, f"adapters {twice}", "name(s) declared more than once")
-    for label, cfg in _declared_registry_configs(config):
-        _check_declared_registry_default_state(label, cfg)
-    # Second rule (alpha-engine-config-I10035): a malformed
-    # `registry_manifest:` would shrink §7's denominator unseen.
-    registry_manifest_names(config)
-    # Third rule: a `triage:` block the build could not read from.
+        errors.append(str(refused(ConfigError, f"adapters {twice}", "name(s) declared more than once")))
     try:
-        triage_overlay.parse(config.get("triage"))
-        exceptions_baseline.parse(config.get("exceptions_baseline"))
-    except ValueError as exc:
-        raise ConfigError(str(exc)) from exc
+        plan = construct(config)
+    except Exception as exc:  # noqa: BLE001 - whatever construction raises, the build raises
+        errors.append(describe_refusal(exc))
+    else:
+        errors.extend(plan.refusals())
+    return errors
 
 
 def _check_declared_registry_default_state(label: str, cfg: dict[str, Any]) -> None:
-    """The one rule in `validate_config`, scoped to one fragment.
+    """A `declared-registry` may not default to an exception state
+    (alpha-engine-config-I8765). Checked once, where the source is built
+    (`_source`), so the strict pre-flight and the serving build cannot drift
+    apart on what counts as bad.
 
-    Shared by the strict CLI pre-flight (`validate_config`, called once per
-    fragment in a loop) and `build_index`'s per-adapter degrade (called
-    inline for the one fragment about to be built) — one rule, one place it
-    is checked, so the two paths cannot drift apart on what counts as bad.
+    That default is by construction the state of every row NOTHING OBSERVED,
+    so naming an exception there asserts a finding about each of them off no
+    reading at all — `observability-policy.md` §8.3's "a state derived from
+    the absence of evidence". Live cost of the config edit nobody could flag:
+    177 of 508 exception rows on 2026-08-27. The message names the FRAGMENT
+    so the fix is a one-line edit in a file the operator already has open.
     """
     raw = cfg.get("default_state")
     if raw is None:
@@ -430,28 +449,6 @@ def _check_declared_registry_default_state(label: str, cfg: dict[str, Any]) -> N
             "half (an `object-store` adapter over the same identifiers) for "
             "the rows a real read can reach."
         )
-
-
-def _declared_registry_configs(config: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
-    """`(fragment label, adapter config)` for every configured declared-registry.
-
-    Both shapes: a `registry:`/`registries:` entry carries its adapter config at
-    the top level, an `adapters:` entry nests it under `config:`. The label is
-    the entry's `name`, which is the `config.d/<name>.yaml` fragment filename in
-    the fleet's own assembler (`nous-ergon-ops/scripts/console_config.py`), so
-    the error names the file to edit.
-    """
-    out: list[tuple[str, dict[str, Any]]] = []
-    registries = ([config["registry"]] if config.get("registry") else [])
-    registries.extend(config.get("registries") or [])
-    for reg in registries:
-        if reg.get("adapter") == "declared-registry":
-            out.append((str(reg.get("name", "registry")), reg))
-    for entry in config.get("adapters") or []:
-        if entry.get("kind") == "declared-registry":
-            out.append((str(entry.get("name", "declared-registry")),
-                        entry.get("config") or {}))
-    return out
 
 
 def registry_manifest_names(config: dict[str, Any]) -> list[str]:
@@ -632,15 +629,15 @@ def parse_declarations(config: dict[str, Any]) -> Declarations:  # pyright: igno
 
 
 def check_config(path: str) -> list[str]:
-    """Every error `serve` would meet loading `path` (a file or a `config.d/`
-    directory), and more, without running an adapter. Empty means it loads
-    clean.
+    """Every error `serve` would meet loading and building `path` (a file or a
+    `config.d/` directory), and more, without reading any source. Empty means
+    it builds clean.
 
     The rule: `config check` refuses everything `serve` refuses, and may
-    refuse more. It covers assembly, `validate_config` and every declared
-    block's parser, including the ones a serving build degrades to one FAILED
-    source (`actions:`, a bad `default_state`, a registry row or document that
-    cannot be read), and what serve only warns about (`unknown_keys`).
+    refuse more. It is serve's own path, not a copy of it: `_load` (what
+    `load_config` runs), then `config_errors` (serve's `construct`, plus the
+    strict-only rules), then what `unknown_keys` names (serve warns) and each
+    declared registry read as its adapter reads it (serve fails that source).
     """
     try:
         config, errors = _load(path)
@@ -648,47 +645,206 @@ def check_config(path: str) -> list[str]:
         return [f"{path}: {exc}"]
     except (OSError, yaml.YAMLError) as exc:
         return [f"{path}: {describe_read_error(exc)}"]
-    for preflight in (validate_config, serve_settings):
-        try:
-            _ = preflight(config)
-        except ConfigError as exc:
-            errors.append(str(exc))
-    try:
-        declared = parse_declarations(config)
-    except Exception as exc:  # noqa: BLE001 - any raise here fails the serving build
-        errors.append(describe_refusal(exc))
-    else:
-        if declared.actions_error is not None:
-            errors.append(f"actions: {declared.actions_error}")
+    except Exception as exc:  # noqa: BLE001 - whatever loading raises, serve's load raises
+        return [f"{path}: {describe_refusal(exc)}"]
+    errors.extend(config_errors(config))
     for registry, local in _local_paths(config):
         if registry:
             errors.extend(registry_document.read_errors(local))
     return errors
 
 
+@dataclass(frozen=True)
+class SourcePlan:
+    """One configured source as a build constructs it, before any read.
+
+    `fetch` is the adapter's read and `cfg` what it is called with. A source
+    the build cannot construct has no `fetch`: its `refusal` is the line
+    `config check` prints, and `failed` the FAILED source a serving build
+    shows in its place (§2.3: one bad source never empties the surface)."""
+
+    name: str
+    enabled: bool
+    fetch: Callable[[dict[str, object]], AdapterResult] | None
+    cfg: dict[str, object]
+    refusal: ConfigError | None = None
+    failed: AdapterResult | None = None
+
+
+@dataclass(frozen=True)
+class BuildPlan:
+    """Everything a build constructs from config before its first read."""
+
+    declared: Declarations
+    settings: ServeSettings
+    manifest: tuple[str, ...]
+    manifest_error: ConfigError | None
+    registries: tuple[SourcePlan, ...]
+    adapters: tuple[SourcePlan, ...]
+    triage: triage_overlay.TriageSource | None
+    triage_error: ConfigError | None
+    baseline: exceptions_baseline.BaselineSource | None
+    baseline_error: ConfigError | None
+    driver_context: dict[str, Any]  # pyright: ignore[reportExplicitAny] - drivers' own context
+    registry_paths: tuple[str, ...]
+    registry_id_field: str
+
+    def refusals(self) -> list[str]:
+        """What this plan could not construct, one line each, in build order.
+        A serving build shows each as one FAILED source."""
+        found = [self.manifest_error, *(s.refusal for s in (*self.registries, *self.adapters))]
+        lines = [str(e) for e in found if e is not None]
+        if self.declared.actions_error is not None:
+            lines.append(f"actions: {self.declared.actions_error}")
+        lines.extend(str(e) for e in (self.triage_error, self.baseline_error) if e is not None)
+        return lines
+
+
+def construct(config: dict[str, Any]) -> BuildPlan:  # pyright: ignore[reportExplicitAny] - raw YAML
+    """Build every source, page and setting from `config`, reading nothing:
+    the pure half of `build_index`, which runs this and then its reads.
+
+    `config check` runs exactly this (`config_errors`), so check and serve
+    cannot disagree about what builds. A declared block, a `console:`
+    setting or `sql_credentials` that cannot be built raises, as it always
+    failed the build; a source that cannot be built is a `SourcePlan`
+    carrying its refusal, which serve shows as one FAILED source and check
+    reports."""
+    declared = parse_declarations(config)
+    settings = serve_settings(config)
+    try:
+        manifest, manifest_error = tuple(registry_manifest_names(config)), None
+    except ConfigError as exc:
+        manifest, manifest_error = (), exc
+    blocks = cast("list[dict[str, object]]",
+                  [config["registry"]] if config.get("registry") else [])
+    blocks.extend(cast("list[dict[str, object]]", config.get("registries") or []))
+    registries = tuple(_registry_source(reg, ordinal) for ordinal, reg in enumerate(blocks, start=1))
+    adapters = tuple(
+        _adapter_source(entry, ordinal) for ordinal, entry in enumerate(
+            cast("list[dict[str, object]]", config.get("adapters") or []), start=1))
+    triage, triage_error = _block(triage_overlay.parse, config.get("triage"))
+    baseline, baseline_error = _block(exceptions_baseline.parse, config.get("exceptions_baseline"))
+    # §9.8 dates the rows of the registries the build reads: their paths,
+    # which `load_config` already resolved against the config's directory.
+    with_path = [r.cfg for r in registries if r.fetch is not None and r.cfg.get("path")]
+    return BuildPlan(
+        declared=declared, settings=settings, manifest=manifest,
+        manifest_error=manifest_error, registries=registries, adapters=adapters,
+        triage=triage, triage_error=triage_error, baseline=baseline,
+        baseline_error=baseline_error, driver_context=_driver_context(config),
+        registry_paths=tuple(str(c["path"]) for c in with_path),
+        registry_id_field=str(with_path[0].get("id_field", "component_id"))
+        if with_path else "component_id")
+
+
+T = TypeVar("T")
+
+
+def _block(parse: Callable[[object], T | None], raw: object) -> tuple[T | None, ConfigError | None]:
+    """A block a serving build fails one source over: its parse, or the error."""
+    try:
+        return parse(raw), None
+    except ValueError as exc:
+        return None, ConfigError(str(exc))
+
+
+def _registry_source(reg: dict[str, object], ordinal: int) -> SourcePlan:
+    """A `registry:`/`registries:` block, which carries its adapter config at
+    its own top level."""
+    name = str(reg.get("name", f"registry-{ordinal}"))
+    source = _source(name, f"registry {name}", "adapter", reg.get("adapter"), reg, enabled=True)
+    id_field = reg.get("id_field")
+    if source.refusal is None and id_field is not None and not (
+            isinstance(id_field, str) and id_field):
+        return _refused_source(source, refused(ConfigError, f"registry {name}.id_field",
+                                               "must be a non-empty string", id_field))
+    return source
+
+
+def _adapter_source(entry: dict[str, object], ordinal: int) -> SourcePlan:
+    """An `adapters:` entry (one `config.d/` adapter fragment), whose adapter
+    config is nested under `config:`."""
+    kind = entry.get("kind")
+    name = str(entry.get("name", kind if kind is not None else f"adapter-{ordinal}"))
+    enabled = entry.get("enabled")
+    source = _source(name, f"adapter {name}", "kind", kind, entry.get("config"),
+                     enabled=enabled is not False and enabled is not None)
+    if source.refusal is None and enabled is not None and not isinstance(enabled, bool):
+        return _refused_source(source, refused(ConfigError, f"adapter {name}.enabled",
+                                               "must be true or false", enabled))
+    return source
+
+
+def _source(name: str, where: str, kind_key: str, kind: object, raw_cfg: object,
+            enabled: bool) -> SourcePlan:
+    """Construct one source: its adapter, its config mapping, each local path
+    its adapter declares (`LOCAL_PATHS`, `REGISTRY_PATHS`), and the
+    `declared-registry` default-state rule."""
+    cfg = cast("dict[str, object]", raw_cfg) if isinstance(raw_cfg, dict) else {}
+    plan = SourcePlan(name=name, enabled=enabled, fetch=None, cfg=cfg)
+    module = ADAPTERS.get(kind) if isinstance(kind, str) else None
+    if module is None:
+        return replace(plan, refusal=refused(
+            ConfigError, f"{where}.{kind_key}", "names no adapter this console has (config.ADAPTERS)"),
+            failed=_unknown_adapter(name, kind))
+    if raw_cfg is not None and not isinstance(raw_cfg, dict):
+        return _refused_source(plan, refused(ConfigError, f"{where}.config", "must be a mapping",
+                                             raw_cfg))
+    for keys, _ in _declared_paths(kind):
+        if not _path_or_unset(cfg, keys):
+            return _refused_source(plan, refused(
+                ConfigError, f"{where}.{'.'.join(keys)}", "must be a local path (a non-empty string)"))
+    if kind == "declared-registry":
+        try:
+            _check_declared_registry_default_state(name, cfg)
+        except ConfigError as exc:
+            return _refused_source(plan, exc)
+    return replace(plan, fetch=cast("Callable[[dict[str, object]], AdapterResult]", module.fetch))
+
+
+def _path_or_unset(cfg: dict[str, object], keys: tuple[str, ...]) -> bool:
+    """Whether the declared local path `keys` into `cfg` is unset or a
+    non-empty string. A value on the way that is not a mapping is neither."""
+    holder = cfg
+    for key in keys[:-1]:
+        value = holder.get(key)
+        if value is None:
+            return True
+        if not isinstance(value, dict):
+            return False
+        holder = cast("dict[str, object]", value)
+    value = holder.get(keys[-1])
+    return value is None or (isinstance(value, str) and bool(value))
+
+
+def _refused_source(plan: SourcePlan, error: ConfigError) -> SourcePlan:
+    return replace(plan, fetch=None, refusal=error, failed=_config_error_result(plan.name, error))
+
+
 @_staged
-def build_index(config: dict[str, Any]) -> Index:
-    """Run every enabled adapter once and fold its projection into the index.
+def build_index(config: dict[str, Any]) -> Index:  # pyright: ignore[reportExplicitAny] - raw YAML
+    """Construct every source from config (`construct`), then run every
+    enabled adapter once and fold its projection into the index.
 
     A FAILED adapter contributes its entities as UNREPORTED (handled in the
     index) and does not stop the other adapters — the surface degrades per
-    source, never empties (§2.3). A per-fragment `ConfigError` (currently:
-    a `declared-registry`'s `default_state` naming an exception state) is
-    caught HERE, per fragment, and fails only that fragment's source — never
-    a blanket `validate_config(config)` call, which would fail the whole
-    build over one bad fragment while every other source stayed healthy
-    (measured live 2026-08-27: `sources: []` for ~10 minutes,
-    alpha-engine-config-I8778). The strict, whole-config `validate_config` is
-    still called directly by the CLI's build-time pre-flight commands
+    source, never empties (§2.3). A source `construct` could not build (an
+    unknown adapter, a `declared-registry`'s `default_state` naming an
+    exception state, a config that is not a mapping) is its own FAILED
+    source, never a build-wide raise (measured live 2026-08-27: `sources: []`
+    for ~10 minutes, alpha-engine-config-I8778). The strict, whole-config
+    `validate_config` is called by the CLI's build-time pre-flight commands
     (`__main__.py`), run before any adapter, so CI still fails a PR that
     introduces the mistake.
     """
     index = Index()
     _enter("config_parse")
-    # Parsed FIRST, before any adapter runs (`parse_declarations`), so a
-    # declaration this build cannot evaluate fails it by name rather than
-    # rendering as an absence. `console config check` runs the same function.
-    declared = parse_declarations(config)
+    # Constructed FIRST, before any adapter runs, so a declaration this build
+    # cannot evaluate fails it by name rather than rendering as an absence.
+    # `console config check` runs the same function and nothing else.
+    plan = construct(config)
+    declared = plan.declared
     declared_milestones, declared_plan = declared.milestones, declared.plan
     declared_board, declared_actions = declared.board, declared.actions
     actions_error, declared_feeds = declared.actions_error, declared.feeds
@@ -698,45 +854,33 @@ def build_index(config: dict[str, Any]) -> Index:
     # One tolerance, set before any claim arrives: the merge's DISABLED/MISSED
     # comparison and §9.6's staleness audit both read it, and they must not be
     # able to disagree about one row (`index/cadence_state.py`).
-    index.set_staleness_factor(serve_settings(config).staleness_factor)
+    index.set_staleness_factor(plan.settings.staleness_factor)
     # §7's denominator is the FLEET's registry set, not the configured one
     # (alpha-engine-config-I10035): parsed before any adapter so a malformed
-    # manifest is named, never silently shrinks the count. Per-fragment like
-    # every other ConfigError here (alpha-engine-config-I8778): it fails only
-    # its own source; the strict CLI pre-flight (`validate_config`) fails CI.
-    try:
-        for manifest_name in registry_manifest_names(config):
-            index.declare_manifest_registry(manifest_name)
-    except ConfigError as exc:
-        index.add_result(_config_error_result("registry_manifest", exc))
+    # manifest is named, never silently shrinks the count. It fails only its
+    # own source; the strict CLI pre-flight (`validate_config`) fails CI.
+    for manifest_name in plan.manifest:
+        index.declare_manifest_registry(manifest_name)
+    if plan.manifest_error is not None:
+        index.add_result(_config_error_result("registry_manifest", plan.manifest_error))
     descriptors: list[Descriptor] = []
     _enter("registry_read")
-    # The registry adapter is configured under its own `registry:` block.
-    registry_entries = ([config["registry"]] if config.get("registry") else [])
-    registry_entries.extend(config.get("registries") or [])
-    for ordinal, reg in enumerate(registry_entries, start=1):
-        name = reg.get("name", f"registry-{ordinal}")
-        index.declare_registry(name)
-        if reg.get("adapter") not in ADAPTERS:
-            index.add_result(_unknown_adapter(name, reg.get("adapter")))
+    for reg in plan.registries:
+        index.declare_registry(reg.name)
+        if reg.fetch is None:
+            if reg.failed is not None:
+                index.add_result(reg.failed)
             continue
-        if reg.get("adapter") == "declared-registry":
-            try:
-                _check_declared_registry_default_state(name, reg)
-            except ConfigError as exc:
-                index.add_result(_config_error_result(name, exc))
-                continue
-        module = ADAPTERS[reg["adapter"]]
-        result, elapsed = _timed_fetch(module.fetch, {
-            **reg, "_name": name,
+        result, elapsed = _timed_fetch(reg.fetch, {
+            **reg.cfg, "_name": reg.name,
             "known_drivers": KNOWN_DRIVERS,
         })
         index.add_result(result, elapsed_seconds=elapsed)
-        index.render_registry(name)
+        index.render_registry(reg.name)
         # §9.1's per-registry denominator: how many rows this registry
         # offered THIS pass, and whether its adapter could even read it.
         index.record_registry_rows(
-            name, count=len(result.entities), ok=result.status is AdapterStatus.OK,
+            reg.name, count=len(result.entities), ok=result.status is AdapterStatus.OK,
         )
         descriptors.extend(result.descriptors)
 
@@ -750,23 +894,14 @@ def build_index(config: dict[str, Any]) -> Index:
     # ordered, so the index is identical to the serial build.
     _enter("adapter_fetch")
     inbox = _Inbox()
-    for entry in config.get("adapters", []) or []:
-        if not entry.get("enabled"):
+    for source in plan.adapters:
+        if not source.enabled:
             continue
-        kind = entry.get("kind")
-        module = ADAPTERS.get(kind)
-        if module is None:
-            inbox.add_result(_unknown_adapter(entry.get("name", kind), kind))
+        if source.fetch is None:
+            if source.failed is not None:
+                inbox.add_result(source.failed)
             continue
-        name = entry.get("name", kind)
-        if kind == "declared-registry":
-            try:
-                _check_declared_registry_default_state(str(name), entry.get("config") or {})
-            except ConfigError as exc:
-                inbox.add_result(_config_error_result(str(name), exc))
-                continue
-        cfg = {**entry.get("config", {}), "_name": name}
-        inbox.queue_fetch(module.fetch, cast("dict[str, object]", cfg))
+        inbox.queue_fetch(source.fetch, {**source.cfg, "_name": source.name})
     inbox.fold_into(index)
 
     # The planner's required issues, read by name whatever their age — the
@@ -844,18 +979,16 @@ def build_index(config: dict[str, Any]) -> Index:
     # because somebody added a prefix to this file.
     _enter("driver_bindings")
     driver_seconds: dict[str, float] = {}
-    for result in resolve_bindings(descriptors, _driver_context(config),
+    for result in resolve_bindings(descriptors, plan.driver_context,
                                    timings=driver_seconds):
         index.add_result(result, elapsed_seconds=driver_seconds.get(
             result.name.removeprefix("driver:")))
 
     # Which issue tracks each red row, and at what priority (`index/triage.py`).
     # Without it every component and run row reads "untriaged" on /exceptions.
-    try:
-        triage_source = triage_overlay.parse(config.get("triage"))
-    except ValueError as exc:
-        index.add_result(_config_error_result(triage_overlay.SOURCE_NAME, ConfigError(str(exc))))
-        triage_source = None
+    triage_source = plan.triage
+    if plan.triage_error is not None:
+        index.add_result(_config_error_result(triage_overlay.SOURCE_NAME, plan.triage_error))
     if triage_source is not None:
         _enter("triage_overlay_read")
         started = time.monotonic()
@@ -864,12 +997,10 @@ def build_index(config: dict[str, Any]) -> Index:
         index.set_triage(marks)
 
     # Which red rows are new since yesterday's published list (`index/baseline.py`).
-    try:
-        baseline_source = exceptions_baseline.parse(config.get("exceptions_baseline"))
-    except ValueError as exc:
+    baseline_source = plan.baseline
+    if plan.baseline_error is not None:
         index.add_result(_config_error_result(exceptions_baseline.SOURCE_NAME,
-                                              ConfigError(str(exc))))
-        baseline_source = None
+                                              plan.baseline_error))
     if baseline_source is not None:
         from datetime import datetime, timezone
 
@@ -894,20 +1025,13 @@ def build_index(config: dict[str, Any]) -> Index:
     # reads: `load_config` has already resolved a relative registry `path`
     # (and a relative `repo_root`) against the config's directory, so the two
     # cannot name different files.
-    console_cfg = config.get("console") or {}
     # §9.7: which component watches this surface from outside it. A fleet fact,
     # so it arrives as configuration and never as a literal here (§2.3).
-    index.set_liveness_watcher(console_cfg.get("liveness_watcher"))
-    repo_root = console_cfg.get("repo_root") or os.getcwd()
-    registry_paths = [str(r["path"]) for r in registry_entries if r.get("path")]
-    registry_id_field = next(
-        (r.get("id_field", "component_id") for r in registry_entries if r.get("path")),
-        "component_id",
-    )
+    index.set_liveness_watcher(plan.settings.liveness_watcher)
     _enter("onboarding_cost")
-    index.set_onboarding_cost(
-        compute_onboarding_cost(repo_root, registry_paths, id_field=registry_id_field)
-    )
+    index.set_onboarding_cost(compute_onboarding_cost(
+        plan.settings.repo_root or os.getcwd(), list(plan.registry_paths),
+        id_field=plan.registry_id_field))
     # §9.4: run the standing question set against the index just built.
     _enter("answer_latency")
     index.set_answer_latency(measure_answer_latency(index))
@@ -1088,6 +1212,19 @@ def _config_error_result(name: str, exc: ConfigError) -> AdapterResult:
     )
 
 
+def _sql_credentials(raw: object) -> dict[str, str]:
+    """`sql_credentials:`, a mapping of credential reference to connection
+    target (`drivers/sql_source.py`). Raises `ConfigError` naming the key."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise refused(ConfigError, "sql_credentials", "must be a mapping of reference to target", raw)
+    creds = cast("dict[object, object]", raw)
+    if not all(isinstance(v, str) and v for v in creds.values()):
+        raise refused(ConfigError, "sql_credentials", "every target must be a non-empty string")
+    return {str(k): cast("str", v) for k, v in creds.items()}
+
+
 def _driver_context(config: dict[str, Any]) -> dict[str, Any]:
     """Console-level facilities a driver may need — never topology (§2.7).
 
@@ -1102,7 +1239,7 @@ def _driver_context(config: dict[str, Any]) -> dict[str, Any]:
         "staleness_factor": serve_settings(config).staleness_factor,
         # Values live only in the gitignored runtime config; descriptors carry
         # the stable key, never a DSN or password (§2.7).
-        "sql_credentials": dict(config.get("sql_credentials") or {}),
+        "sql_credentials": _sql_credentials(config.get("sql_credentials")),
         **(config.get("_driver_context") or {}),
     }
 

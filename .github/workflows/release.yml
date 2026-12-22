@@ -92,6 +92,8 @@ jobs:
           "$RUNNER_TEMP/channel/bin/nousergon-release-channel" reconcile "$GITHUB_REPOSITORY"
 
   # One page per failed run. Silence (no run at all) is scheduled-workflow-health's to catch.
+  # The message starts its own line with "You:", the operator action krepis.alerts requires to
+  # send to the chat at all; without one the alert is held tracked-only and the step still passes.
   notify-main-failure:
     needs: [publish, reconcile]
     if: failure()
@@ -100,8 +102,8 @@ jobs:
     with:
       blast_radius_message: >-
         ${{ github.event_name == 'workflow_run'
-        && format('Release of {0} failed; hosts keep their pinned release.', github.event.workflow_run.head_sha)
-        || 'Daily release reconcile is red: the newest main commit older than 2 h has no verified release.' }}
+        && format('You: open this run and fix the refusal or error it names. Release of {0} failed; hosts keep their pinned release.', github.event.workflow_run.head_sha)
+        || 'You: open this run and release or fix the newest main commit older than 2 h. Daily release reconcile is red: that commit has no verified release.' }}
     secrets:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

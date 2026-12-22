@@ -22,4 +22,4 @@ permissions:
 
 jobs:
   gitleaks:
-    uses: nousergon/nousergon-lib/.github/workflows/gitleaks-scan.yml@311783931d432a9f1f42393f3d62623851b30507 # main 2026-10-22
+    uses: nousergon/nousergon-lib/.github/workflows/gitleaks-scan.yml@43cf99b42c89960631d35b514529cca259552a9c # main 2026-10-22

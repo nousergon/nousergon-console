@@ -16,6 +16,7 @@ import json
 import re
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import pytest
@@ -416,6 +417,97 @@ def test_no_field_type_carries_a_hidden_value_into_a_served_demo_page():
     for where, text in shown.items():
         for leak in FRAGMENTS:
             assert leak not in text, (where, leak)
+
+
+#: The review's two markdown spellings (#411 r5): CommonMark drops a backslash
+#: before punctuation, so the first rendered as a live console href and the
+#: second's tail after the first `\_` reached the page.
+MARKDOWN = (r"https://console\.aws\.amazon\.com/s3/buckets/example-bucket?prefix=secretprefix",
+            r"https://console.aws.amazon.com/s3/buckets/acme\_private\_bucket?prefix=secretprefix")
+MARKDOWN_FRAGMENTS = ("console.aws", "console\\.aws", "example-bucket", "private_bucket",
+                      "private\\_bucket", "secretprefix")
+#: For each canonicalisation layer, a console link spelled the way the
+#: transformation that layer undoes would read it.
+_LINK = "https://console.aws.amazon.com/s3/buckets/example-bucket?prefix=secretprefix"
+SPELLED_FOR = {
+    "json": _LINK.replace("/", r"\/").replace(".", r"\u002e"),
+    "commonmark": _LINK.replace(".", r"\.").replace("/", r"\/").replace("?", r"\?"),
+    "percent": urllib.parse.quote(_LINK, safe=""),
+    "html": _LINK.replace(".", "&#46;").replace("/", "&#x2f;"),
+    "canonical": _LINK.replace("console", "CON\u00adSOLE").replace(".com", "\uff0ecom"),
+}
+
+
+def test_every_decoding_after_redaction_is_undone_by_a_layer_before_matching():
+    """A transformation that runs after `DemoIndex` and decodes what
+    redaction saw re-opens the link: CommonMark backslash escapes did (#411
+    r5). Each listed transformation names a layer that exists, and each layer
+    hides a link spelled for it, in its own spelling and after every
+    downstream decoding."""
+    passes = demo._ConsoleLinkPattern().layers()
+    layers = {name for name, _ in passes}
+    assert {v for v in demo.DOWNSTREAM_DECODINGS.values() if v} <= layers | {"canonical"}
+    assert set(SPELLED_FOR) == layers | {"canonical"}
+    for layer, text in SPELLED_FOR.items():
+        shown = demo.DISABLED.redact(text)
+        decoded = shown
+        for _, decode in passes:
+            decoded = decode(decoded)
+        for leak in ("example-bucket", "secretprefix"):
+            assert leak not in shown and leak not in decoded, (layer, shown)
+
+
+def test_markdown_escapes_cannot_reopen_a_link_on_a_served_posts_page():
+    """The review's two inputs through a real posts section, whose body is
+    rendered as markdown after redaction, served as HTML and as JSON."""
+    rows = tuple(_run(f"post:{n}", {"area": "crucible", "owner": "harness"},
+                      {"body": {"value": text, "render": "text"}}, f"post {n}")
+                 for n, text in enumerate(MARKDOWN))
+    idx = Index()
+    idx.add_result(AdapterResult(name="a", status=AdapterStatus.OK, entities=rows))
+    idx.build_info = BuildInfo(built_at="2026-11-01T12:05:00Z")
+    pages.attach(idx, pages.parse({"posts": {
+        "title": "Posts", "question": "What was said?", "sections": [
+            {"type": "posts", "title": "p", "select": {"facets": {"area": "crucible"}},
+             "body": "body"}]}}))
+    demo.attach(idx, demo.parse({**DEMO, "pages": ["posts"]}, page_ids={"posts"}))
+    server, base = _serve(idx)
+    try:
+        status, _, body = _get(base + "/demo/page/posts")
+        jstatus, _, jbody = _get(base + "/demo/page/posts", accept="application/json")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert (status, jstatus) == (200, 200)
+    assert body.count("[cloud console link hidden]") == len(MARKDOWN)
+    shown = {"html": html.unescape(body), "json": json.dumps(json.loads(jbody), ensure_ascii=False)}
+    for where, text in shown.items():
+        for leak in MARKDOWN_FRAGMENTS:
+            assert leak not in text, (where, leak)
+
+
+def test_a_measured_number_stays_a_number_and_two_keys_hidden_alike_stay_two():
+    """A 12-digit metric became the account label, so its chart showed a gap;
+    and two keys redacted to one label collapsed into one entry (#411 r5)."""
+    d = demo.parse({"pages": ["demo-harness"]}, {"demo-harness"})
+    out = demo.redacted({"spend": {"value": 210987654321, "render": "count", "unit": "USD"},
+                         "account": {"value": 210987654321, "render": "value"},
+                         "123456789012": "a", "210987654321": "b"}, d.redact)
+    assert out["spend"] == {"value": 210987654321, "render": "count", "unit": "USD"}
+    assert out["account"]["value"] == "[account id hidden]"
+    assert out["[account id hidden]"] == "a" and out["[account id hidden] (2)"] == "b"
+
+
+def test_a_view_read_follows_the_build_it_was_read_from():
+    """The view cached each attribute it redacted, so a value the index
+    replaced after the view was built stayed stale (#411 r5)."""
+    idx = Index()
+    idx.build_info = BuildInfo(built_at="2026-11-01T12:05:00Z")
+    demo.attach(idx, demo.parse({**DEMO, "pages": ["demo-harness"]}, page_ids={"demo-harness"}))
+    shown = demo.view(idx)
+    assert shown.build_info.built_at == "2026-11-01T12:05:00Z"
+    idx.build_info = BuildInfo(built_at="2026-11-02T12:05:00Z")
+    assert shown.build_info.built_at == "2026-11-02T12:05:00Z"
 
 
 def test_a_token_no_decoding_settles_is_hidden_under_a_neutral_label():

@@ -48,12 +48,15 @@ exposure of private text written by the console's own, trusted producers: a
 registry row, a report, a source's free text. It holds for every spelling an
 encoder produces without being asked to hide anything: raw text, JSON-escaped
 (`\\/`, and `\\uXXXX`/`\\xXX` from any JSON or JavaScript encoder, such as Go's
-default `&` -> `\\u0026`), percent-encoded (once or more), HTML-escaped, any
-letter case, any cloud partition, and invisible Unicode (soft hyphen,
-zero-width characters, variation selectors) inside a host. Deliberate
+default `&` -> `\\u0026`), percent-encoded (once or more), HTML-escaped,
+markdown with CommonMark backslash escapes (`console\\.aws`), any letter
+case, any cloud partition, and invisible Unicode (soft hyphen, zero-width
+characters, variation selectors) inside a host: every decoding a consumer
+downstream of redaction applies (`DOWNSTREAM_DECODINGS`). Deliberate
 obfuscation by a producer is out of scope, a stated limit and not a gap:
 producers are trusted, and a defanged `hxxp://` or `console[.]aws`, or a link
-broken by markup (`<wbr>`) or a line break, is no longer a working link.
+broken by markup (`<wbr>`), a line break, or a backslash before a letter or
+digit (which no consumer decodes away), is no longer a working link.
 
 The publication test that decides what a deployment hides (cost and spend,
 personal portfolios, private strategy detail) is the deployment's: those are
@@ -71,7 +74,9 @@ import re
 import unicodedata
 import urllib.parse
 from dataclasses import dataclass
-from typing import Any, Callable, Iterable, Iterator, Mapping, cast
+from typing import Any, Callable, Container, Iterable, Iterator, Mapping, cast
+
+from .model.fields import NUMERIC_RENDERS, Render
 
 PREFIX = "/demo"
 _ATTR = "_console_demo"
@@ -85,18 +90,44 @@ _REDACT_KEYS = {"prefixes", "patterns"}
 _LINKS_KEYS = {"external"}
 
 #: One character of a redactable token in a producer's value: anything but
-#: whitespace, the HTML metacharacters `<>"'` and a backslash, and not an
-#: HTML character reference or JSON/JavaScript escape that ENCODES one of
-#: them (`&quot;`, `&#39;`, `&lt;`, `\u0022`, `\u003c`, `\x27` ...), since a
-#: producer's text may itself be markup or JSON in those spellings and a
-#: link ends where its quote does. Any other escape stays inside the token:
-#: `\/`, and a `\uXXXX`/`\xXX` such as Go's `\u0026`, so a query tail after
-#: one is redacted with the link. Every built-in class that ends at a token
-#: boundary uses this one definition.
+#: whitespace, the HTML metacharacters `<>"'` and a bare backslash, and not an
+#: HTML character reference or escape that ENCODES one of them (`&quot;`,
+#: `&#39;`, `&lt;`, `\u0022`, `\u003c`, `\x27`, `\"`, `\<` ...), since a
+#: producer's text may itself be markup, JSON or markdown in those spellings
+#: and a link ends where its quote does. Any other escape stays inside the
+#: token: `\/`, a `\uXXXX`/`\xXX` such as Go's `\u0026`, and a CommonMark
+#: backslash escape of any other ASCII punctuation (`\.`, `\_`, `\\`), so a
+#: query tail after one is redacted with the link. A backslash before
+#: anything else (`\b`, a line break, or `&`, which starts a character
+#: reference) still ends the token. Every built-in
+#: class that ends at a token boundary uses this one definition.
 _ESCAPED_TERMINATOR = (r"(?:&(?i:quot|apos|lt|gt|#0*(?:34|39|60|62)|#x0*(?:22|27|3c|3e));"
-                       r"|\\(?i:u00(?:22|27|3c|3e)|x(?:22|27|3c|3e)))")
-_TOKEN_CHAR = (r"(?:(?!" + _ESCAPED_TERMINATOR + r")(?:\\(?:/|u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2})|&)"
+                       r"|\\(?i:u00(?:22|27|3c|3e)|x(?:22|27|3c|3e)|[\"'<>]))")
+_TOKEN_CHAR = (r"(?:(?!" + _ESCAPED_TERMINATOR + r")"
+               r"(?:\\(?:u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2}|[!#-%(-/:;=?-@\[-`{-~])|&)"
                r"|[^\s<>\"'\\&])")
+#: A CommonMark backslash escape: a backslash before ASCII punctuation.
+_MD_ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
+
+#: Every transformation that runs on a value after `DemoIndex` redacted it,
+#: on a demo render path or in the reader's client, and the
+#: `_ConsoleLinkPattern.layers` layer that undoes what it decodes (None: it
+#: decodes nothing, so a spelling redaction did not see cannot appear). The
+#: one list of what redaction must see through; a new transformation is
+#: added here with its layer, and `tests/test_demo_mode.py` checks that each
+#: named layer exists and hides a link spelled for it.
+DOWNSTREAM_DECODINGS: dict[str, str | None] = {
+    "render/markdown.render: CommonMark backslash escapes": "commonmark",
+    "render/markdown.render: entity and numeric character references": "html",
+    "render/markdown.render: link destination percent-encoding (mdurl)": "percent",
+    "render/markdown.render, link_text, link_value: bare-URL and citation links": None,
+    "model/fields.format_value: str() of a value": None,
+    "render/json.dumps, then the client's JSON.parse: JSON escapes": "json",
+    "render/html.esc, then the browser's HTML parser: character references": "html",
+    "browser URL parsing of an href: percent-decoding": "percent",
+    "browser host parsing: UTS #46 mapping": "canonical",
+    "demo.finish: href prefixing and unlinking": None,
+}
 
 
 class _ConsoleLinkPattern:
@@ -107,11 +138,12 @@ class _ConsoleLinkPattern:
     or without a scheme, any letter case, a port, a trailing-dot host, no
     path, percent-encoded (`https%3A%2F%2F...`, once or more), as HTML
     character references, JSON- or JavaScript-escaped (`\\/`, `\\u002f`,
-    `\\x2f`), or nested as a query value (an IAM Identity Center portal's
-    `destination=`, a sign-in `redirect_uri=`). A raw-text regex has to list
-    every spelling and missed new ones twice. Instead each token is decoded
-    layer by layer -- JSON/JavaScript escapes, percent-decoding, HTML
-    unescaping -- until it stops changing, and the WHOLE original token is
+    `\\x2f`), as CommonMark backslash escapes (`console\\.aws`), or nested as
+    a query value (an IAM Identity Center portal's `destination=`, a sign-in
+    `redirect_uri=`). A raw-text regex has to list every spelling and missed
+    new ones twice. Instead each token is decoded layer by layer (`LAYERS`:
+    JSON/JavaScript escapes, CommonMark backslash escapes, percent-decoding,
+    HTML unescaping) until it stops changing, and the WHOLE original token is
     replaced when any layer's canonical view names a listed host. A token
     still changing after `_MAX_LAYERS` decodings cannot be judged and is
     replaced too (fail closed), under a neutral label, since nothing showed
@@ -199,6 +231,16 @@ class _ConsoleLinkPattern:
         return self._ESCAPE.sub(
             lambda m: "/" if m.group(1) else chr(int(m.group(2) or m.group(3), 16)), layer)
 
+    def _md_unescape(self, layer: str) -> str:
+        return _MD_ESCAPE.sub(r"\1", layer)
+
+    def layers(self) -> tuple[tuple[str, Callable[[str], str]], ...]:
+        """The decodings one pass applies, in order, by name. Each is one a
+        consumer downstream of redaction may apply to the text; every
+        `DOWNSTREAM_DECODINGS` entry names the layer that covers it."""
+        return (("json", self._unescape), ("commonmark", self._md_unescape),
+                ("percent", urllib.parse.unquote), ("html", _html.unescape))
+
     def _judge(self, token: str, label: str) -> str:
         """`token` itself, `label` when a layer names a listed host, or
         `UNDECODED` when no layer settles within the cap."""
@@ -211,7 +253,9 @@ class _ConsoleLinkPattern:
             canonical = self._canonical(layer)
             if self._HOST.search(canonical) is not None:
                 return label
-            decoded = _html.unescape(urllib.parse.unquote(self._unescape(canonical)))
+            decoded = canonical
+            for _, decode in self.layers():
+                decoded = decode(decoded)
             if decoded == canonical:
                 return token
             layer = decoded
@@ -526,14 +570,16 @@ class DemoIndex:
     def __init__(self, index: Any, demo: Demo) -> None:
         self._index = index
         self._rows: dict[str, Any] = {}
-        self._read: dict[str, object] = {}
+        # name -> (the index's value, its redaction): recomputed when the
+        # index's value is replaced, so a read is never staler than the build.
+        self._read: dict[str, tuple[object, object]] = {}
         # One redaction per distinct string: rows repeat facet values, units,
         # states and field names across the whole index.
         self._redact = functools.cache(demo.redact)
         for ent in index.all():
             if not demo.row_hidden(ent):
-                self._rows[str(redacted(ent.id, self._redact))] = redacted(
-                    _strip(ent, demo.hide_fields), self._redact)
+                row = redacted(_strip(ent, demo.hide_fields), self._redact)
+                self._rows[_distinct(str(getattr(row, "id")), self._rows)] = row
 
     def all(self) -> list:
         return list(self._rows.values())
@@ -551,37 +597,72 @@ class DemoIndex:
             def read(*args: object, **kwargs: object) -> object:
                 return redacted(method(*args, **kwargs), self._redact)
             return read
-        if name not in self._read:
-            self._read[name] = redacted(value, self._redact)
-        return self._read[name]
+        cached = self._read.get(name)
+        if cached is None or cached[0] is not value:
+            cached = (value, redacted(value, self._redact))
+            self._read[name] = cached
+        return cached[1]
 
 
-def redacted(value: object, redact: Callable[[str], str]) -> object:
+def _distinct(key: str, taken: Container[object]) -> str:
+    """`key`, or, when a redaction made it equal to a key already `taken`
+    (two account ids both shown as the account label), that key with the
+    first free ` (2)`, ` (3)` ... suffix, so neither entry replaces the other."""
+    if key not in taken:
+        return key
+    n = 2
+    while f"{key} ({n})" in taken:
+        n += 1
+    return f"{key} ({n})"
+
+
+def _measured(spec: Mapping[object, object]) -> bool:
+    """Whether `spec` is a field descriptor (`model/fields.py`) whose value is
+    a measurement: a numeric render hint and a declared unit."""
+    hint = Render.parse(spec.get("render", Render.VALUE.value))
+    unit = spec.get("unit")
+    return "value" in spec and hint in NUMERIC_RENDERS and isinstance(unit, str) and bool(unit)
+
+
+def redacted(value: object, redact: Callable[[str], str], measured: bool = False) -> object:
     """`value` with every string in it passed through `redact`, at any depth:
     a str; every element of a list, tuple or set; every key and value of a
-    mapping; every field of a dataclass (a row, its provenance, a declared
-    page). An integer whose digits a class names (a 12-digit account id)
-    becomes that class's label. Enums, booleans, floats and anything else
-    are kept."""
+    mapping (two keys a redaction makes equal both kept, `_distinct`); every
+    field of a dataclass (a row, its provenance, a declared page).
+
+    An integer whose digits a class names (a 12-digit account id) becomes
+    that class's label, except inside the value of a measured field (`_measured`:
+    a numeric render hint and a unit), where a number is a measurement and
+    stays one, so a chart or a total never loses it. An account id carries no
+    unit. Enums, booleans, floats and anything else are kept."""
     if isinstance(value, (enum.Enum, bool)) or value is None:
         return value
     if isinstance(value, str):
         return redact(value)
     if isinstance(value, int):
+        if measured:
+            return value
         text = str(value)
         hidden = redact(text)
         return value if hidden == text else hidden
     if isinstance(value, Mapping):
-        pairs = cast("Mapping[object, object]", value).items()
-        return {redacted(k, redact): redacted(v, redact) for k, v in pairs}
+        spec = cast("Mapping[object, object]", value)
+        field = _measured(spec)
+        out: dict[object, object] = {}
+        for k, v in spec.items():
+            inside = measured or (field and k == "value")
+            shown = redacted(k, redact)
+            out[_distinct(shown, out) if isinstance(shown, str) else shown] = redacted(
+                v, redact, inside)
+        return out
     if isinstance(value, list):
-        return [redacted(v, redact) for v in cast("list[object]", value)]
+        return [redacted(v, redact, measured) for v in cast("list[object]", value)]
     if isinstance(value, (set, frozenset)):
-        members = {redacted(v, redact) for v in cast("Iterable[object]", value)}
+        members = {redacted(v, redact, measured) for v in cast("Iterable[object]", value)}
         return frozenset(members) if isinstance(value, frozenset) else members
     if isinstance(value, tuple):
         seq = cast("tuple[object, ...]", value)
-        items = [redacted(v, redact) for v in seq]
+        items = [redacted(v, redact, measured) for v in seq]
         if hasattr(seq, "_make"):  # a named tuple
             return cast("Callable[[list[object]], object]", getattr(seq, "_make"))(items)
         return tuple(items)

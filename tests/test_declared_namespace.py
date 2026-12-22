@@ -22,6 +22,7 @@ from console.index.namespace import (
     DeclaredNamespaceCollision,
     assert_unique,
     check,
+    unreadable,
 )
 
 
@@ -117,9 +118,14 @@ def test_a_malformed_file_is_not_reported_as_a_collision(tmp_path):
     (d / "ok.yaml").write_text(yaml.safe_dump({"component_id": "alpha"}))
     (d / "broken.yaml").write_text("{{{ not yaml")
     (d / "list.yaml").write_text(yaml.safe_dump(["not", "a", "mapping"]))
+    (d / "twice.yaml").write_text("component_id: beta\ncomponent_id: gamma\n")
     config = {"registry": {"name": "fleet", "adapter": "yaml-directory",
                            "path": str(d), "id_field": "component_id"}}
     assert check(config) == []
+    # ...but it is reported, not swallowed: `check-namespace` prints these and
+    # fails, since it cannot vouch for ids it could not read (#408 r3).
+    assert [e.split(":")[0].rsplit("/", 1)[1] for e in unreadable(config)] == [
+        "broken.yaml", "list.yaml", "twice.yaml"]
 
 
 def test_a_missing_registry_directory_is_not_a_collision(tmp_path):

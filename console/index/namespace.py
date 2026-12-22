@@ -37,9 +37,9 @@ from __future__ import annotations
 
 import dataclasses
 import os
-from typing import Any, cast
+from typing import Any
 
-from ..config_dir import load_yaml
+from .. import registry_document
 
 
 @dataclasses.dataclass(frozen=True)
@@ -99,31 +99,27 @@ def _rows(path: str, id_field: str, alias_field: str = "alias_ids") -> list[tupl
     same id, shadows exactly the way two component ids would, so it is checked
     in the same pass rather than only the primary `id_field`.
 
-    An unreadable or malformed file is SKIPPED rather than raising. This check
-    answers one question — is any identifier declared twice — and a parse error
-    is a different finding with a different owner; failing here on it would
-    make a YAML typo look like a namespace collision.
+    A row that cannot be read is not a collision, so it is left out here and
+    reported by `unreadable` instead, which `check-namespace` runs alongside:
+    a row this check cannot read is a row whose ids it cannot vouch for.
     """
     found: list[tuple[str, str]] = []
     if not path or not os.path.isdir(path):
         return found
-    for entry in sorted(os.listdir(path)):
-        if not entry.endswith((".yaml", ".yml")):
-            continue
+    for entry, body in registry_document.read_rows(path)[0]:
         full = os.path.join(path, entry)
-        try:
-            body = load_yaml(full)
-        except Exception:  # noqa: BLE001 — see docstring; not this check's finding
-            continue
-        if not isinstance(body, dict):
-            continue
-        body = cast("dict[str, object]", body)
         identifier = body.get(id_field)
         if identifier:
             found.append((str(identifier), full))
         for alias_id in _row_aliases(body, alias_field):
             found.append((alias_id, full))
     return found
+
+
+def unreadable(config: dict[str, Any]) -> list[str]:  # pyright: ignore[reportExplicitAny] - raw YAML
+    """Every registry row this check could not read, naming the file."""
+    return [error for reg in _registry_entries(config) if reg.get("path")
+            for error in registry_document.read_errors(str(reg["path"]))]
 
 
 def check(config: dict[str, Any]) -> list[Collision]:

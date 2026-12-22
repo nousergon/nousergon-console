@@ -35,9 +35,7 @@ import os
 from datetime import datetime
 from typing import Any, cast
 
-from ..config_dir import load_yaml
-
-from .. import calendar_cadence
+from .. import calendar_cadence, registry_document
 from ..model.entity import Edge, Entity, Provenance
 from ..index.build import now_iso
 from ..model.envelope import AdapterResult, AdapterStatus, ClaimClass
@@ -50,10 +48,11 @@ from ..trading_calendar import TradingDayChecker
 #: anything is doing — that is an observation's job, and _state_rank encodes it.
 CLAIM_CLASS = ClaimClass.DECLARATION
 
-#: Config keys naming a local file or directory this adapter opens, as paths
-#: into its config; `load_config` resolves a relative one against the config's
-#: own directory (`config.resolve_local_paths`).
-LOCAL_PATHS: tuple[tuple[str, ...], ...] = (("path",),)
+#: Config keys naming a registry this adapter reads (`registry_document`), as
+#: paths into its config; `load_config` resolves a relative one against the
+#: config's own directory (`config.resolve_local_paths`), and `config check`
+#: reads it as this adapter does.
+REGISTRY_PATHS: tuple[tuple[str, ...], ...] = (("path",),)
 
 name = "registry"
 produces = ("component",)
@@ -89,11 +88,13 @@ def fetch(
     descriptors: list[Descriptor] = []
     alias_edges: list[Edge] = []
     known = config.get("known_drivers")
-    for fname in sorted(os.listdir(path)):
-        if not fname.endswith((".yaml", ".yml")):
-            continue
+    # A row that cannot be read fails THIS source, naming the file; the rows
+    # that read still render (as UNREPORTED, the FAILED-source rule), and the
+    # rest of the build goes on (§2.3). It used to raise out of the whole build.
+    rows, unreadable = registry_document.read_rows(path)
+    for fname, raw_row in rows:
         fpath = os.path.join(path, fname)
-        row = cast("dict[str, Any]", load_yaml(fpath)) or {}  # pyright: ignore[reportExplicitAny, reportUnknownArgumentType] - raw YAML at an untyped path
+        row = cast("dict[str, Any]", raw_row)  # pyright: ignore[reportExplicitAny] - raw YAML
         cid = row.get(id_field)
         if not cid:
             # A file with no id is a discovery problem, not a component — skip
@@ -151,7 +152,8 @@ def fetch(
         claim_class=CLAIM_CLASS,
         fetched_at=now_iso(),
         name=config.get("_name", name),
-        status=AdapterStatus.OK,
+        status=AdapterStatus.FAILED if unreadable else AdapterStatus.OK,
+        unavailable=tuple(unreadable),
         entities=tuple(entities),
         edges=tuple(_lineage_edges(descriptors)) + tuple(alias_edges),
         descriptors=tuple(descriptors),

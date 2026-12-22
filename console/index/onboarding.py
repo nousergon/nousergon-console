@@ -32,15 +32,12 @@ does not recur for any component added afterward (§9.8's real target case).
 """
 from __future__ import annotations
 
-import os
 import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
-import yaml
-
-from ..config_dir import load_yaml
+from .. import registry_document
 
 #: What counts as "an edit to the console" for this number (§2.6's test).
 #: The registry directory itself is deliberately NOT in this list — adding a
@@ -68,15 +65,6 @@ def _git(repo_root: str, args: list[str]) -> str | None:
     return result.stdout
 
 
-def _component_id(fpath: Path, id_field: str) -> str | None:
-    try:
-        row = cast("dict[str, Any]", load_yaml(str(fpath)) or {})  # pyright: ignore[reportExplicitAny] - a registry row is raw YAML
-    except (OSError, yaml.YAMLError):
-        return None
-    cid = row.get(id_field)
-    return str(cid) if cid else None
-
-
 def discover_recent_additions_detail(
     repo_root: str,
     registry_paths: list[str],
@@ -87,7 +75,8 @@ def discover_recent_additions_detail(
     """``discover_recent_additions`` plus the two census counts that decide
     whether an empty result is a finding or a fact.
 
-    ``{"additions": …, "rows_seen": int, "rows_with_history": int}``, or
+    ``{"additions": …, "rows_seen": int, "rows_with_history": int,
+    "rows_unreadable": [error, …]}``, or
     ``None`` when git history is unavailable at all.
 
     **Why the counts exist.** An empty ``additions`` has two indistinguishable
@@ -120,17 +109,18 @@ def discover_recent_additions_detail(
     additions: dict[str, dict[str, str]] = {}
     rows_seen = 0
     rows_with_history = 0
+    unreadable: list[str] = []
     for reg_path in registry_paths:
         p = Path(reg_path)
         if not p.is_absolute():
             p = Path(repo_root) / reg_path
         if not p.is_dir():
             continue
-        for fname in sorted(os.listdir(p)):
-            if not fname.endswith((".yaml", ".yml")):
-                continue
+        rows, errors = registry_document.read_rows(str(p))
+        unreadable.extend(f"{p}/{e}" for e in errors)
+        for fname, row in rows:
             fpath = p / fname
-            cid = _component_id(fpath, id_field)
+            cid = str(row.get(id_field) or "")
             if not cid:
                 continue
             rows_seen += 1
@@ -155,6 +145,7 @@ def discover_recent_additions_detail(
         "additions": additions,
         "rows_seen": rows_seen,
         "rows_with_history": rows_with_history,
+        "rows_unreadable": unreadable,
     }
 
 
@@ -237,6 +228,14 @@ def compute_onboarding_cost(
                 "path(s) — §9.8 needs registry-row addition dates, which "
                 "only a git-tracked registry can supply"
             ),
+        }
+    if detail["rows_unreadable"]:
+        # A census with rows it could not read has an unknown population, not
+        # a smaller one: name them rather than count around them.
+        return {
+            "count": None, "of": 0, "computable": False,
+            "reason": ("registry row(s) could not be read, so §9.8's population is "
+                       f"unknown: {'; '.join(detail['rows_unreadable'])}"),
         }
     if detail["rows_seen"] == 0:
         return {

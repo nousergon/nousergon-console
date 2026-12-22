@@ -7,9 +7,13 @@ it, and two people editing two adapters never touch the same file.
 
 The rules, which every deployment's fragments follow:
 
-- Only `*.yaml` / `*.yml` files count, read in **filename order**. Filename
-  order, not file content, decides adapter order, so the config a reviewer
-  predicts from `ls` is the config that loads.
+- Only `*.yaml` / `*.yml` files count, read in **filename order**, and a
+  dotfile never does (an editor's `.#name.yaml` lock file): the glob rule
+  nginx's `include conf.d/*.conf` and systemd's `*.conf` drop-ins follow.
+  Filename order, not file content, decides adapter order, so the config a
+  reviewer predicts from `ls` is the config that loads. Anything else in the
+  directory is not loaded, and `config check` names each such entry
+  (`fragment_files`), so a `10-a.YAML` cannot pass for a loaded adapter.
 - A file whose name starts with `_` is a **base fragment**: a mapping holding
   non-adapter top-level keys (`console:`, `registry:`, `pages:`, ...). A
   top-level key may be set by one base fragment only; a second one is an
@@ -17,15 +21,17 @@ The rules, which every deployment's fragments follow:
   the exception: each is a mapping of id to declaration merged by id across
   fragments, and an id declared twice is an error naming both files.
 - Every other file is **one adapter**: a mapping with at least `name` and
-  `kind`.
-- An empty directory is an error: a config with no adapters renders exactly
-  like a healthy, quiet fleet.
+  `kind`, carrying only the keys an `adapters:` entry may carry
+  (`config.ADAPTER_KEYS`).
+- A directory that declares no adapter (none of its own and none from a
+  preset) is an error: a config with no adapters renders exactly like a
+  healthy, quiet fleet.
 
 The result is a plain dict, the same shape `load_config` returns for a file,
 and from here on both go through the same checks in `console/config.py`: the
-closed set of top-level keys (`TOP_LEVEL_KEYS`, so a stray key such as an
-adapter's `name:` in a `_`-prefixed file fails instead of vanishing), local
-paths, and adapter-name uniqueness in `validate_config`.
+known top-level and adapter keys (`config.unknown_keys`, so a stray key such
+as an adapter's `name:` in a `_`-prefixed file is named instead of vanishing),
+local paths, and adapter-name uniqueness in `validate_config`.
 
 **Presets.** A top-level `presets: [<name>, ...]` adds the adapter fragments
 the package ships under `console/presets/<name>/`, ahead of the deployment's
@@ -38,7 +44,11 @@ CloudWatch instances, in the region the AWS SDK resolves for the process.
 **Duplicate keys.** Every fragment, and a single `config.yaml`, is read with
 `load_yaml`, which refuses a mapping that names one key twice. PyYAML's safe
 loader keeps the last value silently, so a page id declared twice in one file
-would vanish before the cross-file checks above could see it.
+would vanish before the cross-file checks above could see it. Keys are
+compared by type and value, as YAML does: `1:` and `true:` are two keys, not
+one repeated. A Python dict still cannot hold both (`1 == True`), so such a
+pair is refused too. Both raise `DuplicateKeyError`, reported by type and
+line only (`describe_read_error`), since a parser's text can quote input.
 
 **Duplicate keys** in every other YAML document the console reads (registry
 rows, registry documents) are refused by the same loader.
@@ -72,25 +82,46 @@ class FragmentError(ValueError):
     """A config directory that cannot be assembled. The message names the file."""
 
 
+class DuplicateKeyError(ConstructorError):
+    """A mapping names one key twice (or two keys one Python dict cannot hold)."""
+
+
+def describe_read_error(exc: OSError | yaml.YAMLError) -> str:
+    """`exc` as its type and location only (file, line, column), never its
+    text: a parser's message can quote the input it rejected."""
+    mark = getattr(exc, "problem_mark", None)
+    where = (f" in {mark.name}, line {mark.line + 1}, column {mark.column + 1}"
+             if isinstance(mark, yaml.Mark) else "")
+    if isinstance(exc, OSError):
+        where = f" ({exc.strerror or 'error'}) on {exc.filename}" if exc.filename else ""
+    return f"{type(exc).__name__}{where}"
+
+
 class _UniqueKeyLoader(yaml.SafeLoader):
     """`yaml.SafeLoader` that refuses a mapping naming one key twice."""
 
     def construct_mapping(
             self, node: MappingNode, deep: bool = False,
     ) -> dict[Hashable, Any]:  # pyright: ignore[reportExplicitAny] - the stub's own type
-        seen: set[object] = set()
+        # Python-equal key -> the first (type, key) seen under it.
+        seen: dict[object, tuple[type, object]] = {}
         for key_node, _ in node.value:
             if key_node.tag == _MERGE_TAG:
                 continue
             key = cast("object", self.construct_object(key_node, deep=deep))  # pyright: ignore[reportUnknownMemberType]
             try:
-                twice = key in seen
+                first = seen.get(key)
             except TypeError:  # unhashable: the base class names it
                 continue
-            if twice:
-                raise ConstructorError("while constructing a mapping", node.start_mark,
-                                       f"found duplicate key {key!r}", key_node.start_mark)
-            seen.add(key)
+            if first is None:
+                seen[key] = (type(key), key)
+                continue
+            # Same type and value: a repeated key. Otherwise two YAML keys one
+            # dict cannot hold apart (`1` and `true`). Both are refused.
+            problem = ("found duplicate key" if first == (type(key), key) else
+                       "found two keys that are one key in the loaded config")
+            raise DuplicateKeyError("while constructing a mapping", node.start_mark,
+                                    problem, key_node.start_mark)
         return super().construct_mapping(node, deep)
 
 
@@ -101,9 +132,22 @@ def load_yaml(path: str) -> object:
         return cast("object", yaml.load(fh, Loader=_UniqueKeyLoader))  # noqa: S506 - a SafeLoader
 
 
+def fragment_files(directory: str) -> tuple[list[str], list[str]]:
+    """(loaded, not loaded): the directory's entry names, each in name order.
+    Loaded is every non-dot `*.yaml`/`*.yml` file; everything else (another
+    suffix, a dotfile, a subdirectory) is not loaded."""
+    loaded: list[str] = []
+    skipped: list[str] = []
+    for name in sorted(os.listdir(directory)):
+        fragment = (not name.startswith(".") and name.endswith((".yaml", ".yml"))
+                    and os.path.isfile(os.path.join(directory, name)))
+        (loaded if fragment else skipped).append(name)
+    return loaded, skipped
+
+
 def assemble(directory: str) -> dict[str, object]:
     """The config a `config.d/` directory declares. Raises `FragmentError`."""
-    names = sorted(n for n in os.listdir(directory) if n.endswith((".yaml", ".yml")))
+    names = fragment_files(directory)[0]
     if not names:
         raise FragmentError(f"{directory} holds no *.yaml fragments")
     base: dict[str, object] = {}

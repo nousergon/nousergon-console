@@ -90,10 +90,11 @@ from ..trading_calendar import TradingDayChecker
 #: "missing" — follows from this exactly as it does for `yaml-directory`.
 CLAIM_CLASS = ClaimClass.DECLARATION
 
-#: Config keys naming a local file or directory this adapter opens, as paths
-#: into its config; `load_config` resolves a relative one against the config's
-#: own directory (`config.resolve_local_paths`).
-LOCAL_PATHS: tuple[tuple[str, ...], ...] = (("path",),)
+#: Config keys naming a registry this adapter reads (`registry_document`), as
+#: paths into its config; `load_config` resolves a relative one against the
+#: config's own directory (`config.resolve_local_paths`), and `config check`
+#: reads it as this adapter does.
+REGISTRY_PATHS: tuple[tuple[str, ...], ...] = (("path",),)
 
 name = "declared-registry"
 #: Configurable per deployment (`kind:` in config) — every kind is listed

@@ -74,8 +74,10 @@ is published the moment the package is. Each value (each item of a list
 value) is matched, ignoring case, against the raw text of every base file,
 comments included, and against every key and string the file parses to, so
 another YAML spelling (an escaped double-quoted string, a block scalar, a
-key) is still found. Text inside a `github.com/nousergon/` URL is removed
-first: it is the public org path, which a namespace value can share.
+key) is still found. An occurrence wholly inside an `https://github.com/nousergon/`
+URL prefix (text or regex spelling) is exempt: it is the public org path,
+which a namespace value can share. The scheme fixes the host, and a longer
+value or any other occurrence is still a leak.
 
 **Duplicate keys.** Every YAML document the console reads (each fragment, a
 single `config.yaml`, registry rows and registry documents) is read by one
@@ -133,9 +135,10 @@ _REFERENCE = re.compile(r"\$(?:(\$)|\{([^}]*)\}|\{)")
 #: A value's name: Compose's variable-name rule.
 VALUE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
-#: The public org path, in text or regex spelling: never a value's leak. The host must be exactly
-#: github.com: a hostname character (or a regex-escaped dot) before it means another host.
-_ORG_URL = re.compile(r"(?<![A-Za-z0-9.\\-])github(\\?\.)com/nousergon/", re.IGNORECASE)
+#: The public org URL, in text or regex spelling. The scheme fixes the host as exactly github.com
+#: (no userinfo, no other host's suffix); only a value occurrence that lies wholly inside one of
+#: these spans is exempt, so a longer value or a second occurrence is still a leak.
+_ORG_URL = re.compile(r"https://github(?:\\?\.)com/nousergon/", re.IGNORECASE)
 
 
 _MERGE_TAG = "tag:yaml.org,2002:merge"
@@ -435,9 +438,20 @@ def base_leaks(bases: list[str], values: Mapping[str, object]) -> list[str]:
                 path = os.path.join(directory, fname)
                 with open(path) as fh:
                     raw = fh.read()
-                texts = [_ORG_URL.sub("", t).casefold()
-                         for t in (raw, *_strings(list(yaml.safe_load_all(raw))))]
+                texts = [t.casefold() for t in (raw, *_strings(list(yaml.safe_load_all(raw))))]
                 rel = os.path.relpath(path, BASES_DIR)
                 found += sorted({f"bases/{rel}: restates the value of values.{name}"
-                                 for name, lit in literals if any(lit in t for t in texts)})
+                                 for name, lit in literals if any(_restates(t, lit) for t in texts)})
     return found
+
+
+def _restates(text: str, literal: str) -> bool:
+    """True when `literal` occurs in `text` anywhere but wholly inside a public org URL."""
+    spans = [m.span() for m in _ORG_URL.finditer(text)]
+    start = text.find(literal)
+    while start >= 0 and literal:
+        end = start + len(literal)
+        if not any(a <= start and end <= b for a, b in spans):
+            return True
+        start = text.find(literal, start + 1)
+    return False

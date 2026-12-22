@@ -134,7 +134,7 @@ def test_the_public_org_url_is_not_a_namespace_value_leak(tmp_path, monkeypatch)
     """A namespace value that is also the public org path is not found in the
     org's own URL, in text or regex spelling."""
     _base_with(tmp_path, monkeypatch, {
-        "_a.yaml": "home: {areas: []}\nx-u: https://github.com/nousergon/x\nx-r: 'github\\.com/nousergon/'\n",
+        "_a.yaml": "home: {areas: []}\nx-u: https://github.com/nousergon/x\nx-r: 'https://github\\.com/nousergon/'\n",
         "src.yaml": "name: src\nkind: object-store\nconfig: {p: '${ns}'}\n"})
     d = _tree(tmp_path, {"_base.yaml": {"bases": ["b"], "values": {"ns": "/nousergon/"}}})
     assert check_config(str(d)) == []
@@ -146,8 +146,21 @@ def test_the_org_url_exemption_does_not_cover_another_host(tmp_path, monkeypatch
     _base_with(tmp_path, monkeypatch, {
         "_a.yaml": "home: {areas: []}\nx-u: https://notgithub.com/nousergon/x\n",
         "_b.yaml": "x-r: 'cdn\\.github\\.com/nousergon/'\n",
+        "_c.yaml": "x-p: https://evil.example/github.com/nousergon/x\n",
+        "_d.yaml": "x-s: https://github.com/nousergon/a /nousergon/\n",
         "src.yaml": "name: src\nkind: object-store\nconfig: {p: '${ns}'}\n"})
     d = _tree(tmp_path, {"_base.yaml": {"bases": ["b"], "values": {"ns": "/nousergon/"}}})
     out = "\n".join(check_config(str(d)))
     assert "bases/b/_a.yaml: restates the value of values.ns" in out
     assert "bases/b/_b.yaml: restates the value of values.ns" in out
+    assert "bases/b/_c.yaml: restates the value of values.ns" in out
+    assert "bases/b/_d.yaml: restates the value of values.ns" in out
+
+
+def test_a_longer_value_inside_the_org_url_is_still_a_leak(tmp_path, monkeypatch):
+    """The exemption covers only the org path itself: a value that extends past it is refused."""
+    _base_with(tmp_path, monkeypatch, {
+        "_a.yaml": "home: {areas: []}\nx-u: https://github.com/nousergon/zz-deep/x\n",
+        "src.yaml": "name: src\nkind: object-store\nconfig: {p: '${ns}'}\n"})
+    d = _tree(tmp_path, {"_base.yaml": {"bases": ["b"], "values": {"ns": "/nousergon/zz-deep/"}}})
+    assert "bases/b/_a.yaml: restates the value of values.ns" in "\n".join(check_config(str(d)))

@@ -265,3 +265,55 @@ def test_a_symlinked_registry_folder_is_unknown_never_the_targets_date(repo):
     result = compute_onboarding_cost(str(repo), _read(repo / "linked.d"), now=NOW)
     assert result["computable"] is False
     assert result["count"] is None
+
+
+_ROW = """component_id: {cid}
+owning_repo: example-repo
+substrate: lambda
+origin: aws:lambda:{cid}
+owner: example-owner
+lifecycle: in-service
+authority_tier: unknown
+authority_tier_reason: an example row
+log_location: unknown
+log_location_reason: an example row writes no logs
+alert_channel: unknown
+alert_channel_reason: an example row raises no alerts
+"""
+
+
+def test_a_new_row_similar_to_an_old_one_is_dated_by_its_own_add_not_a_copy(repo):
+    """Copy detection would pair `comp-new.yaml` with the older, mostly
+    identical `comp-keep.yaml` and date the new row 100 days back."""
+    (_reg(repo) / "comp-keep.yaml").write_text(_ROW.format(cid="comp-keep"))
+    _commit(repo, "an existing row", NOW - timedelta(days=100))
+    (_reg(repo) / "comp-new.yaml").write_text(_ROW.format(cid="comp-new"))
+    _commit(repo, "a new row, mostly a copy of the old one", NOW - timedelta(days=2))
+    result = compute_onboarding_cost(str(repo), _read(_reg(repo)), now=NOW)
+    assert result["computable"] is True
+    assert [c["component_id"] for c in result["components"]] == ["comp-new"]
+
+
+def test_a_file_name_with_glob_characters_is_dated_as_that_file_not_a_pattern(repo):
+    """`comp[x].yaml` as a pattern matches `compx.yaml`; the older bracketed
+    row must not take the newer row's add date."""
+    with open(_reg(repo) / "comp[x].yaml", "w") as fh:
+        yaml.safe_dump({"component_id": "comp-glob"}, fh)
+    _commit(repo, "a row whose file name has glob characters", NOW - timedelta(days=100))
+    with open(_reg(repo) / "compx.yaml", "w") as fh:
+        yaml.safe_dump({"component_id": "comp-plain"}, fh)
+    _commit(repo, "a row the pattern would match", NOW - timedelta(days=2))
+    result = compute_onboarding_cost(str(repo), _read(_reg(repo)), now=NOW)
+    assert result["computable"] is True
+    assert [c["component_id"] for c in result["components"]] == ["comp-plain"]
+
+
+def test_a_loader_path_with_a_dot_dot_segment_is_unknown(repo):
+    """`abspath` collapses `<symlink>/..` lexically, before the link would be
+    followed, so the entry asked about could be another file."""
+    _write_component(repo, "comp-new", NOW - timedelta(days=3))
+    result = compute_onboarding_cost(
+        str(repo), _read(_reg(repo) / ".." / "registry.d"), now=NOW,
+    )
+    assert result["computable"] is False
+    assert result["count"] is None

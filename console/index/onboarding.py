@@ -69,11 +69,16 @@ def _git(repo_root: str, args: list[str]) -> str | None:
 
     An adapter declares what it cannot supply rather than raising (§2.3) —
     this is that rule applied to a git subprocess instead of an HTTP call.
+
+    Every path is a literal (``GIT_LITERAL_PATHSPECS=1``): a registry file
+    named ``a[b].yaml`` or ``_*.yaml`` is that file, never a pattern that
+    matches others.
     """
     try:
         result = subprocess.run(
             ["git", *args], cwd=repo_root, capture_output=True, text=True,
             timeout=_GIT_TIMEOUT_SECONDS,
+            env={**os.environ, "GIT_LITERAL_PATHSPECS": "1"},
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -91,8 +96,12 @@ def _tracked_entry(top: str, source_file: str) -> str | None:
     its target's older history. None — so §9.8 is unknown, never a date —
     when the path is outside ``top`` or git does not track it as that entry,
     including a path under a symlinked folder, which git refuses as "beyond a
-    symbolic link".
+    symbolic link". Also None when the path has a ``..`` segment: ``abspath``
+    collapses ``<symlink>/..`` before the link would be followed, so the
+    lexical entry could name a different file than the one the loader read.
     """
+    if os.pardir in source_file.split(os.sep):
+        return None
     entry = os.path.relpath(os.path.abspath(source_file), top)
     if entry == os.pardir or entry.startswith(os.pardir + os.sep):
         return None
@@ -131,7 +140,7 @@ def discover_recent_additions_detail(
     if _git(repo_root, ["rev-parse", "--is-inside-work-tree"]) is None:
         return None
     # A shallow clone (`actions/checkout`'s default, and any `git clone
-    # --depth`) truncates history at the fetch boundary: `git log --follow`
+    # --depth`) truncates history at the fetch boundary: `git log`
     # on a file added before that boundary finds nothing and would silently
     # misattribute the addition to whatever commit happens to be the shallow
     # tip. Degrading honestly here is what makes `.github/workflows/test.yml`
@@ -162,16 +171,19 @@ def discover_recent_additions_detail(
             entry = _tracked_entry(top, descriptor.source_file)
             if entry is None:
                 continue  # not provably a tracked entry here — counted unknown
+            # The entry's own add, with no rename or copy detection: with it,
+            # git dates a new row by an older, similar file (`C083 keep.yaml
+            # -> new.yaml`). A file moved with `git mv` is dated by the move.
             log = _git(top, [
-                "log", "--diff-filter=A", "--follow", "--format=%H%x09%aI", "--", entry,
+                "log", "--no-renames", "--diff-filter=A", "--format=%H%x09%aI", "--", entry,
             ])
             lines = [l for l in (log or "").strip().splitlines() if l]
             if not lines:
                 continue  # never committed — nothing to discover from
             rows_with_history += 1
-            # `git log` is newest-first; with --follow the LAST line is the
-            # original addition of the file's earliest-known name.
-            commit, _, added_at = lines[-1].partition("\t")
+            # `git log` is newest-first: the first add is the one that put
+            # the current entry there (an earlier add was deleted since).
+            commit, _, added_at = lines[0].partition("\t")
             try:
                 ts = datetime.fromisoformat(added_at)
             except ValueError:

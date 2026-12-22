@@ -13,6 +13,8 @@ finding rather than a blank.
 """
 from __future__ import annotations
 
+import sys
+
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -305,12 +307,15 @@ def test_an_unenumerable_namespace_fails_loud_and_claims_no_absence():
     assert index.entity("fn-busy").state is State.UNREPORTED
 
 
-def test_a_missing_boto3_is_a_declared_unavailability_not_zero_rows():
+def test_a_missing_boto3_is_a_declared_unavailability_not_zero_rows(monkeypatch):
+    # boto3 is installed wherever nousergon-lib is, so its absence is
+    # simulated: a None entry in sys.modules makes `import boto3` raise
+    # ImportError, exactly as a missing package does.
+    monkeypatch.setitem(sys.modules, "boto3", None)
     result = cw.fetch(_config(), enumerator=None, reader=None,
                       now=NOW, clock=lambda: 0.0)
-    if result.status is AdapterStatus.OK:
-        pytest.skip("boto3 present in this environment")
-    assert set(result.unavailable) <= {"enumerator", "reader"}
+    assert result.status is AdapterStatus.FAILED
+    assert set(result.unavailable) == {"enumerator", "reader"}
     assert result.entities == ()
 
 

@@ -46,12 +46,14 @@ PORT = 18080
 STANDIN = Path("/opt/nousergon-console-standins/serve.py")
 SERVE_STANDIN = """\
 import json, os, sys
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 port, config = int(sys.argv[1]), os.path.realpath(sys.argv[sys.argv.index("--config") + 1])
-body = json.dumps({"index": {"bootstrap": False, "pid": os.getpid(), "config": config,
-                             "stale_since": None, "refresh_seconds": 180}}).encode()
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
+        body = json.dumps({"index": {"bootstrap": False, "pid": os.getpid(), "config": config,
+                                     "built_at": datetime.now(timezone.utc).isoformat(),
+                                     "stale_since": None, "refresh_seconds": 180}}).encode()
         self.send_response(200); self.end_headers(); self.wfile.write(body)
 HTTPServer(("127.0.0.1", port), Handler).serve_forever()
 """

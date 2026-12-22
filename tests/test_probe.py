@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from console import probe
+from tests.test_host_units import host_config
 
 SECRET = "response-text-that-must-not-leak"
 
@@ -54,6 +55,7 @@ def served(tmp_path: Path) -> Iterator[tuple[type[_Answer], Path, int]]:
     tree.mkdir(parents=True)
     _ = (tree / "_base.yaml").write_text(f"console: {{bind: 127.0.0.1, port: {port}, refresh_seconds: 180}}\n")
     _ = (tree / "source.yaml").write_text("{name: source, kind: object-store, enabled: false}\n")
+    _ = host_config(tree.parent / "config.yaml")  # health.seconds 420
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -65,7 +67,7 @@ def served(tmp_path: Path) -> Iterator[tuple[type[_Answer], Path, int]]:
 
 def _index(tree: Path, **changes: object) -> bytes:
     index: dict[str, object] = {
-        "bootstrap": False, "pid": 4242, "config": os.path.realpath(tree),
+        "bootstrap": False, "pid": 4242, "config": os.path.realpath(tree), "built_at": _ago(10),
         "stale_since": None, "last_error": None, "refresh_seconds": 180, "note": SECRET,
     }
     index.update(changes)
@@ -94,8 +96,9 @@ def test_probe_refuses_every_unready_answer(
         "no index": json.dumps({"view": "landing", "note": SECRET}).encode(),
         "bootstrap": _index(tree, bootstrap=True),
         "bootstrap missing": _index(tree, bootstrap=None),
-        "failing for over two refreshes": _index(tree, stale_since=_ago(400), last_error=SECRET),
-        "stale_since unparseable": _index(tree, stale_since=SECRET),
+        "built_at missing": _index(tree, built_at=None),
+        "built_at unparseable": _index(tree, built_at=SECRET),
+        "built_at without a zone": _index(tree, built_at=datetime.now().isoformat()),
         "pid as a string": _index(tree, pid="4242"),
         "pid as a bool": _index(tree, pid=True),
         "config missing": _index(tree, config=None),
@@ -132,8 +135,21 @@ def test_one_failed_rebuild_while_the_previous_index_serves_is_still_ready(
     """`last_error` is set by one failed rebuild while the good index is still served; reading it
     as unready would turn the deploy run red on every transient source failure."""
     answer, tree, _port = served
-    for body in (_index(tree), _index(tree, stale_since=_ago(60), last_error=SECRET)):
+    # Built one cadence plus one cold build ago, and the rebuild after it failed a minute ago.
+    for body in (_index(tree), _index(tree, built_at=_ago(180 + 240), stale_since=_ago(60), last_error=SECRET)):
         answer.body = body
         code, out, err = _run(tree, capsys)
         assert (code, err) == (0, "")
         assert json.loads(out) == {"pid": 4242, "release": str(tree.parent / "config.yaml")}
+
+
+def test_continuous_rebuild_failures_turn_readiness_red(
+    served: tuple[type[_Answer], Path, int], capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A console whose rebuilds keep failing serves an ever older index while saying it is up; the
+    deploy must go red once the last good build is older than 2 x refresh_seconds (180) plus
+    health.seconds (420), or the stale surface would read healthy forever."""
+    answer, tree, _port = served
+    answer.body = _index(tree, built_at=_ago(2 * 180 + 420 + 30), stale_since=_ago(5), last_error=SECRET)
+    code, out, err = _run(tree, capsys)
+    assert (code, out, err) == (1, "", "NotReady\n")

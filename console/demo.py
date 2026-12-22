@@ -40,6 +40,18 @@ one is not a leak:
    paths). These built-in classes cannot be disabled
    by config; config can only ADD patterns.
 
+**Threat model of the text layer.** Redaction protects against ACCIDENTAL
+exposure of private text written by the console's own, trusted producers: a
+registry row, a report, a source's free text. It holds for every spelling an
+encoder produces without being asked to hide anything: raw text, JSON-escaped
+(`\\/`, and `\\uXXXX`/`\\xXX` from any JSON or JavaScript encoder, such as Go's
+default `&` -> `\\u0026`), percent-encoded (once or more), HTML-escaped, any
+letter case, any cloud partition, and invisible Unicode (soft hyphen,
+zero-width characters, variation selectors) inside a host. Deliberate
+obfuscation by a producer is out of scope, a stated limit and not a gap:
+producers are trusted, and a defanged `hxxp://` or `console[.]aws`, or a link
+broken by markup (`<wbr>`) or a line break, is no longer a working link.
+
 The publication test that decides what a deployment hides (cost and spend,
 personal portfolios, private strategy detail) is the deployment's: those are
 facet values and field names in its own config. This module carries the
@@ -69,39 +81,52 @@ _LINKS_KEYS = {"external"}
 
 #: One character of a redactable token, as it appears in a rendered page or a
 #: JSON string: anything but whitespace, the HTML metacharacters `<>"'` and a
-#: backslash, and not an HTML character reference that ESCAPES one of them
-#: (`&quot;`, `&#39;`, `&#x27;`, `&lt;` ...). So a redaction can never split a
-#: tag, an attribute, or the escaped JSON inside one (a chart's `data-chart`
-#: attribute is `{&quot;labels&quot;: ...}`: a pattern that ran on past
-#: `&quot;` ate the string's closing quote and the payload no longer parsed).
-#: A JSON-escaped slash (`\/`) stays inside the token. Every built-in class
-#: that ends at a token boundary uses this one definition.
-_ESCAPED_TERMINATOR = r"&(?i:quot|apos|lt|gt|#0*(?:34|39|60|62)|#x0*(?:22|27|3c|3e));"
-_TOKEN_CHAR = r"(?:\\/|(?!" + _ESCAPED_TERMINATOR + r")&|[^\s<>\"'\\&])"
+#: backslash, and not an HTML character reference or JSON/JavaScript escape
+#: that ENCODES one of them (`&quot;`, `&#39;`, `&lt;`, `\u0022`, `\u003c`,
+#: `\x27` ...). So a redaction can never split a tag, an attribute, or the
+#: escaped JSON inside one (a chart's `data-chart` attribute is
+#: `{&quot;labels&quot;: ...}`: a pattern that ran on past `&quot;` ate the
+#: string's closing quote and the payload no longer parsed). Any other
+#: escape stays inside the token: `\/`, and a `\uXXXX`/`\xXX` such as Go's
+#: `\u0026`, so a query tail after one is redacted with the link. Every
+#: built-in class that ends at a token boundary uses this one definition.
+_ESCAPED_TERMINATOR = (r"(?:&(?i:quot|apos|lt|gt|#0*(?:34|39|60|62)|#x0*(?:22|27|3c|3e));"
+                       r"|\\(?i:u00(?:22|27|3c|3e)|x(?:22|27|3c|3e)))")
+_TOKEN_CHAR = (r"(?:(?!" + _ESCAPED_TERMINATOR + r")(?:\\(?:/|u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2})|&)"
+               r"|[^\s<>\"'\\&])")
 
 
 class _ConsoleLinkPattern:
     """The cloud-console class, judged on a canonical view of each token, the
     way a URL filter or DLP engine does, not on its raw spelling.
 
-    A link reaches a page in many spellings: with or without a scheme, any
-    letter case, a port, a trailing-dot host, no path, percent-encoded
-    (`https%3A%2F%2F...`, once or more), as HTML character references, with
-    JSON-escaped slashes, or nested as a query value (an IAM Identity Center
-    portal's `destination=`, a sign-in `redirect_uri=`). A raw-text regex has
-    to list every spelling and missed new ones twice. Instead each token is
-    decoded layer by layer -- JSON `\\/`, percent-decoding, HTML unescaping,
-    Unicode NFKC with the IDNA dot equivalents, lower case -- until it stops
-    changing, and the WHOLE original token is replaced when any layer names a
-    console host. A token still changing after `_MAX_LAYERS` decodings cannot
-    be judged and is replaced too (fail closed).
+    A link reaches a page in many spellings (the module's threat model): with
+    or without a scheme, any letter case, a port, a trailing-dot host, no
+    path, percent-encoded (`https%3A%2F%2F...`, once or more), as HTML
+    character references, JSON- or JavaScript-escaped (`\\/`, `\\u002f`,
+    `\\x2f`), or nested as a query value (an IAM Identity Center portal's
+    `destination=`, a sign-in `redirect_uri=`). A raw-text regex has to list
+    every spelling and missed new ones twice. Instead each token is decoded
+    layer by layer -- JSON/JavaScript escapes, percent-decoding, HTML
+    unescaping -- until it stops changing, and the WHOLE original token is
+    replaced when any layer's canonical view names a listed host. A token
+    still changing after `_MAX_LAYERS` decodings cannot be judged and is
+    replaced too (fail closed), under a neutral label, since nothing showed
+    it was a console link.
+
+    The canonical view is the one UTS #46 (IDNA processing, which browsers
+    apply to a host) gives: NFKC, the ideographic and full-width dots mapped
+    to `.`, lower case, and the code points UTS #46 maps to nothing removed
+    (`_IGNORED`), so a soft hyphen or a zero-width joiner inside `console`
+    does not hide the host. Neither Python's `encodings.idna` (IDNA 2003,
+    per label, raising on what it rejects) nor the `idna` package (not a
+    dependency) applies to free text, so the mapping is done here.
 
     A host is matched as a whole DNS name anywhere in a decoded layer
     (trailing dots allowed), not only in the authority that
     `urllib.parse.urlsplit` would return: the leak this class exists for is
     as often a console URL in a query VALUE or in schemeless text, where no
-    URL parser looks for a host. Every `urlsplit(...).hostname` of a URL in
-    the layer is such a name (a port, userinfo and path all end it)."""
+    URL parser looks for a host."""
 
     #: Console and sign-in hosts, by partition: a host is one of these or a
     #: subdomain of one (`us-east-1.console.aws.amazon.com`, the account form
@@ -111,58 +136,84 @@ class _ConsoleLinkPattern:
     #: `{Region}.signin.<domain>` templates); console hosts from AWS docs --
     #: "AWS Management Console endpoints" (commercial, GovCloud), the China
     #: regions' console (`console.amazonaws.cn`) and the European Sovereign
-    #: Cloud console guide (`<region>.console.amazonaws-eusc.eu`). The ISO
+    #: Cloud. That console is listed under both spellings sources use
+    #: (`console.amazonaws-eusc.eu` and `console.amazonaws.eu`): listing a
+    #: host that does not resolve costs nothing, missing one leaks. The ISO
     #: partitions publish no console host, so only their sign-in hosts are
-    #: listed. Hard-coded rather than read from botocore at run time: boto3 is
-    #: an optional extra and demo mode must hold without it.
+    #: listed. `awsapps.com` is the IAM Identity Center access portal
+    #: (`<alias>.awsapps.com/start`), a sign-in host whose relative
+    #: `destination=` (`%2Fs3%2Fbuckets%2F...`) names no console host at all;
+    #: every `awsapps.com` subdomain names its organisation, so the whole
+    #: domain is listed, not only `/start`. The AWS Health dashboard
+    #: (`health.aws.amazon.com`, formerly `phd.aws.amazon.com`) and QuickSight
+    #: (`<region>.quicksight.aws.amazon.com`) are console pages on hosts of
+    #: their own. Hard-coded rather than read from botocore at run time: boto3
+    #: is an optional extra and demo mode must hold without it.
     HOSTS: tuple[str, ...] = (
         "console.aws.amazon.com", "signin.aws.amazon.com",
+        "health.aws.amazon.com", "phd.aws.amazon.com", "quicksight.aws.amazon.com",
+        "awsapps.com",
         "console.amazonaws-us-gov.com", "signin.amazonaws-us-gov.com",
         "signin-fips.amazonaws-us-gov.com",
         "console.amazonaws.cn", "signin.amazonaws.cn",
-        "console.amazonaws-eusc.eu", "signin.amazonaws-eusc.eu",
+        "console.amazonaws-eusc.eu", "console.amazonaws.eu", "signin.amazonaws-eusc.eu",
         "signin.c2shome.ic.gov", "signin.sc2shome.sgov.gov",
         "signin.csphome.adc-e.uk", "signin.csphome.hci.ic.gov",
     )
     _MAX_LAYERS = 6
+    #: What a token no decoding settled is replaced with.
+    UNDECODED = "[encoded link hidden]"
     #: A token, or an escaped terminator consumed whole so that no token
-    #: starts inside one (`quot;https://...`).
+    #: starts inside one (`quot;https://...`, `u0022https://...`).
     _TOKEN = re.compile("(?P<terminator>" + _ESCAPED_TERMINATOR + ")|" + _TOKEN_CHAR + "+")
     #: A listed host as a whole DNS name or its subdomain: not preceded by a
     #: label character, and followed only by trailing dots and then something
     #: that is not a DNS-name character (a port, path, `?`, `#`, `&`, end).
     _HOST = re.compile(r"(?<![a-z0-9-])(?:" + "|".join(re.escape(h) for h in HOSTS)
                        + r")(?=\.*(?:[^a-z0-9.-]|\Z))")
-    _WORTH_DECODING = re.compile(r"(?i)console\.|signin|[%&\\]|[^\x00-\x7f]")
-    #: Characters WHATWG URL host parsing (UTS #46) maps to a dot.
+    _WORTH_DECODING = re.compile(r"(?i)console\.|signin|awsapps|aws\.amazon|[%&\\]|[^\x00-\x7f]")
+    #: A JSON/JavaScript escape: `\/`, `\uXXXX`, `\xXX`.
+    _ESCAPE = re.compile(r"\\(?:(/)|u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2}))")
+    #: Characters UTS #46 maps to a dot.
     _DOTS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": "."})
+    #: Code points UTS #46 maps to nothing ("ignored"), beyond format
+    #: characters (category Cf: soft hyphen U+00AD, ZWSP U+200B, ZWNJ/ZWJ
+    #: U+200C/D, word joiner U+2060, BOM U+FEFF), which `_canonical` drops by
+    #: category: the combining grapheme joiner, the Mongolian free variation
+    #: selectors and the variation selectors.
+    _IGNORED = re.compile("[\u034f\u180b-\u180f\ufe00-\ufe0f\U000e0100-\U000e01ef]")
 
     def _canonical(self, layer: str) -> str:
-        return unicodedata.normalize("NFKC", layer).translate(self._DOTS).lower()
+        layer = self._IGNORED.sub("", unicodedata.normalize("NFKC", layer))
+        layer = "".join(c for c in layer if unicodedata.category(c) != "Cf")
+        return layer.translate(self._DOTS).lower()
 
-    def _names_console_host(self, layer: str) -> bool:
-        return self._HOST.search(self._canonical(layer)) is not None
+    def _unescape(self, layer: str) -> str:
+        return self._ESCAPE.sub(
+            lambda m: "/" if m.group(1) else chr(int(m.group(2) or m.group(3), 16)), layer)
 
-    def _console_token(self, token: str) -> bool:
+    def _judge(self, token: str, label: str) -> str:
+        """`token` itself, `label` when a layer names a listed host, or
+        `UNDECODED` when no layer settles within the cap."""
         if not self._WORTH_DECODING.search(token):
-            # Nothing to decode (ASCII, no `%`, `&` or `\\`): the token is its
-            # own canonical view, and every listed host spells `console.` or
-            # `signin` in it.
-            return False
+            # Plain ASCII with nothing to decode: the token is its own
+            # canonical view, and it spells no listed host.
+            return token
         layer = token
         for _ in range(self._MAX_LAYERS):
-            if self._names_console_host(layer):
-                return True
-            decoded = _html.unescape(urllib.parse.unquote(layer.replace("\\/", "/")))
-            if decoded == layer:
-                return False
+            canonical = self._canonical(layer)
+            if self._HOST.search(canonical) is not None:
+                return label
+            decoded = _html.unescape(urllib.parse.unquote(self._unescape(canonical)))
+            if decoded == canonical:
+                return token
             layer = decoded
-        return True
+        return self.UNDECODED
 
     def sub(self, repl: str, text: str) -> str:
         return self._TOKEN.sub(
-            lambda m: repl if m.group("terminator") is None and self._console_token(m.group())
-            else m.group(), text)
+            lambda m: m.group() if m.group("terminator") is not None
+            else self._judge(m.group(), repl), text)
 
 
 #: Built-in redaction classes: (label, pattern). Always applied in demo mode;

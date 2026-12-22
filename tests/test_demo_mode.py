@@ -61,6 +61,17 @@ SECRETS = {
         "https://d-0000000000.awsapps.com/start/#/console?destination="
         "https%3A%2F%2Fconsole.aws.amazon.com%2Fs3%2Fbuckets%2Fexample-bucket",
     "cloud console link (account sign-in host)": "https://210987654321.signin.aws.amazon.com/console",
+    # JSON/JavaScript escapes, and Go's default `&` -> `\u0026` in a query tail (#411 r2):
+    "cloud console link (JSON \\u escapes)":
+        "https:\\u002f\\u002fconsole.aws.amazon.com\\u002fs3\\u002fbuckets\\u002fexample-bucket",
+    "cloud console link (escaped query tail)":
+        "https://console.aws.amazon.com/s3/buckets/b?region=us-east-1\\u0026prefix=private/",
+    # UTS #46 ignored code points inside the host (soft hyphen, ZWJ):
+    "cloud console link (invisible characters)":
+        "https://con\u00adsole.aws.ama\u200dzon.com/s3/buckets/example-bucket",
+    "cloud console link (EU spelling)": "https://console.amazonaws.eu/s3/buckets/example-bucket",
+    "cloud console link (portal, relative destination)":
+        "https://d-0000000000.awsapps.com/start/#/console?destination=%2Fs3%2Fbuckets%2Fexample-bucket",
 }
 LEAKY_NOTE = " · ".join(SECRETS.values())
 
@@ -358,6 +369,13 @@ def test_redaction_keeps_a_chart_payload_parseable():
     payload = json.loads(html.unescape(match.group(1)))
     assert payload["labels"] == ["[cloud console link hidden]", "[ARN hidden]",
                                  "[storage path hidden]"]
+
+
+def test_a_token_no_decoding_settles_is_hidden_under_a_neutral_label():
+    # Still changing after the layer cap: not judged, so hidden, and not
+    # claimed to be a console link (#411 r2).
+    text = "https://example.com/?q=%" + "25" * 8 + "41"  # %41 nested 9 deep
+    assert demo.DISABLED.redact(text) == "[encoded link hidden]"
 
 
 def test_declared_patterns_add_to_the_builtin_classes():

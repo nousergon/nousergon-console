@@ -125,7 +125,7 @@ def test_check_refuses_a_private_value_restated_in_a_public_base(tmp_path, monke
                  "bases/b/_d.yaml: restates the value of values.ns",
                  "bases/b/_e.yml: restates the value of values.who"):
         assert line in out
-    for secret in ("^Q", "zz-space", "zedops"):
+    for secret in (r"^q\d{7}$", "zz-space", "zedops"):
         assert secret not in out.lower()
     assert load_config(str(d))["adapters"][0]["config"]["u"]  # serve does not run the check
 

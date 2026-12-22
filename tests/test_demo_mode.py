@@ -29,6 +29,7 @@ from console.model.entity import Entity, Provenance
 from console.model.envelope import AdapterResult, AdapterStatus
 from console.model.kinds import Kind, State
 from console.render import html as render_html
+from console.render import json as render_json
 from console.server.app import serve
 
 #: One sample of every class that must never reach an audience, planted in a
@@ -423,7 +424,10 @@ def test_no_field_type_carries_a_hidden_value_into_a_served_demo_page():
 #: before punctuation, so the first rendered as a live console href and the
 #: second's tail after the first `\_` reached the page.
 MARKDOWN = (r"https://console\.aws\.amazon\.com/s3/buckets/example-bucket?prefix=secretprefix",
-            r"https://console.aws.amazon.com/s3/buckets/acme\_private\_bucket?prefix=secretprefix")
+            r"https://console.aws.amazon.com/s3/buckets/acme\_private\_bucket?prefix=secretprefix",
+            # `\&` dropped out of the token, so the tail after it leaked (#411 r6)
+            r"https://console.aws.amazon.com/s3/buckets/b?region=us-east-1\&prefix=secretprefix",
+            r"https:\&#x2F;\&#x2F;console.aws.amazon.com\&#x2F;s3\&#x2F;buckets\&#x2F;example-bucket")
 MARKDOWN_FRAGMENTS = ("console.aws", "console\\.aws", "example-bucket", "private_bucket",
                       "private\\_bucket", "secretprefix")
 #: For each canonicalisation layer, a console link spelled the way the
@@ -435,6 +439,8 @@ SPELLED_FOR = {
     "percent": urllib.parse.quote(_LINK, safe=""),
     "html": _LINK.replace(".", "&#46;").replace("/", "&#x2f;"),
     "canonical": _LINK.replace("console", "CON\u00adSOLE").replace(".com", "\uff0ecom"),
+    "punycode": _LINK.replace("console", "xn--" + "\uff43\uff4f\uff4e\uff53\uff4f\uff4c\uff45".encode(
+        "punycode").decode()),
 }
 
 
@@ -496,6 +502,16 @@ def test_a_measured_number_stays_a_number_and_two_keys_hidden_alike_stay_two():
     assert out["spend"] == {"value": 210987654321, "render": "count", "unit": "USD"}
     assert out["account"]["value"] == "[account id hidden]"
     assert out["[account id hidden]"] == "a" and out["[account id hidden] (2)"] == "b"
+
+
+def test_bytes_are_redacted_as_text_and_reach_the_wire_as_text():
+    """`redacted` did not walk bytes, so a bytes value carried a link past
+    redaction, and the JSON wire raised on it (#411 r6)."""
+    d = demo.parse({"pages": ["demo-harness"]}, {"demo-harness"})
+    out = demo.redacted({"raw": b"see https://console.aws.amazon.com/s3/buckets/example-bucket \xff"},
+                        d.redact)
+    assert out == {"raw": "see [cloud console link hidden] \ufffd"}
+    assert "example-bucket" not in render_json.dumps(out)
 
 
 def test_a_view_read_follows_the_build_it_was_read_from():

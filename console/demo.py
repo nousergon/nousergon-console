@@ -71,6 +71,7 @@ import fnmatch
 import functools
 import html as _html
 import re
+import string
 import unicodedata
 import urllib.parse
 from dataclasses import dataclass
@@ -89,25 +90,33 @@ _HIDE_KEYS = {"kinds", "facets", "fields"}
 _REDACT_KEYS = {"prefixes", "patterns"}
 _LINKS_KEYS = {"external"}
 
+#: CommonMark's ASCII punctuation (spec § 2.1: U+0021-2F, 3A-40, 5B-60,
+#: 7B-7E), which is exactly `string.punctuation`; a backslash before any of it
+#: is a CommonMark escape.
+_ASCII_PUNCTUATION = string.punctuation
+#: An HTML character reference that encodes a token terminator `"'<>`.
+_HTML_TERMINATOR = r"&(?i:quot|apos|lt|gt|#0*(?:34|39|60|62)|#x0*(?:22|27|3c|3e));"
 #: One character of a redactable token in a producer's value: anything but
 #: whitespace, the HTML metacharacters `<>"'` and a bare backslash, and not an
-#: HTML character reference or escape that ENCODES one of them (`&quot;`,
-#: `&#39;`, `&lt;`, `\u0022`, `\u003c`, `\x27`, `\"`, `\<` ...), since a
-#: producer's text may itself be markup, JSON or markdown in those spellings
-#: and a link ends where its quote does. Any other escape stays inside the
-#: token: `\/`, a `\uXXXX`/`\xXX` such as Go's `\u0026`, and a CommonMark
-#: backslash escape of any other ASCII punctuation (`\.`, `\_`, `\\`), so a
-#: query tail after one is redacted with the link. A backslash before
-#: anything else (`\b`, a line break, or `&`, which starts a character
-#: reference) still ends the token. Every built-in
-#: class that ends at a token boundary uses this one definition.
-_ESCAPED_TERMINATOR = (r"(?:&(?i:quot|apos|lt|gt|#0*(?:34|39|60|62)|#x0*(?:22|27|3c|3e));"
-                       r"|\\(?i:u00(?:22|27|3c|3e)|x(?:22|27|3c|3e)|[\"'<>]))")
+#: escape that ENCODES one of them (`&quot;`, `&#39;`, `&lt;`, `\u0022`,
+#: `\u003c`, `\x27`, `\"`, `\<` ...), since a producer's text may itself be
+#: markup, JSON or markdown in those spellings and a link ends where its quote
+#: does. Any other escape stays inside the token: `\/`, a `\uXXXX`/`\xXX`
+#: such as Go's `\u0026`, and a CommonMark backslash escape of any other ASCII
+#: punctuation (`\.`, `\_`, `\\`, `\&` unless a terminator reference follows
+#: it), so a query tail after one is redacted with the link. A backslash
+#: before anything else (a letter, a digit, whitespace) still ends the token.
+#: Every built-in class that ends at a token boundary uses this one definition.
+_ESCAPED_TERMINATOR = ("(?:" + _HTML_TERMINATOR
+                       + r"|\\(?i:u00(?:22|27|3c|3e)|x(?:22|27|3c|3e)|[\"'<>]))")
+_ESCAPED_PUNCTUATION = "[" + "".join(re.escape(c) for c in _ASCII_PUNCTUATION
+                                     if c not in "\"'<>") + "]"
 _TOKEN_CHAR = (r"(?:(?!" + _ESCAPED_TERMINATOR + r")"
-               r"(?:\\(?:u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2}|[!#-%(-/:;=?-@\[-`{-~])|&)"
+               r"(?:\\(?:u[0-9A-Fa-f]{4}|x[0-9A-Fa-f]{2}|(?!" + _HTML_TERMINATOR + r")"
+               + _ESCAPED_PUNCTUATION + r")|&)"
                r"|[^\s<>\"'\\&])")
 #: A CommonMark backslash escape: a backslash before ASCII punctuation.
-_MD_ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
+_MD_ESCAPE = re.compile(r"\\([" + re.escape(_ASCII_PUNCTUATION) + "])")
 
 #: Every transformation that runs on a value after `DemoIndex` redacted it,
 #: on a demo render path or in the reader's client, and the
@@ -125,6 +134,10 @@ DOWNSTREAM_DECODINGS: dict[str, str | None] = {
     "render/json.dumps, then the client's JSON.parse: JSON escapes": "json",
     "render/html.esc, then the browser's HTML parser: character references": "html",
     "browser URL parsing of an href: percent-decoding": "percent",
+    "render/markdown.render: link text normalisation (normalizeLinkText), "
+    "mdurl.decode of percent-encoding": "percent",
+    "render/markdown.render: link text normalisation (normalizeLinkText), "
+    "punycode.toUnicode of an xn-- host": "punycode",
     "browser host parsing: UTS #46 mapping": "canonical",
     "demo.finish: href prefixing and unlinking": None,
 }
@@ -143,7 +156,7 @@ class _ConsoleLinkPattern:
     `redirect_uri=`). A raw-text regex has to list every spelling and missed
     new ones twice. Instead each token is decoded layer by layer (`LAYERS`:
     JSON/JavaScript escapes, CommonMark backslash escapes, percent-decoding,
-    HTML unescaping) until it stops changing, and the WHOLE original token is
+    HTML unescaping, punycode A-labels) until it stops changing, and the WHOLE original token is
     replaced when any layer's canonical view names a listed host. A token
     still changing after `_MAX_LAYERS` decodings cannot be judged and is
     replaced too (fail closed), under a neutral label, since nothing showed
@@ -210,7 +223,7 @@ class _ConsoleLinkPattern:
     #: `%`, `&` or `\\` is its own canonical view and decodes to itself, so it
     #: names one only if it spells one (in any case). Derived from `HOSTS`.
     _WORTH_DECODING = re.compile("(?i)" + "|".join(re.escape(h) for h in HOSTS)
-                                 + r"|[%&\\]|[^\x00-\x7f]")
+                                 + r"|[%&\\]|xn--|[^\x00-\x7f]")
     #: A JSON/JavaScript escape: `\/`, `\uXXXX`, `\xXX`.
     _ESCAPE = re.compile(r"\\(?:(/)|u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2}))")
     #: Characters UTS #46 maps to a dot.
@@ -234,12 +247,24 @@ class _ConsoleLinkPattern:
     def _md_unescape(self, layer: str) -> str:
         return _MD_ESCAPE.sub(r"\1", layer)
 
+    #: An IDNA A-label (`xn--` and its punycode).
+    _A_LABEL = re.compile(r"xn--([a-z0-9-]+)", re.IGNORECASE)
+
+    def _punycode(self, layer: str) -> str:
+        def one(m: re.Match[str]) -> str:
+            try:
+                return m.group(1).encode("ascii").decode("punycode")
+            except UnicodeError:
+                return m.group()
+        return self._A_LABEL.sub(one, layer)
+
     def layers(self) -> tuple[tuple[str, Callable[[str], str]], ...]:
         """The decodings one pass applies, in order, by name. Each is one a
         consumer downstream of redaction may apply to the text; every
         `DOWNSTREAM_DECODINGS` entry names the layer that covers it."""
         return (("json", self._unescape), ("commonmark", self._md_unescape),
-                ("percent", urllib.parse.unquote), ("html", _html.unescape))
+                ("percent", urllib.parse.unquote), ("html", _html.unescape),
+                ("punycode", self._punycode))
 
     def _judge(self, token: str, label: str) -> str:
         """`token` itself, `label` when a layer names a listed host, or
@@ -639,6 +664,10 @@ def redacted(value: object, redact: Callable[[str], str], measured: bool = False
         return value
     if isinstance(value, str):
         return redact(value)
+    if isinstance(value, (bytes, bytearray)):
+        # Shown as text wherever a renderer meets it; the wire cannot spell
+        # bytes, so they become the redacted text here.
+        return redact(bytes(value).decode("utf-8", "replace"))
     if isinstance(value, int):
         if measured:
             return value

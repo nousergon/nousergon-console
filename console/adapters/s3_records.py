@@ -121,6 +121,7 @@ from ..model.entity import (
 from ..index.build import now_iso
 from ..model.envelope import AdapterResult, AdapterStatus, ClaimClass
 from ..model.kinds import Kind
+from ..refusal import Number
 from ..records_shape import (
     build_fields, flat_context, get_path, parse_jsonl, project, resolve_dates,
     resolve_facets, resolve_id, resolve_label, resolve_state, select,
@@ -135,6 +136,13 @@ from ..s3_body_cache import BODY_CACHE, listing_tag, response_tag
 #: A dashboard's own read of its S3 artifacts is an OBSERVATION (§2.5): it
 #: says what the artifact currently contains, never a decision about it.
 CLAIM_CLASS = ClaimClass.OBSERVATION
+
+#: Every numeric setting this adapter reads, by path (`list[].key` for each
+#: entry of a config list, `key[]` for each element), and its range:
+#: `config` refuses any other value when it constructs the source
+#: (`config._source`), and `tests/test_config_dir.py` fails on a numeric
+#: read of a key not declared here.
+NUMBERS: dict[str, Number] = {"staleness_factor": Number(), "body_max_bytes": Number(whole=True)}
 
 name = "s3-records"
 #: Fully generic over `kind` — every §2.1 kind is reachable depending on config.

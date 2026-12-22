@@ -6,8 +6,14 @@ the first, and a page the console refuses at process start passing a check
 """
 from __future__ import annotations
 
+import ast
+import importlib
+import pathlib
+
 import pytest
 import yaml
+
+from console import adapters
 
 from console.__main__ import main
 from console.adapters import yaml_directory
@@ -164,25 +170,36 @@ def test_a_yaml_merge_key_is_refused_in_config(tmp_path, text):
         load_config(str(path))
 
 
-@pytest.mark.parametrize("config", [
-    {"registries": [{"name": "r", "adapter": "yaml-directory", "path": "/nonexistent"},
-                    {"name": "r", "adapter": "yaml-directory", "path": "/elsewhere"}]},
-    {"registries": [{"name": 1, "adapter": "yaml-directory", "path": "/a"},
-                    {"name": "1", "adapter": "yaml-directory", "path": "/b"}]},
-    {"registry": {"adapter": "yaml-directory", "path": "/a"},
-     "registries": [{"name": "registry-1", "adapter": "yaml-directory", "path": "/b"}]},
-    {"registries": [{"name": "s", "adapter": "yaml-directory", "path": "/a"}],
-     "adapters": [{"name": "s", "kind": "object-store"}]},
+_REG = {"adapter": "yaml-directory"}
+
+
+@pytest.mark.parametrize("config, says", [
+    ({"registries": [{"name": "r", **_REG, "path": "/nonexistent"},
+                     {"name": "r", **_REG, "path": "/elsewhere"}]},
+     "sources r: declared twice"),
+    ({"registries": [{"name": 1, **_REG, "path": "/a"}, {"name": "1", **_REG, "path": "/b"}]},
+     "sources 1: declared twice (ids compare as text: 1 and '1' are one id)"),
+    ({"registry": {**_REG, "path": "/a"}, "registries": [{"name": "registry-1", **_REG, "path": "/b"}]},
+     "sources registry-1: declared twice"),
+    ({"registries": [{"name": "s", **_REG, "path": "/a"}], "adapters": [{"name": "s", "kind": "object-store"}]},
+     "sources s: declared twice"),
+    # the console's own sources share the namespace (#408 r6)
+    ({"registries": [{"name": "ticks", **_REG, "path": "/a"}]},
+     "sources ticks: is a name the console gives one of its own sources"),
+    ({"adapters": [{"name": "planner-issues", "kind": "object-store"}]},
+     "sources planner-issues: is a name the console gives one of its own sources"),
+    ({"adapters": [{"name": "driver:object-store", "kind": "object-store"}]},
+     "sources driver:object-store: is a name the console gives one of its own sources"),
 ])
-def test_a_repeated_registry_name_is_refused_not_overwritten(tmp_path, config):
+def test_a_repeated_registry_name_is_refused_not_overwritten(tmp_path, config, says):
     """The second registry overwrote the first's row count in the index, so a
     registry that could not be read showed healthy (#408 r5). A source,
-    registry or adapter, is one name in one namespace."""
+    registry or adapter, is one name in one namespace with the console's own
+    sources, and the text-comparison note appears only when the two names
+    were written as different types (#408 r6)."""
     path = tmp_path / "config.yaml"
     path.write_text(yaml.safe_dump(config))
-    (error,) = check_config(str(path))
-    assert error.startswith("sources ") and error.endswith(
-        ": declared twice (ids compare as text: 1 and '1' are one id)"), error
+    assert check_config(str(path)) == [says]
     with pytest.raises(ConfigError):
         build_index(load_config(str(path)))
 
@@ -267,16 +284,28 @@ def test_an_unnamed_adapter_is_checked_under_the_name_serve_gives_it(tmp_path):
     path = tmp_path / "config.yaml"
     path.write_text(yaml.safe_dump({"adapters": [
         {"name": "object-store", "kind": "object-store"}, {"kind": "object-store"}]}))
-    assert check_config(str(path)) == [
-        "sources object-store: declared twice (ids compare as text: 1 and '1' are one id)"]
+    assert check_config(str(path)) == ["sources object-store: declared twice"]
 
 
 @pytest.mark.parametrize("config, where", [
     ({"console": {"refresh_seconds": 0.001}}, "console.refresh_seconds: must be at least 1 second"),
     ({"adapters": [{"name": "a", "kind": "cloudwatch-metrics", "config": {"cadence_seconds": -5}}]},
-     "adapter a.cadence_seconds: must be a positive number"),
+     "adapter a.cadence_seconds: is outside the range"),
     ({"adapters": [{"name": "a", "kind": "cloudwatch-metrics", "config": {"history_days": 0}}]},
-     "adapter a.history_days: must be a positive number"),
+     "adapter a.history_days: is outside the range"),
+    # an object-store `staleness_factor: .inf` read a 7-week-old object as
+    # fresh while check said ok (#408 r6)
+    *(({"adapters": [{"name": "a", "kind": "object-store", "config": {"staleness_factor": v}}]},
+       f"adapter a.staleness_factor: {says}")
+      for v, says in ((float("inf"), "must be a finite"), (float("nan"), "must be a finite"),
+                      (-1, "is outside the range"), (0, "is outside the range"),
+                      ("1.5", "must be a finite"))),
+    ({"adapters": [{"name": "a", "kind": "object-store",
+                    "config": {"keys": [{"key": "k", "staleness_factor": 0}]}}]},
+     "adapter a.keys[0].staleness_factor: is outside the range"),
+    ({"adapters": [{"name": "a", "kind": "pipeline-reliability",
+                    "config": {"state_machines": [{"arn": "x", "cadence_weekdays": [1, 9]}]}}]},
+     "adapter a.state_machines[0].cadence_weekdays[1]: is outside the range"),
     ({"adapters": [{"name": "a", "kind": "cloudwatch-metrics", "config": {"history_days": "14"}}]},
      "adapter a.history_days: must be a whole number"),
 ])
@@ -288,6 +317,59 @@ def test_an_interval_or_adapter_number_out_of_range_is_refused_before_a_read(tmp
     path.write_text(yaml.safe_dump(config))
     errors = check_config(str(path))
     assert errors and errors[0].startswith(where), errors
+
+
+def _numeric_reads(tree):
+    """(key, line) for every key a `float(...)`/`int(...)` call reads from a
+    mapping in `tree`: `x.get("k", ...)` or `x["k"]` inside the call, and
+    `k[]` for each element of `x.get("k")` a comprehension converts."""
+    def keys_in(node):
+        for sub in ast.walk(node):
+            if (isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute)
+                    and sub.func.attr == "get" and sub.args
+                    and isinstance(sub.args[0], ast.Constant) and isinstance(sub.args[0].value, str)):
+                yield sub.args[0].value, ast.unparse(sub.func.value)
+            elif (isinstance(sub, ast.Subscript) and isinstance(sub.slice, ast.Constant)
+                  and isinstance(sub.slice.value, str)):
+                yield sub.slice.value, ast.unparse(sub.value)
+
+    def converts(node):
+        return (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id in ("float", "int") and node.args)
+
+    for node in ast.walk(tree):
+        if converts(node):
+            for key, holder in keys_in(node.args[0]):
+                yield key, holder, node.lineno
+        if isinstance(node, (ast.GeneratorExp, ast.ListComp, ast.SetComp)) and converts(node.elt) \
+                and isinstance(node.elt.args[0], ast.Name):
+            for gen in node.generators:
+                if isinstance(gen.target, ast.Name) and gen.target.id == node.elt.args[0].id:
+                    for key, holder in keys_in(gen.iter):
+                        yield key + "[]", holder, node.lineno
+
+
+#: Numeric reads of values that are not adapter config: (module, holder,
+#: key) and why.
+NOT_CONFIG = {
+    ("checks_envelope", "e.detail", "cadence_minutes"): "an entity's own detail",
+}
+
+
+def test_every_numeric_config_read_in_an_adapter_is_declared_with_a_range():
+    """Round 6 declared ranges for two adapters only, and an object-store
+    `staleness_factor: .inf` passed check and read a 7-week-old object as
+    fresh (#408 r6). Every `float()`/`int()` read of a key in an adapter
+    module must name a key its `NUMBERS` declares, so `config` checks it when
+    it builds the source; a new read fails here until it is declared."""
+    undeclared = []
+    for path in sorted(pathlib.Path(adapters.__file__).parent.glob("*.py")):
+        module = importlib.import_module(f"console.adapters.{path.stem}")
+        declared = {p.rsplit(".", 1)[-1] for p in getattr(module, "NUMBERS", {})}
+        for key, holder, line in _numeric_reads(ast.parse(path.read_text())):
+            if key not in declared and (path.stem, holder, key) not in NOT_CONFIG:
+                undeclared.append(f"{path.name}:{line} {holder} {key}")
+    assert undeclared == []
 
 
 def test_a_non_finite_number_serve_never_reads_only_warns(tmp_path, caplog):

@@ -146,6 +146,7 @@ from ..model.entity import Entity, Provenance
 from ..index.build import now_iso
 from ..model.envelope import AdapterResult, AdapterStatus, ClaimClass
 from ..model.kinds import Kind
+from ..refusal import Number
 from .state_machine import ExecutionRecord, _as_of
 from .state_machine import _default_reader as _sm_default_reader
 from ..aws import client as _aws_client
@@ -155,9 +156,16 @@ from ..sf_execution_cache import EXECUTION_CACHE
 #: when, on which days the schedule should have run at all.
 CLAIM_CLASS = ClaimClass.OBSERVATION
 
-#: (key, whole) for each setting that must be a positive number: `config`
-#: refuses any other value when it constructs the source (`config._source`).
-POSITIVE_NUMBERS: tuple[tuple[str, bool], ...] = (("window_trading_days", True),)
+#: Every numeric setting this adapter reads, by path (`list[].key` for each
+#: entry of a config list, `key[]` for each element), and its range:
+#: `config` refuses any other value when it constructs the source
+#: (`config._source`), and `tests/test_config_dir.py` fails on a numeric
+#: read of a key not declared here.
+NUMBERS: dict[str, Number] = {
+    "window_trading_days": Number(whole=True),
+    "state_machines[].window_trading_days": Number(whole=True),
+    "state_machines[].rerun_alert_threshold": Number(whole=True, exclusive=False),
+    "state_machines[].cadence_weekdays[]": Number(whole=True, exclusive=False, most=6)}
 
 name = "pipeline-reliability"
 produces = ("cycle", "signal")

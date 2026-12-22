@@ -87,6 +87,7 @@ from ..model.entity import Entity, Provenance
 from ..index.build import now_iso
 from ..model.envelope import AdapterResult, AdapterStatus, ClaimClass
 from ..model.kinds import Kind, State
+from ..refusal import Number
 from ..aws import client as _aws_client
 
 #: Enumerating a metric namespace establishes that a thing is THERE — §2.5's
@@ -141,11 +142,15 @@ _DEFAULT_RESOLUTION_SECONDS = 300
 _DEFAULT_HISTORY_DAYS = 14
 _DEFAULT_CADENCE_SECONDS = 900
 
-#: (key, whole) for each setting that must be a positive number: `config`
-#: refuses any other value when it constructs the source (`config._source`).
-POSITIVE_NUMBERS: tuple[tuple[str, bool], ...] = (
-    ("window_minutes", True), ("resolution_seconds", True), ("history_days", True),
-    ("cadence_seconds", False), ("discovery_horizon_days", False))
+#: Every numeric setting this adapter reads, by path (`list[].key` for each
+#: entry of a config list, `key[]` for each element), and its range:
+#: `config` refuses any other value when it constructs the source
+#: (`config._source`), and `tests/test_config_dir.py` fails on a numeric
+#: read of a key not declared here.
+NUMBERS: dict[str, Number] = {
+    "window_minutes": Number(whole=True), "resolution_seconds": Number(whole=True),
+    "history_days": Number(whole=True), "cadence_seconds": Number(),
+    "discovery_horizon_days": Number()}
 
 #: name → (read_at_epoch_seconds, result). Module-level and deliberately so:
 #: the console rebuilds its index by calling `fetch` again, so an instance the

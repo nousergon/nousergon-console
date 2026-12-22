@@ -24,7 +24,7 @@ from typing import Any, Callable, ParamSpec, TypeVar, cast
 
 import yaml
 
-from .refusal import describe as describe_refusal, finite_number, refused, whole_number
+from .refusal import Number, describe as describe_refusal, finite_number, refused
 from .adapters import (
     changelog_events,
     changelog_retro_feed,
@@ -44,7 +44,7 @@ from .adapters import (
 from . import demo as demo_mode
 from .config_dir import (FragmentError, assemble as assemble_fragments, describe_read_error,
                          entries, entry_id, fragment_files, load_config_yaml, with_presets)
-from .drivers import KNOWN_DRIVERS, resolve_bindings
+from .drivers import KNOWN_DRIVERS, SOURCE_PREFIX as DRIVER_SOURCE_PREFIX, resolve_bindings
 from .drivers.context import defaults as driver_defaults
 from .index import milestones as milestone_predicates
 from .index import actions as your_actions
@@ -684,6 +684,8 @@ class SourcePlan:
     cfg: dict[str, object]
     refusal: ConfigError | None = None
     failed: AdapterResult | None = None
+    #: The name as the config wrote it (`1` or `'1'`), when it wrote one.
+    given: object = None
 
 
 @dataclass(frozen=True)
@@ -758,7 +760,7 @@ def construct(config: dict[str, Any]) -> BuildPlan:  # pyright: ignore[reportExp
         if with_path else "component_id")
     twice = repeated_names(plan)
     if twice:
-        raise refused(ConfigError, twice[0], "declared twice (ids compare as text: 1 and '1' are one id)")
+        raise twice[0]
     return plan
 
 
@@ -809,29 +811,54 @@ def _at(value: object, path: str) -> list[object]:
     return holders
 
 
-def repeated_names(plan: BuildPlan) -> list[str]:
-    """Each name or id `plan` holds twice, as `<collection> <id>`, in build
-    order. Ids compare as text (`entry_id`), so `1` and `'1'` are one.
+#: The names a build gives its own sources. A configured source may not take
+#: one, nor start with `DRIVER_SOURCE_PREFIX` (each driver's `driver:<name>`):
+#: the index keys every source by its name, so the two would share one row.
+MANIFEST_SOURCE = "registry_manifest"
+PLANNER_ISSUES_SOURCE = "planner-issues"
+PLANNER_EPICS_SOURCE = "planner-epics"
+BUILT_IN_SOURCES = frozenset({
+    MANIFEST_SOURCE, PLANNER_ISSUES_SOURCE, PLANNER_EPICS_SOURCE, planning_board.SOURCE_NAME,
+    your_actions.SOURCE_NAME, triage_overlay.SOURCE_NAME, exceptions_baseline.SOURCE_NAME,
+    exceptions_baseline.TREND_SOURCE_NAME, tick_lists.SOURCE_NAME})
+
+
+def repeated_names(plan: BuildPlan) -> list[ConfigError]:
+    """A refusal, at `<collection> <id>`, for each name or id `plan` holds
+    twice, in build order. Ids compare as text (`entry_id`), so `1` and `'1'` are
+    one; the reason says so only when the two were written as different
+    types (a source keeps the name as written, `SourcePlan.given`).
 
     The one uniqueness check over everything a build constructs: a repeat
     would share one dict slot, index row or route, and one of the two would
     silently replace the other (a second registry named `r` overwrote the
     first's row count, so a failed registry read healthy). Every source,
-    registry or adapter, is one namespace, since the index keys a source by
-    its name."""
-    found: list[str] = []
-    seen: dict[str, set[str]] = {}
+    registry or adapter, is one namespace with the console's own sources
+    (`BUILT_IN_SOURCES`), since the index keys a source by its name."""
+    found: list[ConfigError] = []
+    seen: dict[str, dict[str, object]] = {}
     for path, attr in named_collections():
-        namespace = "sources" if path in ("registries", "adapters") else path
+        sources = path in ("registries", "adapters")
+        namespace = "sources" if sources else path
         for collection in _at(plan, path):
-            if path not in ("registries", "adapters"):
-                seen[namespace] = set()
-            names = seen.setdefault(namespace, set())
+            if not sources:
+                seen[namespace] = {}
+            names = seen.setdefault(namespace, {})
+            where = namespace.replace("[]", "")
             for item in cast("tuple[object, ...]", collection):
                 eid = entry_id(getattr(item, attr))
-                if eid in names:
-                    found.append(f"{namespace.replace('[]', '')} {eid}")
-                names.add(eid)
+                given = getattr(item, "given", None) if sources else None
+                if sources and (eid in BUILT_IN_SOURCES or eid.startswith(DRIVER_SOURCE_PREFIX)):
+                    found.append(refused(ConfigError, f"{where} {eid}",
+                                         "is a name the console gives one of its own sources"))
+                elif eid in names:
+                    first = names[eid]
+                    if None not in (first, given) and type(first) is not type(given):
+                        found.append(refused(ConfigError, f"{where} {eid}",
+                                             "declared twice (ids compare as text: 1 and '1' are one id)"))
+                    else:
+                        found.append(refused(ConfigError, f"{where} {eid}", "declared twice"))
+                names.setdefault(eid, given)
     return found
 
 
@@ -850,7 +877,8 @@ def _registry_source(reg: dict[str, object], ordinal: int) -> SourcePlan:
     """A `registry:`/`registries:` block, which carries its adapter config at
     its own top level."""
     name = str(reg.get("name", f"registry-{ordinal}"))
-    source = _source(name, f"registry {name}", "adapter", reg.get("adapter"), reg, enabled=True)
+    source = replace(_source(name, f"registry {name}", "adapter", reg.get("adapter"), reg,
+                             enabled=True), given=reg.get("name"))
     id_field = reg.get("id_field")
     if source.refusal is None and id_field is not None and not (
             isinstance(id_field, str) and id_field):
@@ -865,8 +893,9 @@ def _adapter_source(entry: dict[str, object], ordinal: int) -> SourcePlan:
     kind = entry.get("kind")
     name = str(entry.get("name", kind if kind is not None else f"adapter-{ordinal}"))
     enabled = entry.get("enabled")
-    source = _source(name, f"adapter {name}", "kind", kind, entry.get("config"),
-                     enabled=enabled is not False and enabled is not None)
+    source = replace(_source(name, f"adapter {name}", "kind", kind, entry.get("config"),
+                             enabled=enabled is not False and enabled is not None),
+                     given=entry.get("name"))
     if source.refusal is None and enabled is not None and not isinstance(enabled, bool):
         return _refused_source(source, refused(ConfigError, f"adapter {name}.enabled",
                                                "must be true or false", enabled))
@@ -876,8 +905,8 @@ def _adapter_source(entry: dict[str, object], ordinal: int) -> SourcePlan:
 def _source(name: str, where: str, kind_key: str, kind: object, raw_cfg: object,
             enabled: bool) -> SourcePlan:
     """Construct one source: its adapter, its config mapping, each local path
-    its adapter declares (`LOCAL_PATHS`, `REGISTRY_PATHS`), each positive
-    number it declares (`POSITIVE_NUMBERS`: (key, whole)), and the
+    its adapter declares (`LOCAL_PATHS`, `REGISTRY_PATHS`), each numeric
+    setting it declares, in its declared range (`NUMBERS`), and the
     `declared-registry` default-state rule."""
     cfg = cast("dict[str, object]", raw_cfg) if isinstance(raw_cfg, dict) else {}
     plan = SourcePlan(name=name, enabled=enabled, fetch=None, cfg=cfg)
@@ -893,17 +922,13 @@ def _source(name: str, where: str, kind_key: str, kind: object, raw_cfg: object,
         if not _path_or_unset(cfg, keys):
             return _refused_source(plan, refused(
                 ConfigError, f"{where}.{'.'.join(keys)}", "must be a local path (a non-empty string)"))
-    for key, whole in cast("tuple[tuple[str, bool], ...]", getattr(module, "POSITIVE_NUMBERS", ())):
-        value = cfg.get(key)
-        if value is None:
-            continue
-        here = f"{where}.{key}"
-        try:
-            number = (whole_number if whole else finite_number)(ConfigError, here, value)
-        except ConfigError as exc:
-            return _refused_source(plan, exc)
-        if number <= 0:
-            return _refused_source(plan, refused(ConfigError, here, "must be a positive number", value))
+    numbers = cast("dict[str, Number]", getattr(module, "NUMBERS", {}))
+    for path, declared in numbers.items():
+        for here, value in _setting_values(cfg, path, where):
+            try:
+                declared.check(ConfigError, here, value)
+            except ConfigError as exc:
+                return _refused_source(plan, exc)
     if kind == "declared-registry":
         try:
             _check_declared_registry_default_state(name, cfg)
@@ -938,6 +963,27 @@ def _non_finite(value: object, path: str) -> str | None:
             if found is not None:
                 return found
     return None
+
+
+def _setting_values(cfg: object, path: str, where: str) -> list[tuple[str, object]]:
+    """(key path, value) for every value a `NUMBERS` path names in `cfg`:
+    `key` is one setting, `list[].key` that key of each mapping in a list, and
+    `key[]` each element of a list. An unset key, or a step that is not the
+    shape the path names, yields nothing (the adapter's own default)."""
+    if not path:
+        return [] if cfg is None else [(where, cfg)]
+    step, _, rest = path.partition(".")
+    key, each = step.removesuffix("[]"), step.endswith("[]")
+    value = cast("dict[str, object]", cfg).get(key) if isinstance(cfg, dict) else None
+    if value is None:
+        return []
+    here = f"{where}.{key}"
+    if not each:
+        return _setting_values(value, rest, here)
+    if not isinstance(value, list):
+        return []
+    return [found for n, item in enumerate(cast("list[object]", value))
+            for found in _setting_values(item, rest, f"{here}[{n}]")]
 
 
 def _path_or_unset(cfg: dict[str, object], keys: tuple[str, ...]) -> bool:
@@ -999,7 +1045,7 @@ def build_index(config: dict[str, Any]) -> Index:  # pyright: ignore[reportExpli
     for manifest_name in plan.manifest:
         index.declare_manifest_registry(manifest_name)
     if plan.manifest_error is not None:
-        index.add_result(_config_error_result("registry_manifest", plan.manifest_error))
+        index.add_result(_config_error_result(MANIFEST_SOURCE, plan.manifest_error))
     descriptors: list[Descriptor] = []
     _enter("registry_read")
     for reg in plan.registries:
@@ -1053,7 +1099,7 @@ def build_index(config: dict[str, Any]) -> Index:  # pyright: ignore[reportExpli
         result, elapsed = _timed_fetch(
             lambda cfg: _git_host.fetch_refs(cfg, declared_plan.refs),
             {**declared_plan.fetch, "org": declared_plan.org,
-             "_name": "planner-issues"},
+             "_name": PLANNER_ISSUES_SOURCE},
         )
         index.add_result(result, elapsed_seconds=elapsed)
 
@@ -1072,7 +1118,7 @@ def build_index(config: dict[str, Any]) -> Index:  # pyright: ignore[reportExpli
 
         result, elapsed = _timed_fetch(
             _read_epics, {**declared_plan.fetch, "org": declared_plan.org,
-                          "_name": "planner-epics"})
+                          "_name": PLANNER_EPICS_SOURCE})
         index.add_result(result, elapsed_seconds=elapsed)
         board_epics = planning_board.Epics(
             rows=epic_rows,
@@ -1119,7 +1165,7 @@ def build_index(config: dict[str, Any]) -> Index:  # pyright: ignore[reportExpli
     for result in resolve_bindings(descriptors, plan.driver_context,
                                    timings=driver_seconds):
         index.add_result(result, elapsed_seconds=driver_seconds.get(
-            result.name.removeprefix("driver:")))
+            result.name.removeprefix(DRIVER_SOURCE_PREFIX)))
 
     # Which issue tracks each red row, and at what priority (`index/triage.py`).
     # Without it every component and run row reads "untriaged" on /exceptions.

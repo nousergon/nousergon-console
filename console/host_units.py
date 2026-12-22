@@ -30,7 +30,8 @@ from typing import cast
 from nousergon_lib import host_deploy, host_release
 from nousergon_lib.yaml_strict import safe_load_unique
 
-#: The unit the console ran under before host_deploy; `infrastructure/deploy-on-merge.sh` installs it.
+#: The unit the console ran under before host_deploy (`infrastructure/nousergon-console.service`).
+#: Its push deployer is gone; the unit stays until the ops switch-off, for `converge(None)` to restore.
 LEGACY = "nousergon-console.service"
 HANDOFF = "nousergon-console-handoff.service"
 #: The console's own configuration, beside the host configuration in every release.

@@ -157,9 +157,9 @@ class ListedBodyCache:
     def summary(self) -> dict[str, object]:
         """Keys and cached bytes per listed prefix, largest first.
 
-        Written beside the process (see ``maybe_write_summary``) so a deploy can
-        print which sources the index reads most before it restarts the
-        service (alpha-engine-config-I15010).
+        Written beside the process (see ``maybe_write_summary``) so an operator
+        on the box can read which sources the index reads most
+        (alpha-engine-config-I15010).
         """
         with self._lock:
             rows: list[dict[str, str | int]] = []

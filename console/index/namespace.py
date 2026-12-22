@@ -36,13 +36,11 @@ dashboard's 74 numeric-prefixed view slugs. Different repo, different fix.
 from __future__ import annotations
 
 import dataclasses
-from pathlib import Path
 from typing import Any
 
-from nousergon_lib.component_registry import RegistryError, load
-
 from ..adapters import yaml_directory
-from ..config import ADAPTERS
+from ..config import ADAPTERS, registry_entries, registry_folder_collisions, registry_name
+from ..model.envelope import AdapterStatus
 
 
 @dataclasses.dataclass(frozen=True)
@@ -84,18 +82,6 @@ class DeclaredNamespaceCollision(Exception):
         )
 
 
-def _registry_entries(config: dict[str, Any]) -> list[dict[str, Any]]:
-    """Every configured registry, in `build_index`'s own order.
-
-    Mirrors `config.build_index` rather than reimplementing it loosely: a check
-    reading a different set of registries than the index does is a check that
-    passes for the wrong reason.
-    """
-    entries = [config["registry"]] if config.get("registry") else []
-    entries.extend(config.get("registries") or [])
-    return entries
-
-
 def check(config: dict[str, Any]) -> list[Collision | RegistryProblem]:
     """Every declared-namespace collision this configuration would serve.
 
@@ -105,33 +91,41 @@ def check(config: dict[str, Any]) -> list[Collision | RegistryProblem]:
       `yaml-directory` registries, not per directory: two registries each
       declaring one component is the case that shadows hardest, since the
       losing row's whole declaration is invisible. The rule is the shared
-      loader's (`nousergon_lib.component_registry.load`), run over every
-      registry folder at once, so this check and the adapter cannot disagree.
-      Every line the loader refuses the folders with is reported, a stray or
-      unreadable file included: it is what the adapter would fail on.
+      loader's (`nousergon_lib.component_registry.load`), read through the
+      `yaml-directory` adapter over every registry folder at once, so this
+      check and the served read cannot disagree. Every line the read is
+      refused with is reported, a stray or unreadable file included.
+    - `registry folder` — one folder declared by two registry sources (or
+      twice in one). Each source would load it alone and pass, and the index
+      would serve every row twice.
     - `registry` — two registries configured under one name. Their generated
       index pages (§7) would share a slug, so one page renders and the other
       silently does not exist.
     """
     collisions: list[Collision | RegistryProblem] = []
 
-    paths = list(dict.fromkeys(
+    # The one registry read: the adapter itself, over every yaml-directory
+    # folder at once, so ids repeated ACROSS registries are refused too. A
+    # folder that two sources declare is reported, never collapsed.
+    collisions.extend(
+        RegistryProblem(line, scope="registry folder")
+        for line in registry_folder_collisions(config)
+    )
+    paths = [
         folder
-        for reg in _registry_entries(config)
+        for reg in registry_entries(config)
         if ADAPTERS.get(str(reg.get("adapter"))) is yaml_directory
         for folder in yaml_directory.folders(reg)
-    ))
+    ]
     if paths:
-        try:
-            _ = load(*(Path(folder) for folder in paths))
-        except RegistryError as error:
-            collisions.extend(RegistryProblem(line) for line in error.problems)
+        read = yaml_directory.fetch({"path": paths})
+        if read.status is not AdapterStatus.OK:
+            collisions.extend(RegistryProblem(line) for line in read.unavailable)
 
     names: dict[str, int] = {}
-    for ordinal, reg in enumerate(_registry_entries(config), start=1):
-        names[reg.get("name", f"registry-{ordinal}")] = names.get(
-            reg.get("name", f"registry-{ordinal}"), 0
-        ) + 1
+    for ordinal, reg in enumerate(registry_entries(config), start=1):
+        name = registry_name(reg, ordinal)
+        names[name] = names.get(name, 0) + 1
     for name, count in sorted(names.items()):
         if count > 1:
             collisions.append(

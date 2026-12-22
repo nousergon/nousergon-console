@@ -32,13 +32,29 @@ does not recur for any component added afterward (§9.8's real target case).
 """
 from __future__ import annotations
 
-import os
+import dataclasses
 import subprocess
+from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
-import yaml
+from ..model.descriptor import Descriptor
+from ..model.envelope import AdapterResult, AdapterStatus
+
+
+@dataclasses.dataclass(frozen=True)
+class RegistryRead:
+    """One `yaml-directory` source's read this pass, as `build_index` made it.
+
+    §9.8 measures over exactly these rows and this status. It never reads the
+    folders again: a second read can see a different set (a folder the
+    adapter refused, skipped here) and publish a figure over part of it.
+    """
+
+    name: str
+    folders: tuple[str, ...]
+    result: AdapterResult
 
 #: What counts as "an edit to the console" for this number (§2.6's test).
 #: The registry directory itself is deliberately NOT in this list — adding a
@@ -66,28 +82,20 @@ def _git(repo_root: str, args: list[str]) -> str | None:
     return result.stdout
 
 
-def _component_id(fpath: Path, id_field: str) -> str | None:
-    try:
-        with open(fpath) as fh:
-            row = yaml.safe_load(fh) or {}
-    except (OSError, yaml.YAMLError):
-        return None
-    cid = row.get(id_field)
-    return str(cid) if cid else None
-
-
 def discover_recent_additions_detail(
     repo_root: str,
-    registry_paths: list[str],
-    id_field: str = "component_id",
+    reads: Sequence[RegistryRead],
     since_days: int = 90,
     now: datetime | None = None,
 ) -> dict[str, Any] | None:
     """``discover_recent_additions`` plus the two census counts that decide
     whether an empty result is a finding or a fact.
 
-    ``{"additions": …, "rows_seen": int, "rows_with_history": int}``, or
-    ``None`` when git history is unavailable at all.
+    ``{"additions": …, "rows_seen": int, "rows_unfiled": int,
+    "rows_with_history": int}``, or ``None`` when git history is unavailable
+    at all. The rows are the reads' own (one per descriptor). Each is found
+    at ``<folder>/<component_id>.yaml`` (or ``.yml``), the registry schema's
+    file-name rule; a row with no such file is counted in ``rows_unfiled``.
 
     **Why the counts exist.** An empty ``additions`` has two indistinguishable
     causes, and only one of them is "nothing was onboarded recently". The
@@ -119,20 +127,22 @@ def discover_recent_additions_detail(
     additions: dict[str, dict[str, str]] = {}
     rows_seen = 0
     rows_with_history = 0
-    for reg_path in registry_paths:
-        p = Path(reg_path)
-        if not p.is_absolute():
-            p = Path(repo_root) / reg_path
-        if not p.is_dir():
-            continue
-        for fname in sorted(os.listdir(p)):
-            if not fname.endswith((".yaml", ".yml")):
-                continue
-            fpath = p / fname
-            cid = _component_id(fpath, id_field)
-            if not cid:
-                continue
+    rows_unfiled = 0
+    for read in reads:
+        # The folders exactly as the adapter read them (relative to the process).
+        roots = [Path(f).resolve() for f in read.folders]
+        descriptors = cast(tuple[Descriptor, ...], read.result.descriptors)
+        for descriptor in descriptors:
+            cid = descriptor.component_id
+            fpath = next(
+                (root / f"{cid}{ext}" for root in roots for ext in (".yaml", ".yml")
+                 if (root / f"{cid}{ext}").is_file()),
+                None,
+            )
             rows_seen += 1
+            if fpath is None:
+                rows_unfiled += 1
+                continue
             log = _git(repo_root, [
                 "log", "--diff-filter=A", "--follow", "--format=%H%x09%aI", "--",
                 str(fpath),
@@ -153,26 +163,9 @@ def discover_recent_additions_detail(
     return {
         "additions": additions,
         "rows_seen": rows_seen,
+        "rows_unfiled": rows_unfiled,
         "rows_with_history": rows_with_history,
     }
-
-
-def discover_recent_additions(
-    repo_root: str,
-    registry_paths: list[str],
-    id_field: str = "component_id",
-    since_days: int = 90,
-    now: datetime | None = None,
-) -> dict[str, dict[str, str]] | None:
-    """component_id → ``{"added_at": iso, "commit": sha}``, for rows added
-    within the trailing ``since_days``. ``None`` when git history is
-    unavailable at all (distinct from an empty dict, which means "available,
-    and nothing was added recently" — a distinction
-    ``discover_recent_additions_detail`` is needed to make safely)."""
-    detail = discover_recent_additions_detail(
-        repo_root, registry_paths, id_field, since_days, now
-    )
-    return None if detail is None else detail["additions"]
 
 
 def count_edits_in_commit(
@@ -210,8 +203,7 @@ def count_edits_in_commit(
 
 def compute_onboarding_cost(
     repo_root: str,
-    registry_paths: list[str],
-    id_field: str = "component_id",
+    reads: Sequence[RegistryRead],
     since_days: int = 90,
     now: datetime | None = None,
 ) -> dict[str, Any]:
@@ -226,8 +218,22 @@ def compute_onboarding_cost(
     ``{count: 0, of: 0, computable: true}`` — §5.3's forbidden aggregate over
     an empty population, reading exactly like the target being met.
     """
-    detail = discover_recent_additions_detail(repo_root, registry_paths,
-                                              id_field, since_days, now)
+    if not reads:
+        return {
+            "count": None, "of": 0, "computable": False,
+            "reason": "no yaml-directory registry is configured, so no "
+                      "component can have entered one",
+        }
+    failed = [r.name for r in reads if r.result.status is not AdapterStatus.OK]
+    if failed:
+        return {
+            "count": None, "of": 0, "computable": False,
+            "reason": (
+                f"registry source(s) {', '.join(failed)} failed this pass; "
+                "§9.8 is not measured over part of the registry"
+            ),
+        }
+    detail = discover_recent_additions_detail(repo_root, reads, since_days, now)
     if detail is None:
         return {
             "count": None, "of": 0, "computable": False,
@@ -237,14 +243,15 @@ def compute_onboarding_cost(
                 "only a git-tracked registry can supply"
             ),
         }
-    if detail["rows_seen"] == 0:
+    folders = sorted(f for r in reads for f in r.folders)
+    if detail["rows_unfiled"]:
         return {
             "count": None, "of": 0, "computable": False,
             "reason": (
-                "no registry rows found under the configured registry "
-                f"path(s) {sorted(registry_paths)!r} — §9.8's population is "
-                "the components that entered the registry, and there is no "
-                "registry here to have entered"
+                f"{detail['rows_unfiled']} of {detail['rows_seen']} registry "
+                "row(s) are not in a file named after their component_id, so "
+                "their addition date cannot be found and §9.8 would measure "
+                "part of the registry"
             ),
         }
     if detail["rows_with_history"] == 0:
@@ -252,7 +259,7 @@ def compute_onboarding_cost(
             "count": None, "of": 0, "computable": False,
             "reason": (
                 f"{detail['rows_seen']} registry row(s) were read under "
-                f"{sorted(registry_paths)!r}, but none is tracked in the git "
+                f"{folders!r}, but none is tracked in the git "
                 f"history at {repo_root!r} — the rows are delivered out of "
                 "band, so no addition date is discoverable and §9.8 has no "
                 "population to measure. Point `repo_root` at the repository "

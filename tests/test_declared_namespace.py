@@ -171,3 +171,17 @@ class TestTheRuntimePathIsUnchanged:
         source = inspect.getsource(config_module.build_index)
         assert "assert_unique" not in source
         assert "namespace" not in source
+
+
+def test_two_registries_on_one_folder_are_refused_naming_both(tmp_path):
+    """Each source loads the folder alone and passes, and the index serves
+    every row twice. The check and the pre-flight both refuse it."""
+    from console.config import ConfigError, validate_config
+
+    first = _registry(tmp_path, "fleet", {"a.yaml": {"component_id": "alpha"}})
+    second = {"name": "copy", "adapter": "yaml-directory", "path": first["path"] + "/."}
+    config = {"registries": [first, second]}
+    lines = [c.render() for c in check(config)]
+    assert any(line.startswith("registry folder: ") and "fleet, copy" in line for line in lines)
+    with pytest.raises(ConfigError, match="fleet, copy"):
+        validate_config(config)

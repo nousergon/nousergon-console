@@ -52,7 +52,7 @@ from .index import triage as triage_overlay
 from .index import baseline as exceptions_baseline
 from .index.build import BuildStage, Supervisor, now_iso
 from .index.graph import Index
-from .index.onboarding import compute_onboarding_cost
+from .index.onboarding import RegistryRead, compute_onboarding_cost
 from .model.descriptor import Descriptor
 from .model.envelope import AdapterResult, AdapterStatus
 from .model.kinds import EXCEPTION_VALUES
@@ -198,6 +198,9 @@ def validate_config(config: dict[str, Any]) -> None:
                 f"{label}: yaml-directory no longer reads {', '.join(retired)}; "
                 "rows are keyed by component_id and alias_ids. Delete the line."
             )
+    shared = registry_folder_collisions(config)
+    if shared:
+        raise ConfigError("; ".join(shared))
     # Second rule (alpha-engine-config-I10035): a malformed
     # `registry_manifest:` would shrink §7's denominator unseen.
     registry_manifest_names(config)
@@ -232,7 +235,41 @@ def _check_declared_registry_default_state(label: str, cfg: dict[str, Any]) -> N
         )
 
 
-def _adapter_configs(config: dict[str, Any], adapter: str) -> list[tuple[str, dict[str, Any]]]:  # pyright: ignore[reportExplicitAny]  # raw YAML config
+def registry_entries(config: dict[str, Any]) -> list[dict[str, Any]]:  # pyright: ignore[reportExplicitAny]  # raw YAML config
+    """Every `registry:`/`registries:` entry, in build order. The one list
+    `build_index`, the pre-flight and `check-namespace` all read."""
+    entries: list[dict[str, Any]] = [config["registry"]] if config.get("registry") else []  # pyright: ignore[reportExplicitAny]  # raw YAML config
+    entries.extend(config.get("registries") or [])
+    return entries
+
+
+def registry_name(reg: dict[str, Any], ordinal: int) -> str:  # pyright: ignore[reportExplicitAny]  # raw YAML config
+    """A registry entry's name, `registry-<n>` by position when it sets none."""
+    return str(reg.get("name", f"registry-{ordinal}"))
+
+
+def registry_folder_collisions(config: dict[str, Any]) -> list[str]:  # pyright: ignore[reportExplicitAny]  # raw YAML config
+    """One line per folder that more than one `yaml-directory` read declares.
+
+    Two registry sources over one folder serve every row twice, and the
+    shared loader cannot see it, because each source loads the folder alone.
+    A folder listed twice in one source's `path` counts too. Folders compare
+    by their resolved path, so `./x` and `x` are one folder.
+    """
+    owners: dict[str, list[str]] = {}
+    sources = [(registry_name(reg, n), reg) for n, reg in enumerate(registry_entries(config), start=1)
+               if ADAPTERS.get(str(reg.get("adapter"))) is yaml_directory]
+    sources += [(label, cfg) for label, cfg in _adapter_configs(config, "yaml-directory", registries=False)]
+    for label, cfg in sources:
+        for folder in yaml_directory.folders(cfg):
+            owners.setdefault(os.path.realpath(folder), []).append(label)
+    return [
+        f"registry folder {folder} is declared by more than one registry source: {', '.join(names)}"
+        for folder, names in sorted(owners.items()) if len(names) > 1
+    ]
+
+
+def _adapter_configs(config: dict[str, Any], adapter: str, registries: bool = True) -> list[tuple[str, dict[str, Any]]]:  # pyright: ignore[reportExplicitAny]  # raw YAML config
     """`(fragment label, adapter config)` for every configured `adapter` source.
 
     Both shapes: a `registry:`/`registries:` entry carries its adapter config at
@@ -242,11 +279,9 @@ def _adapter_configs(config: dict[str, Any], adapter: str) -> list[tuple[str, di
     the error names the file to edit.
     """
     out: list[tuple[str, dict[str, Any]]] = []
-    registries = ([config["registry"]] if config.get("registry") else [])
-    registries.extend(config.get("registries") or [])
-    for reg in registries:
+    for ordinal, reg in enumerate(registry_entries(config) if registries else [], start=1):
         if reg.get("adapter") == adapter:
-            out.append((str(reg.get("name", "registry")), reg))
+            out.append((registry_name(reg, ordinal), reg))
     for entry in config.get("adapters") or []:
         if entry.get("kind") == adapter:
             out.append((str(entry.get("name", adapter)),  # pyright: ignore[reportUnknownArgumentType]  # raw YAML
@@ -440,10 +475,11 @@ def build_index(config: dict[str, Any]) -> Index:
     descriptors: list[Descriptor] = []
     _enter("registry_read")
     # The registry adapter is configured under its own `registry:` block.
-    registry_entries = ([config["registry"]] if config.get("registry") else [])
-    registry_entries.extend(config.get("registries") or [])
-    for ordinal, reg in enumerate(registry_entries, start=1):
-        name = reg.get("name", f"registry-{ordinal}")
+    # Each yaml-directory read is kept: §9.8 measures over exactly these rows
+    # and this status, never over a second read of the same folders.
+    registry_reads: list[RegistryRead] = []
+    for ordinal, reg in enumerate(registry_entries(config), start=1):
+        name = registry_name(reg, ordinal)
         index.declare_registry(name)
         if reg.get("adapter") not in ADAPTERS:
             index.add_result(_unknown_adapter(name, reg.get("adapter")))
@@ -467,6 +503,8 @@ def build_index(config: dict[str, Any]) -> Index:
             name, count=len(result.entities), ok=result.status is AdapterStatus.OK,
         )
         descriptors.extend(result.descriptors)
+        if module is yaml_directory:
+            registry_reads.append(RegistryRead(name, tuple(yaml_directory.folders(reg)), result))
 
     index.declare_facet_families(descriptors)
 
@@ -624,11 +662,8 @@ def build_index(config: dict[str, Any]) -> Index:
     # so it arrives as configuration and never as a literal here (§2.3).
     index.set_liveness_watcher(console_cfg.get("liveness_watcher"))
     repo_root = console_cfg.get("repo_root") or os.getcwd()
-    registry_paths = [folder for r in registry_entries for folder in yaml_directory.folders(r)]
     _enter("onboarding_cost")
-    index.set_onboarding_cost(
-        compute_onboarding_cost(repo_root, registry_paths)
-    )
+    index.set_onboarding_cost(compute_onboarding_cost(str(repo_root), registry_reads))  # pyright: ignore[reportUnknownArgumentType]  # raw YAML config
     # §9.4: run the standing question set against the index just built.
     _enter("answer_latency")
     index.set_answer_latency(measure_answer_latency(index))

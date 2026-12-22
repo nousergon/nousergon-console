@@ -20,7 +20,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from console.index.onboarding import compute_onboarding_cost
+from console.adapters import yaml_directory
+from console.index.onboarding import RegistryRead, compute_onboarding_cost
 
 NOW = datetime(2026, 8, 10, 12, 0, 0, tzinfo=timezone.utc)
 
@@ -58,6 +59,16 @@ def repo(tmp_path) -> Path:
     return root
 
 
+def _read(*folders: Path, name: str = "fleet") -> list[RegistryRead]:
+    """The registry read `build_index` hands §9.8: the adapter's own result."""
+    paths = [str(f) for f in folders]
+    return [RegistryRead(name, tuple(paths), yaml_directory.fetch({"path": paths}))]
+
+
+def _reg(repo: Path) -> Path:
+    return repo / "example" / "registry.d"
+
+
 def _write_component(repo: Path, cid: str, when: datetime) -> None:
     reg = repo / "example" / "registry.d"
     with open(reg / f"{cid}.yaml", "w") as fh:
@@ -67,7 +78,7 @@ def _write_component(repo: Path, cid: str, when: datetime) -> None:
 
 def test_a_component_added_long_ago_is_outside_the_trailing_window(repo):
     _write_component(repo, "comp-old", NOW - timedelta(days=200))
-    result = compute_onboarding_cost(str(repo), ["example/registry.d"], now=NOW)
+    result = compute_onboarding_cost(str(repo), _read(_reg(repo)), now=NOW)
     assert result["computable"] is True
     assert result["of"] == 0
     assert result["count"] == 0
@@ -75,7 +86,7 @@ def test_a_component_added_long_ago_is_outside_the_trailing_window(repo):
 
 def test_a_component_added_this_week_with_no_console_edits_costs_zero(repo):
     _write_component(repo, "comp-new", NOW - timedelta(days=3))
-    result = compute_onboarding_cost(str(repo), ["example/registry.d"], now=NOW)
+    result = compute_onboarding_cost(str(repo), _read(_reg(repo)), now=NOW)
     assert result["computable"] is True
     assert result["of"] == 1
     assert result["count"] == 0
@@ -92,7 +103,7 @@ def test_a_console_edit_bundled_into_the_onboarding_commit_is_counted(repo):
     (repo / "console" / "extra.py").write_text("# a change forced by onboarding\n")
     _commit(repo, "onboard comp-costly, and had to touch console/",
            NOW - timedelta(days=2))
-    result = compute_onboarding_cost(str(repo), ["example/registry.d"], now=NOW)
+    result = compute_onboarding_cost(str(repo), _read(_reg(repo)), now=NOW)
     assert result["count"] == 1
     row = result["components"][0]
     assert row["component_id"] == "comp-costly" and row["edits"] == 1
@@ -108,7 +119,7 @@ def test_console_development_AFTER_onboarding_is_never_attributed_to_it(repo):
     (repo / "console" / "later_feature.py").write_text("# unrelated later work\n")
     _commit(repo, "console: an unrelated feature merged after comp-clean onboarded",
            NOW - timedelta(days=1))
-    result = compute_onboarding_cost(str(repo), ["example/registry.d"], now=NOW)
+    result = compute_onboarding_cost(str(repo), _read(_reg(repo)), now=NOW)
     assert result["count"] == 0
     assert result["components"][0]["edits"] == 0
 
@@ -117,7 +128,7 @@ def test_a_console_edit_unrelated_to_onboarding_before_the_addition_does_not_cou
     (repo / "console" / "unrelated.py").write_text("# unrelated earlier work\n")
     _commit(repo, "console: unrelated change", NOW - timedelta(days=10))
     _write_component(repo, "comp-clean", NOW - timedelta(days=3))
-    result = compute_onboarding_cost(str(repo), ["example/registry.d"], now=NOW)
+    result = compute_onboarding_cost(str(repo), _read(_reg(repo)), now=NOW)
     assert result["count"] == 0
 
 
@@ -130,7 +141,7 @@ def test_uncomputable_on_a_shallow_clone(repo, tmp_path):
     _write_component(repo, "comp-new", NOW - timedelta(days=3))
     shallow = tmp_path / "shallow-clone"
     _git(tmp_path, "clone", "--depth", "1", f"file://{repo}", str(shallow))
-    result = compute_onboarding_cost(str(shallow), ["example/registry.d"], now=NOW)
+    result = compute_onboarding_cost(str(shallow), _read(_reg(shallow)), now=NOW)
     assert result["computable"] is False
     assert result["count"] is None
 
@@ -138,7 +149,8 @@ def test_uncomputable_on_a_shallow_clone(repo, tmp_path):
 def test_uncomputable_when_the_path_has_no_git_history(tmp_path):
     root = tmp_path / "not-a-repo"
     (root / "example" / "registry.d").mkdir(parents=True)
-    result = compute_onboarding_cost(str(root), ["example/registry.d"], now=NOW)
+    (_reg(root) / "comp-x.yaml").write_text("component_id: comp-x\n")
+    result = compute_onboarding_cost(str(root), _read(_reg(root)), now=NOW)
     assert result["computable"] is False
     assert result["count"] is None
     assert result["reason"]
@@ -168,9 +180,30 @@ def test_uncomputable_when_the_registry_rows_are_not_git_tracked(repo):
         with open(reg / f"{cid}.yaml", "w") as fh:
             yaml.safe_dump({"component_id": cid, "lifecycle": "in-service"}, fh)
     # deliberately NOT committed
-    result = compute_onboarding_cost(str(repo), ["example/registry.d"], now=NOW)
+    result = compute_onboarding_cost(str(repo), _read(_reg(repo)), now=NOW)
     assert result["computable"] is False
     assert result["count"] is None
     assert result["of"] == 0
     assert "none is tracked in the git history" in result["reason"]
     assert "2 registry row(s)" in result["reason"]
+
+
+def test_onboarding_with_one_missing_folder_is_unknown_not_a_figure_over_the_rest(repo):
+    """The registry read refuses a list with a missing folder. §9.8 must not
+    publish 0-of-1 over the folder that survived, as though it were all."""
+    _write_component(repo, "comp-new", NOW - timedelta(days=3))
+    reads = _read(_reg(repo), repo / "example" / "gone.d")
+    result = compute_onboarding_cost(str(repo), reads, now=NOW)
+    assert result["computable"] is False
+    assert result["count"] is None
+    assert "fleet failed this pass" in result["reason"]
+
+
+def test_a_row_not_in_a_file_named_after_it_is_unknown_not_skipped(repo):
+    reg = _reg(repo)
+    with open(reg / "misnamed.yaml", "w") as fh:
+        yaml.safe_dump({"component_id": "comp-other"}, fh)
+    _commit(repo, "add a misnamed row", NOW - timedelta(days=3))
+    result = compute_onboarding_cost(str(repo), _read(reg), now=NOW)
+    assert result["computable"] is False
+    assert "1 of 1 registry row(s) are not in a file named after" in result["reason"]

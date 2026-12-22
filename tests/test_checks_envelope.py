@@ -586,3 +586,25 @@ def test_a_fresh_envelope_of_a_missed_component_still_lists():
     index.finalize()
     ids = {e.id for e in landing_exceptions(index)}
     assert ids == {"comp-x", art.id}
+
+
+@pytest.mark.parametrize(
+    ("valid_until", "expected"),
+    [
+        # A dead check whose last record said ok, inside 1.5x cadence but past
+        # the writer's own deadline: MISSED, never the stale ok.
+        ("2026-07-31T11:45:00+00:00", State.MISSED),
+        ("2026-07-31T12:30:00Z", State.HEALTHY),
+        # Present but unreadable: no zone, not a time, wrong type.
+        ("2026-07-31T12:30:00", State.UNREPORTED),
+        ("tomorrow", State.UNREPORTED),
+        (1785499200, State.UNREPORTED),
+    ],
+)
+def test_valid_until_only_makes_a_record_stricter(valid_until, expected):
+    body = {**OK_BODY, "valid_until": valid_until}
+    result = checks_envelope.fetch(
+        _cfg(), lister=lambda b, p: [(f"{PREFIX}comp-alpha/latest.json", None)],
+        reader=lambda b, k: body, now=NOW,
+    )
+    assert _by_id(result)["comp-alpha"].state is expected

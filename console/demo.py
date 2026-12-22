@@ -54,6 +54,8 @@ import urllib.parse
 from dataclasses import dataclass
 from typing import Any, Iterator, Mapping
 
+from .refusal import refused
+
 PREFIX = "/demo"
 _ATTR = "_console_demo"
 _VIEW_ATTR = "_console_demo_view"
@@ -250,15 +252,14 @@ def _strings(raw: Any, where: str) -> tuple[str, ...]:
     if raw is None:
         return ()
     if not isinstance(raw, list) or not all(isinstance(v, str) and v.strip() for v in raw):
-        raise DemoConfigError(f"demo: `{where}` must be a list of non-empty strings")
+        raise refused(DemoConfigError, f"demo.{where}", "must be a list of non-empty strings")
     return tuple(v.strip() for v in raw)
 
 
 def _closed(raw: Mapping[str, Any], keys: set[str], where: str) -> None:
     unknown = sorted(set(raw) - keys)
     if unknown:
-        raise DemoConfigError(f"{where}: unknown key(s) {', '.join(unknown)}; "
-                              f"expected {', '.join(sorted(keys))}")
+        raise refused(DemoConfigError, f"{where}.{{{', '.join(unknown)}}}", "unknown key(s)")
 
 
 def parse(raw: Any, page_ids: set[str] | None = None) -> Demo:
@@ -279,7 +280,7 @@ def parse(raw: Any, page_ids: set[str] | None = None) -> Demo:
     if page_ids is not None:
         for pattern in pages:
             if not any(fnmatch.fnmatchcase(pid, pattern) for pid in page_ids):
-                raise DemoConfigError(f"demo: `pages` entry {pattern!r} matches no declared page")
+                raise refused(DemoConfigError, "demo.pages", "an entry matches no declared page")
     hide = raw.get("hide") or {}
     if not isinstance(hide, Mapping):
         raise DemoConfigError("demo: `hide` must be a mapping")
@@ -299,7 +300,7 @@ def parse(raw: Any, page_ids: set[str] | None = None) -> Demo:
         try:
             patterns.append(re.compile(p))
         except re.error as exc:
-            raise DemoConfigError(f"demo: `redact.patterns` entry {p!r} is not a regex: {exc}") from exc
+            raise refused(DemoConfigError, "demo.redact.patterns", "an entry is not a regex") from exc
     links = raw.get("links")
     external_links = None
     if links is not None:
@@ -315,8 +316,8 @@ def parse(raw: Any, page_ids: set[str] | None = None) -> Demo:
             try:
                 compiled.append(re.compile(p))
             except re.error as exc:
-                raise DemoConfigError(
-                    f"demo: `links.external` entry {p!r} is not a regex: {exc}") from exc
+                raise refused(DemoConfigError, "demo.links.external",
+                              "an entry is not a regex") from exc
         external_links = tuple(compiled)
     intro = raw.get("intro")
     if intro is not None and (not isinstance(intro, str) or not intro.strip()):

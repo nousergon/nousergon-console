@@ -67,6 +67,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from typing import Any, Iterable, Mapping, Sequence, cast
 
+from ..refusal import refused
+
 #: The question the planner panes answer, rendered on them (§4.4) and held here
 #: so the pane registry, the HTML heading and the JSON cannot drift apart.
 PLANNER_QUESTION = (
@@ -254,15 +256,14 @@ def _date(value: Any, where: str, key: str) -> date:
     try:
         return date.fromisoformat(str(value).strip())
     except (TypeError, ValueError):
-        raise PlannerConfigError(
-            f"{where}: `{key}` must be a date YYYY-MM-DD, not {value!r}"
-        ) from None
+        raise refused(PlannerConfigError, f"{where}.{key}",
+                      "must be a date YYYY-MM-DD", value) from None
 
 
 def _text(entry: Mapping[str, Any], key: str, where: str) -> str:
     value = str(entry.get(key) or "").strip()
     if not value:
-        raise PlannerConfigError(f"{where}: `{key}` is required")
+        raise refused(PlannerConfigError, f"{where}.{key}", "is required")
     return value
 
 
@@ -271,10 +272,10 @@ def _parse_alerts(raw: Any, pid: str) -> Alerts | None:
         return None
     where = f"planner project {pid!r} alerts"
     if not isinstance(raw, Mapping):
-        raise PlannerConfigError(f"{where}: must be a mapping with `sources:`")
+        raise refused(PlannerConfigError, where, 'must be a mapping with `sources:`')
     limit = raw.get("limit", DEFAULT_ALERT_LIMIT)
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
-        raise PlannerConfigError(f"{where}: `limit` must be an integer 1..50")
+        raise refused(PlannerConfigError, where, '`limit` must be an integer 1..50')
     from ..model.kinds import Kind
 
     sources: list[AlertSource] = []
@@ -282,35 +283,33 @@ def _parse_alerts(raw: Any, pid: str) -> Alerts | None:
     for s_ord, src in enumerate(raw.get("sources") or [], start=1):
         here = f"{where} source #{s_ord}"
         if not isinstance(src, Mapping):
-            raise PlannerConfigError(f"{here}: must be a mapping")
+            raise refused(PlannerConfigError, here, 'must be a mapping')
         name = _text(src, "name", here)
         here = f"{where} source {name!r}"
         if name in names:
-            raise PlannerConfigError(f"{here}: declared twice")
+            raise refused(PlannerConfigError, here, 'declared twice')
         names.add(name)
         facets = src.get("facets")
         if not isinstance(facets, Mapping) or not facets:
             # A selector with no facet would claim every row in the index.
-            raise PlannerConfigError(
-                f"{here}: `facets` must name at least one facet the alert rows carry")
+            raise refused(PlannerConfigError, here, '`facets` must name at least one facet the alert rows carry')
         kind = str(src["kind"]).strip() if src.get("kind") else None
         if kind is not None:
             try:
                 Kind(kind)
             except ValueError:
-                raise PlannerConfigError(f"{here}: unknown `kind` {kind!r}") from None
+                raise refused(PlannerConfigError, f"{here}.kind", "is not a known kind") from None
         match = src.get("where") or {}
         drop = src.get("exclude") or {}
         fold = src.get("collapse") or {}
         if not all(isinstance(m, Mapping) for m in (match, drop, fold)):
-            raise PlannerConfigError(
-                f"{here}: `where`, `exclude` and `collapse` must map field names to values")
+            raise refused(PlannerConfigError, here, '`where`, `exclude` and `collapse` must map field names to values')
         text = str(src["text"]) if src.get("text") else None
         if text is not None:
             try:
                 list(string.Formatter().parse(text))
-            except ValueError as exc:
-                raise PlannerConfigError(f"{here}: `text` is not a template: {exc}") from None
+            except ValueError:
+                raise refused(PlannerConfigError, f"{here}.text", "is not a template") from None
         sources.append(AlertSource(
             name=name,
             facets=tuple((str(k), str(v)) for k, v in facets.items()),
@@ -322,7 +321,7 @@ def _parse_alerts(raw: Any, pid: str) -> Alerts | None:
             collapse=tuple((str(k), v) for k, v in fold.items()),
         ))
     if not sources:
-        raise PlannerConfigError(f"{where}: `sources` must declare at least one selector")
+        raise refused(PlannerConfigError, where, '`sources` must declare at least one selector')
     return Alerts(sources=tuple(sources), limit=limit)
 
 
@@ -331,12 +330,12 @@ def _parse_panes(raw: Any, pid: str) -> tuple[str, ...]:
         return ()
     where = f"planner project {pid!r} panes"
     if isinstance(raw, str) or not isinstance(raw, Sequence):
-        raise PlannerConfigError(f"{where}: must be a list of `pane` facet values")
+        raise refused(PlannerConfigError, where, 'must be a list of `pane` facet values')
     panes = tuple(str(v).strip() for v in raw)
     if not all(panes):
-        raise PlannerConfigError(f"{where}: a pane value must not be empty")
+        raise refused(PlannerConfigError, where, 'a pane value must not be empty')
     if len(set(panes)) != len(panes):
-        raise PlannerConfigError(f"{where}: a pane is named twice")
+        raise refused(PlannerConfigError, where, 'a pane is named twice')
     return panes
 
 
@@ -347,13 +346,13 @@ def _parse_refs(raw: object, pid: str, key: str) -> tuple[str, ...]:
         return ()
     where = f"planner project {pid!r} {key}"
     if isinstance(raw, str) or not isinstance(raw, Sequence):
-        raise PlannerConfigError(f"{where}: must be a list of `<repo>-I<N>` refs")
+        raise refused(PlannerConfigError, where, 'must be a list of `<repo>-I<N>` refs')
     refs = tuple(str(r).strip() for r in cast(Sequence[object], raw))
     bad = [r for r in refs if parse_issue_ref(r) is None]
     if bad:
-        raise PlannerConfigError(f"{where}: takes tracker refs `<repo>-I<N>`, not {bad}")
+        raise refused(PlannerConfigError, where, "takes tracker refs `<repo>-I<N>` only")
     if len(set(refs)) != len(refs):
-        raise PlannerConfigError(f"{where}: a ref is named twice")
+        raise refused(PlannerConfigError, where, 'a ref is named twice')
     return refs
 
 
@@ -363,8 +362,7 @@ def parse(raw: Any) -> Plan:
     if raw is None:
         return EMPTY
     if not isinstance(raw, Mapping):
-        raise PlannerConfigError(
-            f"`planner:` must be a mapping with `projects:`, not {type(raw).__name__}")
+        raise refused(PlannerConfigError, "planner", "must be a mapping with `projects:`", raw)
     from ..adapters.git_host import parse_issue_ref
 
     t = raw.get("thresholds") or {}
@@ -383,35 +381,35 @@ def parse(raw: Any) -> Plan:
     project_ids: set[str] = set()
     for p_ord, p in enumerate(raw.get("projects") or [], start=1):
         if not isinstance(p, Mapping):
-            raise PlannerConfigError(f"planner project #{p_ord}: must be a mapping")
+            raise refused(PlannerConfigError, f'planner project #{p_ord}', 'must be a mapping')
         pid = _text(p, "id", f"planner project #{p_ord}")
         if pid in project_ids:
-            raise PlannerConfigError(f"planner project {pid!r}: declared twice")
+            raise refused(PlannerConfigError, f'planner project {pid}', 'declared twice')
         project_ids.add(pid)
         milestones: list[Milestone] = []
         m_ids: set[str] = set()
         for m_ord, m in enumerate(p.get("milestones") or [], start=1):
             where = f"planner project {pid!r} milestone #{m_ord}"
             if not isinstance(m, Mapping):
-                raise PlannerConfigError(f"{where}: must be a mapping")
+                raise refused(PlannerConfigError, where, 'must be a mapping')
             mid = _text(m, "id", where)
             where = f"planner project {pid!r} milestone {mid!r}"
             if mid in m_ids:
-                raise PlannerConfigError(f"{where}: declared twice")
+                raise refused(PlannerConfigError, where, 'declared twice')
             m_ids.add(mid)
             start = _date(m.get("start"), where, "start")
             target = _date(m.get("target"), where, "target")
             if target <= start:
-                raise PlannerConfigError(f"{where}: `target` must be after `start`")
+                raise refused(PlannerConfigError, where, '`target` must be after `start`')
             requires = tuple(str(r).strip() for r in (m.get("requires") or []))
             bad = [r for r in requires if parse_issue_ref(r) is None]
             if bad:
-                raise PlannerConfigError(
-                    f"{where}: `requires` takes tracker refs `<repo>-I<N>`, not {bad}")
+                raise refused(PlannerConfigError, f"{where}.requires",
+                              "takes tracker refs `<repo>-I<N>` only")
             predicate = str(m.get("predicate") or "").strip() or None
             pace = m.get("pace", True)
             if not isinstance(pace, bool):
-                raise PlannerConfigError(f"{where}: `pace` must be true or false")
+                raise refused(PlannerConfigError, where, '`pace` must be true or false')
             milestones.append(Milestone(
                 id=mid, title=_text(m, "title", where), start=start, target=target,
                 requires=requires, predicate=predicate,
@@ -422,21 +420,19 @@ def parse(raw: Any) -> Plan:
         spec = cast(Mapping[str, object], p)
         kind = str(spec.get("kind") or "temporary")
         if kind not in PROJECT_KINDS:
-            raise PlannerConfigError(
-                f"planner project {pid!r}: `kind` must be one of {list(PROJECT_KINDS)}, not {kind!r}")
+            raise refused(PlannerConfigError, f"planner project {pid}.kind",
+                          f"must be one of {list(PROJECT_KINDS)}")
         health = spec.get("health")
         if health is not None and (not isinstance(health, str) or not health.strip()):
-            raise PlannerConfigError(f"planner project {pid!r}: `health` must be a sentence")
+            raise refused(PlannerConfigError, f'planner project {pid}', '`health` must be a sentence')
         if health is not None and kind != "permanent":
-            raise PlannerConfigError(
-                f"planner project {pid!r}: `health` is for permanent projects; a temporary "
-                "project is judged by its milestones")
+            raise refused(PlannerConfigError, f'planner project {pid}', '`health` is for permanent projects; a temporary project is judged by its milestones')
         paused = spec.get("paused", False)
         if type(paused) is not bool:
-            raise PlannerConfigError(f"planner project {pid!r}: paused must be boolean")
+            raise refused(PlannerConfigError, f'planner project {pid}', 'paused must be boolean')
         initial_rank = spec.get("initial_rank")
         if initial_rank is not None and (type(initial_rank) is not int or not 1 <= initial_rank <= 999):
-            raise PlannerConfigError(f"planner project {pid!r}: initial_rank must be an integer from 1 to 999")
+            raise refused(PlannerConfigError, f'planner project {pid}', 'initial_rank must be an integer from 1 to 999')
         paused_raw = spec.get("paused_until")
         paused_until = (_date(paused_raw, f"planner project {pid!r}", "paused_until")
                         if paused_raw is not None else None)

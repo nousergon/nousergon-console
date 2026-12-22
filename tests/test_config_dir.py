@@ -45,25 +45,25 @@ def test_directory_loads_as_the_one_file_it_declares(tmp_path):
 
 
 @pytest.mark.parametrize("files, says", [
-    ({"_a.yaml": {"console": {}}, "_b.yaml": {"console": {}}}, "redefines ['console']"),
+    ({"_a.yaml": {"console": {}}, "_b.yaml": {"console": {}}}, "['console']: redefined"),
     ({"_a.yaml": {"pages": {"p": PAGE}}, "_b.yaml": {"pages": {"p": PAGE}}},
-     "already declared by _a.yaml"),
+     "(also in _a.yaml): already declared"),
     ({"x.yaml": {"name": "s", "kind": "k"}, "y.yaml": {"name": "s", "kind": "k"}},
-     "name(s) ['s'] declared more than once"),
+     "adapters ['s']: name(s) declared more than once"),
     # an adapter in a `_` file merged into the top level and vanished (#408 r2)
     ({"_lam.yaml": {"name": "lam", "kind": "cloudwatch-metrics"}},
      "unknown top-level key(s) ['kind', 'name']"),
-    ({"_a.yaml": {"registries": [5]}}, "`registries:` must be a list of mappings"),
+    ({"_a.yaml": {"registries": [5]}}, "registries: must be a list of mappings"),
     ({"_a.yaml": {"adapters": []}}, "must not carry `adapters:`"),
     ({"_a.yaml": {"pages": []}}, "must be a mapping of id"),
     ({"_a.yaml": "[]"}, "must be a mapping"),
     ({"x.yaml": {"name": "s"}}, "needs `name` and `kind`"),
     ({"notes.txt": "ignored"}, "holds no *.yaml fragments"),
-    ({"_a.yaml": {"presets": ["nope"]}}, "unknown preset 'nope'"),
+    ({"_a.yaml": {"presets": ["nope"]}}, "names a preset the package does not ship"),
     ({"_a.yaml": {"presets": "aws"}}, "must be a list"),
     ({"_a.yaml": {"presets": ["aws"]}, "x.yaml": {"name": "lambda-metrics", "kind": "k"}},
-     "name(s) ['lambda-metrics'] declared more than once"),
-    ({"_a.yaml": {"presets": ["aws", "aws"]}}, "names ['aws'] more than once"),
+     "adapters ['lambda-metrics']: name(s) declared more than once"),
+    ({"_a.yaml": {"presets": ["aws", "aws"]}}, "names a preset more than once"),
     # Strict where serve only warns (#408 r3): an unknown top-level key, a key
     # an adapter fragment carries unread, a file the directory does not load.
     ({"_a.yaml": {"retired": {}}, **SRC}, "unknown top-level key(s) ['retired']"),
@@ -95,7 +95,7 @@ def test_check_refuses_a_tree_that_would_override_or_lose_a_declaration(
 def test_check_fails_on_a_page_serve_would_refuse(tmp_path, capsys):
     d = _tree(tmp_path, {"_pages.yaml": {"pages": {"p": {**PAGE, "range": "35d"}}}, **SRC})
     assert main(["config", "check", str(d)]) == 1
-    assert "`range` must be one of" in capsys.readouterr().out
+    assert "range: must be one of" in capsys.readouterr().out
     (d / "_pages.yaml").write_text(yaml.safe_dump({"pages": {"p": PAGE}}))
     assert main(["config", "check", str(d)]) == 0
 

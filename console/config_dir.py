@@ -63,6 +63,8 @@ import yaml
 from yaml.constructor import ConstructorError
 from yaml.nodes import MappingNode
 
+from .refusal import refused
+
 #: Where the package's preset fragment directories live.
 PRESETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets")
 
@@ -149,7 +151,7 @@ def assemble(directory: str) -> dict[str, object]:
     """The config a `config.d/` directory declares. Raises `FragmentError`."""
     names = fragment_files(directory)[0]
     if not names:
-        raise FragmentError(f"{directory} holds no *.yaml fragments")
+        raise refused(FragmentError, directory, "holds no *.yaml fragments")
     base: dict[str, object] = {}
     merged: dict[str, dict[object, object]] = {}
     owners: dict[tuple[str, object], str] = {}
@@ -157,33 +159,33 @@ def assemble(directory: str) -> dict[str, object]:
     for fname in names:
         raw = load_yaml(os.path.join(directory, fname))
         if not isinstance(raw, dict):
-            raise FragmentError(f"{fname}: a fragment must be a mapping")
+            raise refused(FragmentError, fname, 'a fragment must be a mapping')
         doc = cast("dict[str, object]", raw)
         if fname.startswith(BASE_PREFIX):
             if "adapters" in doc:
-                raise FragmentError(f"{fname}: a base fragment must not carry `adapters:`; "
-                                    "declare each adapter in its own file")
+                raise refused(FragmentError, fname, 'a base fragment must not carry `adapters:`; declare each adapter in its own file')
             overlap = sorted((set(doc) & set(base)) - MERGED_KEYS)
             if overlap:
-                raise FragmentError(f"{fname}: redefines {overlap} from an earlier base fragment")
+                raise refused(FragmentError, f"{fname} {overlap}", "redefined from an earlier base fragment")
             for key in sorted(MERGED_KEYS & set(doc)):
                 part = doc.pop(key)
                 if not isinstance(part, dict):
-                    raise FragmentError(f"{fname}: `{key}:` must be a mapping of id to declaration")
+                    raise refused(FragmentError, f"{fname} {key}", "must be a mapping of id to declaration")
                 entries = cast("dict[object, object]", part)
                 into = merged.setdefault(key, {})
                 base.setdefault(key, into)
                 twice = sorted(str(i) for i in set(entries) & set(into))
                 if twice:
                     by = sorted({owners[(key, i)] for i in entries if i in into})
-                    raise FragmentError(f"{fname}: {key} {twice} already declared by {', '.join(by)}")
+                    raise refused(FragmentError, f"{fname} {key} {twice} (also in {', '.join(by)})",
+                                  "already declared")
                 into.update(entries)
                 owners.update({(key, i): fname for i in entries})
             base.update(doc)
             continue
         name, kind = doc.get("name"), doc.get("kind")
         if not name or not kind:
-            raise FragmentError(f"{fname}: an adapter fragment needs `name` and `kind`")
+            raise refused(FragmentError, fname, 'an adapter fragment needs `name` and `kind`')
         adapters.append(doc)
     return {**base, "adapters": adapters}
 
@@ -199,12 +201,12 @@ def with_presets(config: dict[str, object]) -> dict[str, object]:
     names = cast("list[str]", raw)
     twice = sorted({n for n in names if names.count(n) > 1})
     if twice:
-        raise FragmentError(f"`presets:` names {twice} more than once")
+        raise refused(FragmentError, "presets", "names a preset more than once")
     available = sorted(os.listdir(PRESETS_DIR))
     preset_adapters: list[object] = []
     for name in names:
         if name not in available:
-            raise FragmentError(f"unknown preset {name!r}; the package ships {available}")
+            raise refused(FragmentError, "presets", "names a preset the package does not ship (see console/presets/)")
         preset = assemble(os.path.join(PRESETS_DIR, name))
         preset_adapters.extend(cast("list[object]", preset["adapters"]))
     own = cast("list[object]", config.get("adapters") or [])

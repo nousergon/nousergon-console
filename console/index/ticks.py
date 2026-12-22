@@ -35,8 +35,9 @@ import json
 import re
 import threading
 from dataclasses import dataclass, field
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, cast
 
+from ..refusal import refused
 from ..model.envelope import AdapterResult, AdapterStatus, ClaimClass
 
 SOURCE_NAME = "ticks"
@@ -96,18 +97,18 @@ def parse(raw: Any) -> dict[str, Declaration]:
         name = str(name)
         where = f"ticks.{name}"
         if not _NAME.match(name):
-            raise TicksConfigError(f"{where}: name must be lowercase letters, digits and dashes")
+            raise refused(TicksConfigError, where, 'name must be lowercase letters, digits and dashes')
         if not isinstance(spec, Mapping):
-            raise TicksConfigError(f"{where}: must be a mapping with `store`")
+            raise refused(TicksConfigError, where, 'must be a mapping with `store`')
         unknown = sorted(set(spec) - {"store", "label"})
         if unknown:
-            raise TicksConfigError(f"{where}: unknown key(s) {', '.join(unknown)}")
+            raise refused(TicksConfigError, f"{where}.{{{', '.join(cast('list[str]', unknown))}}}", "unknown key(s)")
         m = _STORE.match(str(spec.get("store") or ""))
         if m is None:
-            raise TicksConfigError(f"{where}.store must be s3://<bucket>/<key>.json")
+            raise refused(TicksConfigError, f"{where}.store", "must be s3://<bucket>/<key>.json")
         label = spec.get("label", "done")
         if not isinstance(label, str) or not label.strip() or len(label) > 20:
-            raise TicksConfigError(f"{where}.label must be a short word")
+            raise refused(TicksConfigError, f"{where}.label", "must be a short word")
         out[name] = Declaration(name=name, bucket=m["bucket"], key=m["key"],
                                 label=label.strip())
     return out
@@ -191,7 +192,7 @@ def _store_lock(bucket: str, key: str) -> threading.Lock:
 class TickRefused(Exception):
     """A tick the handler will not save, with the reason and HTTP status."""
 
-    def __init__(self, message: str, status: int = 400):
+    def __init__(self, message: str, status: int = 400) -> None:
         super().__init__(message)
         self.status = status
 

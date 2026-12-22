@@ -106,7 +106,7 @@ def test_the_write_path_is_same_origin_and_never_a_console_route(post):
 
 
 @pytest.mark.parametrize("change, message", [
-    ({"choices": []}, "at least one button"),
+    ({"choices": []}, "choices: must list at least one entry"),
     ({"key": "Proposal Id"}, "field name"),
     ({"choices": [{"value": "a", "label": "A"}, {"value": "a", "label": "B"}]}, "same value"),
     ({"send": ["verdict"]}, "posted twice"),
@@ -140,7 +140,7 @@ def test_a_table_key_is_refused_on_a_decisions_section():
 def test_a_bad_limit_is_refused():
     decl = _decl()
     decl["back-office"]["sections"][0]["limit"] = 0
-    with pytest.raises(pages.PagesConfigError, match="`limit`"):
+    with pytest.raises(pages.PagesConfigError, match="limit: must be"):
         pages.parse(decl)
 
 

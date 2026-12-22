@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Mapping
 
+from ..refusal import refused
 from . import pages
 from .pages import PagesConfigError, Selector, Tile
 
@@ -91,20 +92,20 @@ def parse(raw: Any) -> Home:
     for n, a in enumerate(raw.get("areas") or [], start=1):
         where = f"home area #{n}"
         if not isinstance(a, Mapping):
-            raise HomeConfigError(f"{where}: must be a mapping")
+            raise refused(HomeConfigError, where, 'must be a mapping')
         aid = pages._text(a, "id", where)
         where = f"home area {aid!r}"
         if aid in ids or aid == UNASSIGNED:
-            raise HomeConfigError(f"{where}: declared twice, or uses the reserved id")
+            raise refused(HomeConfigError, where, 'declared twice, or uses the reserved id')
         ids.add(aid)
         selects = a.get("select")
         if isinstance(selects, Mapping):
             selects = [selects]
         if not isinstance(selects, list) or not selects:
-            raise HomeConfigError(f"{where}: `select` must be one selector or a list")
+            raise refused(HomeConfigError, where, '`select` must be one selector or a list')
         link = pages._text(a, "link", where)
         if not link.startswith("/"):
-            raise HomeConfigError(f"{where}: `link` must be a console path")
+            raise refused(HomeConfigError, where, '`link` must be a console path')
         areas.append(Area(id=aid, title=pages._text(a, "title", where), link=link,
                           selects=tuple(pages._selector(s, f"{where} select #{i}", kind_only=True)
                                         for i, s in enumerate(selects, start=1))))
@@ -114,15 +115,15 @@ def parse(raw: Any) -> Home:
     for n, g in enumerate(raw.get("groups") or [], start=1):
         where = f"home group #{n}"
         if not isinstance(g, Mapping):
-            raise HomeConfigError(f"{where}: must be a mapping")
+            raise refused(HomeConfigError, where, 'must be a mapping')
         title = pages._text(g, "title", where)
         link = g.get("link")
         if link is not None and not (isinstance(link, str) and link.startswith("/")):
-            raise HomeConfigError(f"home group {title!r}: `link` must be a console path")
+            raise refused(HomeConfigError, f"{where}.link", 'must be a console path')
         if not g.get("tiles"):
-            raise HomeConfigError(f"home group {title!r}: `tiles` must list at least one tile")
+            raise refused(HomeConfigError, f"{where}.tiles", 'must list at least one tile')
         sec = pages._section({"type": "tiles", "tiles": g["tiles"]},
-                             f"home group {title!r}", None)
+                             where, None)
         groups.append(TileGroup(title=title, tiles=sec.tiles, link=link))
     return Home(areas=tuple(areas), tiles=section.tiles if section else (),
                 groups=tuple(groups), notes=_notes(raw.get("notes")))
@@ -133,7 +134,7 @@ def _notes(raw: Any) -> Notes | None:
         return None
     where = "home notes"
     if not isinstance(raw, Mapping):
-        raise HomeConfigError(f"{where}: must be a mapping")
+        raise refused(HomeConfigError, where, 'must be a mapping')
     fields = []
     for n, f in enumerate(raw.get("fields") or [], start=1):
         if isinstance(f, str) and f.strip():
@@ -142,14 +143,14 @@ def _notes(raw: Any) -> Notes | None:
             name = pages._text(f, "field", f"{where} field #{n}")
             fields.append((name, str(f.get("label") or name).strip()))
         else:
-            raise HomeConfigError(f"{where} field #{n}: a field name or {{field, label}}")
+            raise refused(HomeConfigError, f'{where} field #{n}', 'a field name or {field, label}')
     try:
         limit = int(raw.get("limit", 8))
         stale = float(raw.get("stale_hours", 30))
     except (TypeError, ValueError) as exc:
-        raise HomeConfigError(f"{where}: `limit` and `stale_hours` must be numbers") from exc
+        raise refused(HomeConfigError, where, '`limit` and `stale_hours` must be numbers') from exc
     if limit < 1 or stale <= 0:
-        raise HomeConfigError(f"{where}: `limit` and `stale_hours` must be positive")
+        raise refused(HomeConfigError, where, '`limit` and `stale_hours` must be positive')
     return Notes(
         title=pages._text(raw, "title", where),
         select=pages._selector(raw.get("select"), f"{where} select"),

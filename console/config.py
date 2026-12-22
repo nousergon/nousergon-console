@@ -20,6 +20,7 @@ from typing import Any, Callable, ParamSpec, cast
 
 import yaml
 
+from .refusal import describe as describe_refusal, refused
 from .adapters import (
     changelog_events,
     changelog_retro_feed,
@@ -132,7 +133,7 @@ def _load(path: str) -> tuple[dict[str, Any], list[str]]:  # pyright: ignore[rep
     else:
         raw: object = load_yaml(path) or {}
         if not isinstance(raw, dict):
-            raise FragmentError(f"{path}: a config must be a mapping")
+            raise refused(FragmentError, path, 'a config must be a mapping')
         config, base = cast("dict[str, object]", raw), os.path.dirname(path)
     _check_shapes(config)
     config = resolve_local_paths(with_presets(config), os.path.abspath(base))
@@ -149,11 +150,12 @@ def _check_shapes(config: dict[str, object]) -> None:
         if value is None or shape is None:
             continue
         if not isinstance(value, shape):
-            raise FragmentError(f"`{key}:` must be a {'mapping' if shape is dict else 'list'}, "
-                                f"not {type(value).__name__}")
+            if shape is dict:
+                raise refused(FragmentError, key, "must be a mapping", value)
+            raise refused(FragmentError, key, "must be a list", value)
         if key in ("adapters", "registries") and not all(
                 isinstance(v, dict) for v in cast("list[object]", value)):
-            raise FragmentError(f"`{key}:` must be a list of mappings")
+            raise refused(FragmentError, key, "must be a list of mappings")
 
 
 def unknown_keys(config: dict[str, object], path: str) -> list[str]:
@@ -272,15 +274,15 @@ def serve_settings(config: dict[str, Any]) -> ServeSettings:  # pyright: ignore[
         if value is None:
             return default
         if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
-            raise ConfigError(f"console.{key}: must be a positive number, not {type(value).__name__}")
+            raise refused(ConfigError, f"console.{key}", "must be a positive number", value)
         return float(value)
 
     bind = cfg.get("bind", "127.0.0.1")
     if not isinstance(bind, str) or not bind:
-        raise ConfigError(f"console.bind: must be a host name or address, not {type(bind).__name__}")
+        raise refused(ConfigError, "console.bind", "must be a host name or address", bind)
     port = cfg.get("port", 5180)
     if isinstance(port, bool) or not isinstance(port, int) or not 0 < port < 65536:
-        raise ConfigError(f"console.port: must be an integer port 1-65535, not {type(port).__name__}")
+        raise refused(ConfigError, "console.port", "must be an integer port 1-65535", port)
     return ServeSettings(
         bind=bind, port=port,
         refresh_seconds=number("refresh_seconds", DEFAULT_REFRESH_SECONDS),
@@ -374,10 +376,7 @@ def validate_config(config: dict[str, Any]) -> None:
     """
     retention_mode = os.environ.get("CONSOLE_RETENTION_CHECK", "warn")
     if retention_mode not in ("warn", "enforce"):
-        raise ConfigError(
-            "CONSOLE_RETENTION_CHECK must be 'warn' or 'enforce', "
-            f"not {retention_mode!r}"
-        )
+        raise refused(ConfigError, "CONSOLE_RETENTION_CHECK", "must be 'warn' or 'enforce'")
     missing_retention = _retention_gaps(config)
     if missing_retention:
         message = (
@@ -395,7 +394,7 @@ def validate_config(config: dict[str, Any]) -> None:
              for a in cast("list[object]", config.get("adapters") or []) if isinstance(a, dict)]
     twice = sorted({n for n in names if names.count(n) > 1})
     if twice:
-        raise ConfigError(f"adapters: name(s) {twice} declared more than once")
+        raise refused(ConfigError, f"adapters {twice}", "name(s) declared more than once")
     for label, cfg in _declared_registry_configs(config):
         _check_declared_registry_default_state(label, cfg)
     # Second rule (alpha-engine-config-I10035): a malformed
@@ -421,8 +420,9 @@ def _check_declared_registry_default_state(label: str, cfg: dict[str, Any]) -> N
     if raw is None:
         return
     if str(raw).strip().lower() in EXCEPTION_VALUES:
-        raise ConfigError(
-            f"{label}: `default_state: {raw}` is an exception state. A "
+        raise refused(
+            ConfigError, f"{label}.default_state",
+            "is an exception state. A "
             "declared-registry's default is what a row carries when "
             "NOTHING observed it, so this asserts a finding about every "
             "unobserved row off no reading at all (observability-policy.md "
@@ -468,13 +468,13 @@ def registry_manifest_names(config: dict[str, Any]) -> list[str]:
     if raw is None:
         return []
     if not isinstance(raw, list):
-        raise ConfigError("registry_manifest must be a list of registry names "
-                          f"or {{name: ...}} mappings, got {type(raw).__name__}")
+        raise refused(ConfigError, "registry_manifest",
+                      "must be a list of registry names or {name: ...} mappings", raw)
     names: list[str] = []
     for i, entry in enumerate(raw):
         name = entry.get("name") if isinstance(entry, dict) else entry
         if not isinstance(name, str) or not name.strip():
-            raise ConfigError(f"registry_manifest[{i}] has no registry name: {entry!r}")
+            raise refused(ConfigError, f"registry_manifest[{i}]", "has no registry name")
         names.append(name.strip())
     return names
 
@@ -656,7 +656,7 @@ def check_config(path: str) -> list[str]:
     try:
         declared = parse_declarations(config)
     except Exception as exc:  # noqa: BLE001 - any raise here fails the serving build
-        errors.append(f"{type(exc).__name__}: {exc}")
+        errors.append(describe_refusal(exc))
     else:
         if declared.actions_error is not None:
             errors.append(f"actions: {declared.actions_error}")

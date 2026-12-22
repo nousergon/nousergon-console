@@ -31,6 +31,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, Mapping
 
+from ..refusal import refused
+
 _ATTR = "_console_citations"
 #: A repository name or alias: one URL path segment, as GitHub allows them.
 _NAME = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -89,9 +91,8 @@ def parse(raw: Any) -> Citations | None:
     if raw is None:
         return None
     if not isinstance(raw, Mapping):
-        raise CitationsConfigError(
-            f"`citations:` must be a mapping with `base_url:` and `repos:`, "
-            f"not {type(raw).__name__}")
+        raise refused(CitationsConfigError, "citations",
+                      "must be a mapping with `base_url:` and `repos:`", raw)
     base = str(raw.get("base_url") or "").strip().rstrip("/")
     if not _BASE.match(base):
         raise CitationsConfigError(
@@ -104,8 +105,8 @@ def parse(raw: Any) -> Citations | None:
     for repo in repos:
         repo = str(repo).strip()
         if not _NAME.match(repo):
-            raise CitationsConfigError(
-                f"citations: repository {repo!r} is not a single path segment")
+            raise refused(CitationsConfigError, "citations.repos",
+                          "an entry is not a single path segment")
         names[repo] = repo
     aliases = raw.get("aliases") or {}
     if not isinstance(aliases, Mapping):
@@ -113,16 +114,16 @@ def parse(raw: Any) -> Citations | None:
     for alias, repo in aliases.items():
         alias, repo = str(alias).strip(), str(repo).strip()
         if not _NAME.match(alias):
-            raise CitationsConfigError(
-                f"citations: alias {alias!r} is not a single path segment")
+            raise refused(CitationsConfigError, "citations.aliases",
+                          "an alias is not a single path segment")
         if repo not in repos:
-            raise CitationsConfigError(
-                f"citations: alias {alias!r} names {repo!r}, which `repos` does not declare")
+            raise refused(CitationsConfigError, f"citations.aliases.{alias}",
+                          "names a repository `repos` does not declare")
         if names.get(alias, repo) != repo:
             # `data: nousergon-data` while a repository is itself called `data`
             # would make one reference mean two things.
-            raise CitationsConfigError(
-                f"citations: alias {alias!r} shadows the repository of the same name")
+            raise refused(CitationsConfigError, f"citations.aliases.{alias}",
+                          "shadows the repository of the same name")
         names[alias] = repo
     return Citations(base_url=base, names=tuple(sorted(names.items())))
 

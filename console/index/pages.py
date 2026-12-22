@@ -44,6 +44,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping, Sequence, cast
 
+from ..refusal import refused
 from ..model.entity import LABEL_DETAIL, Entity
 from ..model.fields import Field, Render, format_value, parse as parse_fields, series_points
 
@@ -273,7 +274,7 @@ EMPTY: tuple[Page, ...] = ()
 def _text(entry: Mapping[str, Any], key: str, where: str) -> str:
     value = str(entry.get(key) or "").strip()
     if not value:
-        raise PagesConfigError(f"{where}: `{key}` is required")
+        raise refused(PagesConfigError, f"{where}.{key}", "is required")
     return value
 
 
@@ -289,7 +290,7 @@ def _selector(raw: Any, where: str, kind_only: bool = False) -> Selector:
     from ..model.kinds import Kind
 
     if not isinstance(raw, Mapping):
-        raise PagesConfigError(f"{where}: `select` must be a mapping with `facets`")
+        raise refused(PagesConfigError, where, '`select` must be a mapping with `facets`')
     facets = raw.get("facets") or {}
     if not isinstance(facets, Mapping) or (not facets and not (kind_only and raw.get("kind"))):
         raise PagesConfigError(
@@ -300,7 +301,7 @@ def _selector(raw: Any, where: str, kind_only: bool = False) -> Selector:
         try:
             Kind(kind)
         except ValueError:
-            raise PagesConfigError(f"{where}: unknown `kind` {kind!r}") from None
+            raise refused(PagesConfigError, f"{where}.kind", "is not a known kind") from None
     return Selector(facets=tuple((str(k), str(v)) for k, v in facets.items()), kind=kind)
 
 
@@ -310,7 +311,7 @@ def _names(raw: Any, where: str, key: str) -> tuple[str, ...]:
     if isinstance(raw, str):
         raw = [raw]
     if not isinstance(raw, list) or not all(isinstance(n, str) and n.strip() for n in raw):
-        raise PagesConfigError(f"{where}: `{key}` must be a list of names")
+        raise refused(PagesConfigError, f"{where}.{key}", "must be a list of names")
     return tuple(n.strip() for n in raw)
 
 
@@ -322,15 +323,15 @@ def _links(raw: Any, where: str) -> tuple[Link, ...]:
     if raw is None:
         return ()
     if not isinstance(raw, list):
-        raise PagesConfigError(f"{where}: `links` must be a list of {{title, url}}")
+        raise refused(PagesConfigError, where, '`links` must be a list of {title, url}')
     out = []
     for n, entry in enumerate(raw, start=1):
         at = f"{where} link #{n}"
         if not isinstance(entry, Mapping):
-            raise PagesConfigError(f"{at}: must be a mapping with `title` and `url`")
+            raise refused(PagesConfigError, at, 'must be a mapping with `title` and `url`')
         url = _text(entry, "url", at)
         if not _LINK_URL.match(url):
-            raise PagesConfigError(f"{at}: `url` must be http(s):// or a /path, not {url!r}")
+            raise refused(PagesConfigError, f"{at}.url", "must be http(s):// or a /path")
         out.append(Link(title=_text(entry, "title", at), url=url))
     return tuple(out)
 
@@ -339,13 +340,12 @@ def _annotations(raw: Any, where: str) -> tuple[Annotation, ...]:
     if raw is None:
         return ()
     if not isinstance(raw, list) or not raw:
-        raise PagesConfigError(
-            f"{where}: `annotations` must be a non-empty list of {{label, select, at}}")
+        raise refused(PagesConfigError, where, '`annotations` must be a non-empty list of {label, select, at}')
     out = []
     for n, entry in enumerate(raw, start=1):
         at = f"{where} annotation #{n}"
         if not isinstance(entry, Mapping):
-            raise PagesConfigError(f"{at}: must be a mapping with `label`, `select` and `at`")
+            raise refused(PagesConfigError, at, 'must be a mapping with `label`, `select` and `at`')
         text = str(entry.get("text") or "").strip() or None
         out.append(Annotation(label=_text(entry, "label", at),
                               select=_selector(entry.get("select"), at),
@@ -358,7 +358,7 @@ def _empty(raw: Mapping[str, Any], where: str) -> str | None:
         return None
     text = str(raw.get("empty") or "").strip()
     if not text:
-        raise PagesConfigError(f"{where}: `empty` must be non-blank text when declared")
+        raise refused(PagesConfigError, where, '`empty` must be non-blank text when declared')
     return text
 
 
@@ -366,14 +366,14 @@ def _tick(raw: Any, where: str, kind: str, ticks: set[str] | None) -> tuple[str,
     if raw is None:
         return None
     if kind != "table":
-        raise PagesConfigError(f"{where}: only a table takes `tick`")
+        raise refused(PagesConfigError, where, 'only a table takes `tick`')
     if not isinstance(raw, Mapping) or set(raw) != {"list", "key"}:
-        raise PagesConfigError(f"{where}: `tick` must be {{list: <ticks name>, key: <field>}}")
+        raise refused(PagesConfigError, where, '`tick` must be {list: <ticks name>, key: <field>}')
     name, key = str(raw["list"]).strip(), str(raw["key"]).strip()
     if ticks is not None and name not in ticks:
-        raise PagesConfigError(f"{where}: no `ticks:` list {name!r} is declared")
+        raise refused(PagesConfigError, f"{where}.tick.list", "names no declared `ticks:` list")
     if not key:
-        raise PagesConfigError(f"{where}: `tick.key` must name a field")
+        raise refused(PagesConfigError, where, '`tick.key` must name a field')
     return name, key
 
 
@@ -382,7 +382,7 @@ def _plain_fields(raw: object, where: str
     """A plain table's `fields`: each a field name, or ``{field, label,
     signed}``. A bare name is headed by itself with underscores as spaces."""
     if not isinstance(raw, list) or not raw:
-        raise PagesConfigError(f"{where}: a plain table lists its `fields`")
+        raise refused(PagesConfigError, where, 'a plain table lists its `fields`')
     names: list[str] = []
     labels: list[tuple[str, str]] = []
     signed: list[str] = []
@@ -395,14 +395,14 @@ def _plain_fields(raw: object, where: str
             label = str(m.get("label") or name.replace("_", " ")).strip()
             sign = m.get("signed", False)
             if not isinstance(sign, bool):
-                raise PagesConfigError(f"{where} field #{n}: `signed` is true or false")
+                raise refused(PagesConfigError, f'{where} field #{n}', '`signed` is true or false')
             stray = sorted(set(m) - {"field", "label", "signed"})
             if stray:
-                raise PagesConfigError(f"{where} field #{n}: unknown key(s) {', '.join(stray)}")
+                raise refused(PagesConfigError, f"{where} field #{n}.{{{', '.join(stray)}}}", "unknown key(s)")
         else:
-            raise PagesConfigError(f"{where} field #{n}: a field name or `{{field, label}}`")
+            raise refused(PagesConfigError, f'{where} field #{n}', 'a field name or `{field, label}`')
         if name in names:
-            raise PagesConfigError(f"{where}: `fields` names {name!r} twice")
+            raise refused(PagesConfigError, f"{where}.fields", "names a field twice")
         names.append(name)
         labels.append((name, label))
         if sign:
@@ -413,49 +413,46 @@ def _plain_fields(raw: object, where: str
 def _section(raw: Any, where: str, feeds: set[str] | None,
              ticks: set[str] | None = None) -> Section:
     if not isinstance(raw, Mapping):
-        raise PagesConfigError(f"{where}: must be a mapping")
+        raise refused(PagesConfigError, where, 'must be a mapping')
     kind = str(raw.get("type") or "").strip()
     if kind not in SECTION_TYPES:
-        raise PagesConfigError(
-            f"{where}: `type` must be one of {', '.join(SECTION_TYPES)}, not {kind!r}")
+        raise refused(PagesConfigError, f"{where}.type",
+                      f"must be one of {', '.join(SECTION_TYPES)}")
     where = f"{where} ({kind})"
     title = str(raw.get("title") or "").strip()
     empty = _empty(raw, where)
     spec = cast("Mapping[str, object]", raw)
     sticky_first_column = spec.get("sticky_first_column", False)
     if not isinstance(sticky_first_column, bool):
-        raise PagesConfigError(f"{where}: `sticky_first_column` is true or false")
+        raise refused(PagesConfigError, where, '`sticky_first_column` is true or false')
     if "sticky_first_column" in spec and (kind != "table" or spec.get("plain") is not True):
-        raise PagesConfigError(f"{where}: only a plain table takes `sticky_first_column`")
+        raise refused(PagesConfigError, where, 'only a plain table takes `sticky_first_column`')
     if empty is not None and kind == "report":
-        raise PagesConfigError(f"{where}: a report section already says \"no report yet\"; "
-                               "`empty` is for selector sections")
+        raise refused(PagesConfigError, where, 'a report section already says "no report yet"; `empty` is for selector sections')
     if empty is not None and kind == "text":
-        raise PagesConfigError(f"{where}: `empty` is for selector sections; a text "
-                               "section selects no rows")
+        raise refused(PagesConfigError, where, '`empty` is for selector sections; a text section selects no rows')
     if kind in ("text", "tiles", "report"):
         # These return before the table/chart keys are read, so a key only a
         # table or chart takes would otherwise be accepted and ignored
         # (codex aa70f0fe8eaa1d58).
         stray = [k for k in ("sortable", "sort", "sort_order", "annotations") if k in raw]
         if stray:
-            raise PagesConfigError(
-                f"{where}: {', '.join(f'`{k}`' for k in stray)} applies to a table or chart, "
-                f"not a {kind} section")
+            raise refused(PagesConfigError, f"{where}.{{{', '.join(stray)}}}",
+                          "applies to a table or chart only")
     if kind == "text":
         body = raw.get("body")
         if not isinstance(body, str) or not body.strip():
-            raise PagesConfigError(f"{where}: `body` must be non-empty text")
+            raise refused(PagesConfigError, where, '`body` must be non-empty text')
         return Section(type=kind, title=title, body=body.strip())
     if kind == "tiles":
         tiles = raw.get("tiles")
         if not isinstance(tiles, list) or not tiles:
-            raise PagesConfigError(f"{where}: `tiles` must be a non-empty list")
+            raise refused(PagesConfigError, where, '`tiles` must be a non-empty list')
         parsed = []
         for n, t in enumerate(tiles, start=1):
             at = f"{where} tile #{n}"
             if not isinstance(t, Mapping):
-                raise PagesConfigError(f"{at}: must be a mapping")
+                raise refused(PagesConfigError, at, 'must be a mapping')
             parsed.append(Tile(label=_text(t, "label", at),
                                select=_selector(t.get("select"), at),
                                field=_text(t, "field", at),
@@ -464,22 +461,22 @@ def _section(raw: Any, where: str, feeds: set[str] | None,
     if kind == "report":
         feed = _text(raw, "feed", where)
         if feeds is not None and feed not in feeds:
-            raise PagesConfigError(f"{where}: no `reports:` feed {feed!r} is declared")
+            raise refused(PagesConfigError, f"{where}.feed", "names no declared `reports:` feed")
         return Section(type=kind, title=title, feed=feed)
     if not title:
-        raise PagesConfigError(f"{where}: `title` is required")
+        raise refused(PagesConfigError, where, '`title` is required')
     select = _selector(raw.get("select"), where)
     if kind == "decisions":
         return _decisions(cast("Mapping[str, object]", raw), where, title, select, empty)
     if kind == "posts":
         return _posts(cast("Mapping[str, object]", raw), where, title, select, empty)
     if "act" in raw:
-        raise PagesConfigError(f"{where}: only a decisions section takes `act`")
+        raise refused(PagesConfigError, where, 'only a decisions section takes `act`')
     plain: object = spec.get("plain", False)
     if not isinstance(plain, bool):
-        raise PagesConfigError(f"{where}: `plain` is true or false")
+        raise refused(PagesConfigError, where, '`plain` is true or false')
     if plain and kind != "table":
-        raise PagesConfigError(f"{where}: only a table can be `plain`")
+        raise refused(PagesConfigError, where, 'only a table can be `plain`')
     raw_fields: object = spec.get("fields")
     labels: tuple[tuple[str, str], ...] = ()
     signed: tuple[str, ...] = ()
@@ -488,69 +485,64 @@ def _section(raw: Any, where: str, feeds: set[str] | None,
     else:
         fields = _names(raw_fields, where, "fields")
     if kind == "chart" and not 1 <= len(fields) <= MAX_CHART_SERIES:
-        raise PagesConfigError(
-            f"{where}: `fields` must name exactly one timeseries field, or 2..{MAX_CHART_SERIES} "
-            "of the same row to overlay as lines")
+        raise refused(PagesConfigError, f"{where}.fields",
+                      f"must name exactly one timeseries field, or 2..{MAX_CHART_SERIES} "
+                      "of the same row to overlay as lines")
     if kind == "chart" and len(set(fields)) != len(fields):
-        raise PagesConfigError(f"{where}: `fields` names a series twice")
+        raise refused(PagesConfigError, where, '`fields` names a series twice')
     annotations = _annotations(raw.get("annotations"), where)
     if annotations and kind != "chart":
-        raise PagesConfigError(f"{where}: only a chart takes `annotations`")
+        raise refused(PagesConfigError, where, 'only a chart takes `annotations`')
     x_raw: object = cast("Mapping[str, object]", raw).get("x")
     x = str(x_raw).strip() if x_raw else None
     if x is not None and kind not in ("chart", "grid"):
-        raise PagesConfigError(f"{where}: only a chart or a grid takes `x`")
+        raise refused(PagesConfigError, where, 'only a chart or a grid takes `x`')
     y_raw: object = cast("Mapping[str, object]", raw).get("y")
     y = str(y_raw).strip() if y_raw else None
     columns: int = DEFAULT_GRID_COLUMNS
     if kind == "grid":
         if x is None or y is None:
-            raise PagesConfigError(f"{where}: a grid takes `x` (its columns) and `y` (its rows)")
+            raise refused(PagesConfigError, where, 'a grid takes `x` (its columns) and `y` (its rows)')
         if x == y:
-            raise PagesConfigError(f"{where}: a grid's `x` and `y` must be different fields")
+            raise refused(PagesConfigError, where, "a grid's `x` and `y` must be different fields")
         if len(fields) != 1 or fields[0] in (x, y):
-            raise PagesConfigError(f"{where}: a grid takes exactly one field for its cells, "
-                                   "other than `x` and `y`")
+            raise refused(PagesConfigError, where, 'a grid takes exactly one field for its cells, other than `x` and `y`')
         stray = [k for k in ("sort", "sort_order", "sortable", "annotations", "tick")
                  if k in raw]
         if stray:
-            raise PagesConfigError(
-                f"{where}: {', '.join(f'`{k}`' for k in stray)} does not apply to a grid "
-                "(its rows sort by the newest column)")
+            raise refused(PagesConfigError, f"{where}.{{{', '.join(stray)}}}",
+                          "does not apply to a grid (its rows sort by the newest column)")
         cols_raw: object = cast("Mapping[str, object]", raw).get("columns", DEFAULT_GRID_COLUMNS)
         if (isinstance(cols_raw, bool) or not isinstance(cols_raw, int)
                 or not 1 <= cols_raw <= MAX_GRID_COLUMNS):
-            raise PagesConfigError(f"{where}: `columns` must be an integer 1..{MAX_GRID_COLUMNS}")
+            raise refused(PagesConfigError, f"{where}.columns", f"must be an integer 1..{MAX_GRID_COLUMNS}")
         columns = cols_raw
     elif y is not None or "columns" in raw:
-        raise PagesConfigError(f"{where}: only a grid takes `y` and `columns`")
+        raise refused(PagesConfigError, where, 'only a grid takes `y` and `columns`')
     if x is not None and annotations:
-        raise PagesConfigError(f"{where}: a chart across rows (`x`) takes no `annotations`")
+        raise refused(PagesConfigError, where, 'a chart across rows (`x`) takes no `annotations`')
     if x is not None and x in fields:
-        raise PagesConfigError(f"{where}: `x` names a field that is also a series")
+        raise refused(PagesConfigError, where, '`x` names a field that is also a series')
     limit = raw.get("limit", DEFAULT_LIMIT)
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_LIMIT:
-        raise PagesConfigError(f"{where}: `limit` must be an integer 1..{MAX_LIMIT}")
+        raise refused(PagesConfigError, f"{where}.limit", f"must be an integer 1..{MAX_LIMIT}")
     sort = str(raw["sort"]).strip() if raw.get("sort") else None
     if sort is not None and kind != "table" and x is None:
-        raise PagesConfigError(f"{where}: only a table, or a chart across rows (`x`), "
-                               "takes `sort`")
+        raise refused(PagesConfigError, where, 'only a table, or a chart across rows (`x`), takes `sort`')
     sort_order = _names(raw.get("sort_order"), where, "sort_order")
     if sort_order and (sort is None or sort.startswith("-")):
-        raise PagesConfigError(
-            f"{where}: `sort_order` lists the values of an ascending `sort` field; "
-            "declare `sort: <field>` without `-`")
+        raise refused(PagesConfigError, where, '`sort_order` lists the values of an ascending `sort` field; declare `sort: <field>` without `-`')
     if len(set(sort_order)) != len(sort_order):
-        raise PagesConfigError(f"{where}: `sort_order` names a value twice")
+        raise refused(PagesConfigError, where, '`sort_order` names a value twice')
     sortable = _names(raw.get("sortable"), where, "sortable")
     if sortable and kind != "table":
-        raise PagesConfigError(f"{where}: only a table takes `sortable`")
+        raise refused(PagesConfigError, where, 'only a table takes `sortable`')
     if any(n.startswith("-") for n in sortable):
-        raise PagesConfigError(f"{where}: `sortable` names fields; the URL picks the direction")
+        raise refused(PagesConfigError, where, '`sortable` names fields; the URL picks the direction')
     unshown = [n for n in sortable if fields and n not in fields]
     if unshown:
-        raise PagesConfigError(
-            f"{where}: `sortable` field(s) {', '.join(unshown)} are not among the table's `fields`")
+        raise refused(PagesConfigError, f"{where}.sortable",
+                      "names fields that are not among the table's `fields`")
     tick = _tick(raw.get("tick"), where, kind, ticks)
     return Section(type=kind, title=title, select=select, fields=fields,
                    sort=sort, limit=limit, sort_order=sort_order, empty=empty,
@@ -582,13 +574,12 @@ _STATIC_PATHS = frozenset({"/styles.css", "/console.js", "/charts.js"})
 def _write_path(raw: object, where: str) -> str:
     post = str(raw or "").strip()
     if not _WRITE_PATH.match(post) or "//" in post or "/../" in post or post.endswith("/.."):
-        raise PagesConfigError(
-            f"{where}: `act.post` must be a same-origin absolute path such as "
-            f"/back-office/decide, not {post!r}")
+        raise refused(PagesConfigError, f"{where}.act.post",
+                      "must be a same-origin absolute path such as /back-office/decide")
     if post.startswith("/vendor/") or is_console_route(post):
-        raise PagesConfigError(
-            f"{where}: `act.post` {post!r} is a console route; a page posts to the writer that "
-            "owns the record, never to the console")
+        raise refused(PagesConfigError, f"{where}.act.post",
+                      "is a console route; a page posts to the writer that "
+                      "owns the record, never to the console")
     return post
 
 
@@ -600,20 +591,19 @@ write_path = _write_path
 def _body_field(raw: object, where: str, what: str) -> str:
     name = str(raw or "").strip()
     if not _BODY_FIELD.match(name):
-        raise PagesConfigError(f"{where}: `{what}` must be a field name like `verdict`, "
-                               f"not {name!r}")
+        raise refused(PagesConfigError, f"{where}.{what}", "must be a field name like `verdict`")
     return name
 
 
 def _mapping(raw: object, where: str, what: str) -> Mapping[str, object]:
     if not isinstance(raw, Mapping):
-        raise PagesConfigError(f"{where}: {what} must be a mapping")
+        raise refused(PagesConfigError, f"{where} {what}", "must be a mapping")
     return cast("Mapping[str, object]", raw)
 
 
 def _items(raw: object, where: str, what: str) -> list[object]:
     if not isinstance(raw, list) or not raw:
-        raise PagesConfigError(f"{where}: {what}")
+        raise refused(PagesConfigError, f"{where}.{what}", "must list at least one entry")
     return cast("list[object]", raw)
 
 
@@ -628,12 +618,12 @@ def _change(raw: object, at: str) -> tuple[Choice, tuple[tuple[str, tuple[tuple[
     change = _choice(raw, f"{at} change")
     selects = cast("Mapping[str, object]", raw).get("fields")
     if not isinstance(selects, Mapping) or not selects:
-        raise PagesConfigError(f"{at} change: `fields` must map a body field to its options")
+        raise refused(PagesConfigError, f'{at} change', '`fields` must map a body field to its options')
     out: list[tuple[str, tuple[tuple[str, str], ...]]] = []
     for name, opts in cast("Mapping[object, object]", selects).items():
         fname = _body_field(name, f"{at} change", "fields")
         where = f"{at} change field {fname}"
-        options = [_choice(o, where) for o in _items(opts, where, "must list options")]
+        options = [_choice(o, where) for o in _items(opts, where, "options")]
         out.append((fname, tuple((c.value, c.label) for c in options)))
     return change, tuple(out)
 
@@ -643,23 +633,23 @@ def _decisions(raw: Mapping[str, object], where: str, title: str, select: Select
     """A `decisions` section: rows as cards, each with the declared buttons."""
     stray = [k for k in ("sortable", "sort_order", "annotations", "x", "tick") if k in raw]
     if stray:
-        raise PagesConfigError(
-            f"{where}: {', '.join(f'`{k}`' for k in stray)} does not apply to a decisions section")
+        raise refused(PagesConfigError, f"{where}.{{{', '.join(stray)}}}",
+                      "does not apply to a decisions section")
     if not isinstance(raw.get("act"), Mapping):
-        raise PagesConfigError(f"{where}: `act` must declare where a decision is posted")
+        raise refused(PagesConfigError, where, '`act` must declare where a decision is posted')
     at = f"{where} act"
     act_raw = _mapping(raw.get("act"), at, "`act`")
     known = {"post", "key", "send", "choice_field", "choices", "change", "note", "headline"}
     unknown = sorted(set(act_raw) - known)
     if unknown:
-        raise PagesConfigError(f"{at}: unknown key(s) {', '.join(unknown)}")
+        raise refused(PagesConfigError, f"{at}.{{{', '.join(unknown)}}}", "unknown key(s)")
     key = _body_field(act_raw.get("key"), at, "key")
     send_raw = act_raw.get("send")
     send = tuple(_body_field(n, at, "send")
                  for n in (cast("list[object]", send_raw) if isinstance(send_raw, list) else []))
     choice_field = _body_field(act_raw.get("choice_field") or "choice", at, "choice_field")
     choices = tuple(_choice(c, f"{at} choice #{n}") for n, c in enumerate(
-        _items(act_raw.get("choices"), at, "`choices` must list at least one button"), start=1))
+        _items(act_raw.get("choices"), at, "choices"), start=1))
     change: Choice | None = None
     change_fields: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = ()
     if act_raw.get("change") is not None:
@@ -669,15 +659,15 @@ def _decisions(raw: Mapping[str, object], where: str, title: str, select: Select
     if note:
         posted.append("note")
     if len(set(posted)) != len(posted):
-        raise PagesConfigError(f"{at}: a body field is posted twice: {posted}")
+        raise refused(PagesConfigError, at, "a body field is posted twice")
     values = [c.value for c in choices] + ([change.value] if change else [])
     if len(set(values)) != len(values):
-        raise PagesConfigError(f"{at}: two buttons post the same value")
+        raise refused(PagesConfigError, at, 'two buttons post the same value')
     headline = str(act_raw.get("headline") or "").strip() or None
     labels = _also(raw.get("fields"), where)
     limit = raw.get("limit", DEFAULT_LIMIT)
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_LIMIT:
-        raise PagesConfigError(f"{where}: `limit` must be an integer 1..{MAX_LIMIT}")
+        raise refused(PagesConfigError, f"{where}.limit", f"must be an integer 1..{MAX_LIMIT}")
     sort = str(raw["sort"]).strip() if raw.get("sort") else None
     act = Act(post=_write_path(act_raw.get("post"), at), key=key, send=send,
               choice_field=choice_field, choices=choices, change=change,
@@ -698,20 +688,20 @@ def _posts(raw: Mapping[str, object], where: str, title: str, select: Selector,
              "decisions"}
     stray = sorted(set(raw) - known)
     if stray:
-        raise PagesConfigError(
-            f"{where}: {', '.join(f'`{k}`' for k in stray)} does not apply to a posts section")
+        raise refused(PagesConfigError, f"{where}.{{{', '.join(stray)}}}",
+                      "does not apply to a posts section")
     body = _text(raw, "body", where)
     headline = str(raw.get("headline") or "").strip() or None
     labels = _also(raw.get("fields"), where)
     limit = raw.get("limit", DEFAULT_LIMIT)
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_LIMIT:
-        raise PagesConfigError(f"{where}: `limit` must be an integer 1..{MAX_LIMIT}")
+        raise refused(PagesConfigError, f"{where}.limit", f"must be an integer 1..{MAX_LIMIT}")
     sort = str(raw["sort"]).strip() if raw.get("sort") else None
     found: object = raw.get("decisions", [])
     names = [str(f).strip() for f in cast("list[object]", found)] if isinstance(found, list) else None
     if names is None or not all(isinstance(f, str) for f in cast("list[object]", found)) \
             or not all(names):
-        raise PagesConfigError(f"{where}: `decisions` is a list of row field names")
+        raise refused(PagesConfigError, where, '`decisions` is a list of row field names')
     return Section(type="posts", title=title, select=select,
                    fields=tuple(n for n, _ in labels), sort=sort, limit=limit, empty=empty,
                    labels=labels, headline=headline, body_field=body,
@@ -728,41 +718,39 @@ def parse(raw: Any, feeds: set[str] | None = None,
     if raw is None:
         return EMPTY
     if not isinstance(raw, Mapping):
-        raise PagesConfigError(
-            f"`pages:` must be a mapping of page id to page, not {type(raw).__name__}")
+        raise refused(PagesConfigError, "pages", "must be a mapping of page id to page", raw)
     pages = []
     for pid, p in raw.items():
         pid = str(pid)
         where = f"page {pid!r}"
         if not _PAGE_ID.match(pid):
             # The id is a URL segment (`/page/<id>`).
-            raise PagesConfigError(f"{where}: id must be lowercase letters, digits and dashes")
+            raise refused(PagesConfigError, where, 'id must be lowercase letters, digits and dashes')
         if not isinstance(p, Mapping):
-            raise PagesConfigError(f"{where}: must be a mapping")
+            raise refused(PagesConfigError, where, 'must be a mapping')
         sections = p.get("sections")
         if not isinstance(sections, list) or not sections:
-            raise PagesConfigError(f"{where}: `sections` must be a non-empty list")
+            raise refused(PagesConfigError, where, '`sections` must be a non-empty list')
         rng = str(p.get("range") or "all")
         if rng not in RANGES:
-            raise PagesConfigError(f"{where}: `range` must be one of {', '.join(RANGES)}")
+            raise refused(PagesConfigError, f"{where}.range", f"must be one of {', '.join(RANGES)}")
         variables = _names(p.get("variables"), where, "variables")
         if RANGE_PARAM in variables:
-            raise PagesConfigError(f"{where}: `{RANGE_PARAM}` is the time range, not a variable")
+            raise refused(PagesConfigError, f"{where}.variables", f"`{RANGE_PARAM}` is the time range, not a variable")
         if SORT_PARAM in variables:
-            raise PagesConfigError(f"{where}: `{SORT_PARAM}` is a table's sort, not a variable")
+            raise refused(PagesConfigError, f"{where}.variables", f"`{SORT_PARAM}` is a table's sort, not a variable")
         default_newest = _names(p["default_newest"] if "default_newest" in p else None,
                                 where, "default_newest")
         stray = [v for v in default_newest if v not in variables]
         if stray:
-            raise PagesConfigError(f"{where}: `default_newest` names {stray}, "
-                                   "which are not in `variables`")
+            raise refused(PagesConfigError, f"{where}.default_newest",
+                          "names variables that are not in `variables`")
         section = str(p.get("section") or "other").strip().lower()
         if not _SECTION.match(section):
-            raise PagesConfigError(f"{where}: `section` must be a short lowercase name "
-                                   "(letters, digits, spaces, dashes)")
+            raise refused(PagesConfigError, where, '`section` must be a short lowercase name (letters, digits, spaces, dashes)')
         product = str(p.get("product") or "").strip().lower() or None
         if product is not None and not _PAGE_ID.match(product):
-            raise PagesConfigError(f"{where}: `product` must be a declared product id")
+            raise refused(PagesConfigError, where, '`product` must be a declared product id')
         pages.append(Page(
             id=pid, title=_text(p, "title", where), question=_text(p, "question", where),
             section=section, product=product,
@@ -852,7 +840,7 @@ def _also(raw: Any, where: str) -> tuple[tuple[str, str], ...]:
     if raw is None:
         return ()
     if not isinstance(raw, list):
-        raise PagesConfigError(f"{where}: `also` must be a list of fields")
+        raise refused(PagesConfigError, where, '`also` must be a list of fields')
     out = []
     for n, a in enumerate(raw, start=1):
         if isinstance(a, str) and a.strip():
@@ -861,8 +849,7 @@ def _also(raw: Any, where: str) -> tuple[tuple[str, str], ...]:
             name = _text(a, "field", f"{where} also #{n}")
             out.append((name, str(a.get("label") or name).strip()))
         else:
-            raise PagesConfigError(
-                f"{where} also #{n}: must be a field name or a mapping with `field`")
+            raise refused(PagesConfigError, f'{where} also #{n}', 'must be a field name or a mapping with `field`')
     return tuple(out)
 
 

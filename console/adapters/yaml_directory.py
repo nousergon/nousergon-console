@@ -21,7 +21,16 @@ Config (matches `config.example.yaml`'s `registry:` block):
     path:  one folder, or a list of folders read together as one registry
            (for example a fleet-wide registry beside a product's own). Give
            every folder of the registry here, so that a component declared in
-           two of them is refused rather than silently merged.
+           two of them is refused rather than silently merged. A folder may
+           be an `s3://bucket/prefix/` URI, the registry its owner publishes,
+           so the console reads no other repository's checkout.
+
+An `s3://` folder is listed (every page) and each object under it copied into
+a temporary folder that the same loader then reads, so S3 and a local folder
+obey one set of rules: an object below a further `/` is a subfolder, which the
+loader refuses as it refuses one on disk. A listing or object that cannot be
+read is one of the loader's `unreadable` lines, naming the URI and the error's
+type and code, never its message.
 
 Rows use the loader's field names: `component_id`, and `alias_ids` for a list
 of alias ids. An alias is the same substrate process publishing under a second
@@ -38,6 +47,8 @@ here into descriptors.
 from __future__ import annotations
 
 import os
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
@@ -46,6 +57,9 @@ from collections.abc import Mapping
 from nousergon_lib.component_registry import RegistryError, load
 
 from .. import calendar_cadence
+from ..drivers.context import (
+    default_object_lister, evidence_link, is_s3, read_document, split_s3_prefix,
+)
 from ..model.entity import Edge, Entity, Provenance
 from ..index.build import now_iso
 from ..model.envelope import AdapterResult, AdapterStatus, ClaimClass
@@ -77,13 +91,14 @@ RETIRED_KEYS = ("id_field", "alias_field")
 def registry_errors(path: str | list[str]) -> list[str]:
     """Why the registry at `path` cannot be read, by the read `fetch` makes
     (the shared loader over all its folders at once); `config check` calls it
-    (`config.registry_errors`). A folder that does not exist is left out: a
-    missing source is the serving build's FAILED source, a runtime fact."""
-    present = [Path(f) for f in folders({"path": path}) if os.path.exists(f)]
+    (`config.registry_errors`). A folder that does not exist, or is on S3, is
+    left out: whether it can be read is the serving build's FAILED source, a
+    runtime fact."""
+    present = [f for f in folders({"path": path}) if not is_s3(f) and os.path.exists(f)]
     if not present:
         return []
     try:
-        _ = load(*present)
+        _ = _load(present)
     except RegistryError as error:
         return list(error.problems)
     return []
@@ -104,7 +119,7 @@ def fetch(
 ) -> AdapterResult:
     paths = folders(config)
     try:
-        rows = load(*(Path(folder) for folder in paths))
+        rows = _load(paths)
     except RegistryError as error:
         # The whole source fails, with the loader's own lines: no partial rows
         # (§2.3). A missing or empty folder is one of those lines too.
@@ -124,13 +139,12 @@ def fetch(
     descriptors: list[Descriptor] = []
     alias_edges: list[Edge] = []
     known = config.get("known_drivers")
-    for cid, (row, path) in sorted(rows.items()):
+    for cid, (row, source) in sorted(rows.items()):
         # The file the loader read this row from — carried, never rebuilt from
         # the id: a gathered row may be named `<repo>__<id>.yaml`.
-        source = str(path)
         state = _state_from_row(row)
         detail = _detail(row, now=now, trading_day_checker=trading_day_checker)
-        provenance = Provenance(source=source, as_of=_as_of(row), evidence=f"file://{source}")
+        provenance = Provenance(source=source, as_of=_as_of(row), evidence=evidence_link(source))
         entities.append(
             Entity(
                 kind=Kind.COMPONENT, id=cid, state=state, provenance=provenance,
@@ -158,6 +172,98 @@ def fetch(
         edges=tuple(_lineage_edges(descriptors)) + tuple(alias_edges),
         descriptors=tuple(descriptors),
     )
+
+
+#: Parallel GETs when copying an `s3://` folder: the fleet's registry is
+#: hundreds of small objects, read once a refresh.
+_S3_READERS = 16
+
+
+def _load(paths: list[str]) -> dict[str, tuple[dict[str, object], str]]:
+    """The shared loader over `paths`, local folders and `s3://` prefixes
+    alike: `{component_id: (row, source)}`, `source` being the file or the
+    `s3://` object the row was read from. Raises `RegistryError` with every
+    problem, the loader's and the copy's, naming each source as configured."""
+    with tempfile.TemporaryDirectory(prefix="console-registry-") as staging:
+        local: list[Path] = []
+        sources: dict[str, str] = {}
+        problems: list[str] = []
+        for ordinal, folder in enumerate(paths):
+            if not is_s3(folder):
+                local.append(Path(folder))
+                continue
+            copy = Path(staging) / str(ordinal)
+            failed = _copy_s3_folder(folder.rstrip("/"), copy)
+            problems.extend(failed)
+            if not failed:  # an incomplete copy is not handed to the loader
+                local.append(copy)
+            sources[str(copy)] = folder.rstrip("/")
+        rows: dict[str, tuple[dict[str, object], Path]] = {}
+        if local or not problems:  # with no folder at all, the loader says so
+            try:
+                rows = load(*local)
+            except RegistryError as error:
+                problems.extend(error.problems)
+        if problems:
+            raise RegistryError([_named(line, sources) for line in problems])
+        return {cid: (row, _named(str(path), sources)) for cid, (row, path) in rows.items()}
+
+
+def _named(text: str, sources: dict[str, str]) -> str:
+    """`text` with each staged copy's folder named by its `s3://` URI;
+    longest first, so copy `1` is never read inside copy `10`."""
+    for copy, uri in sorted(sources.items(), key=lambda item: -len(item[0])):
+        text = text.replace(copy, uri)
+    return text
+
+
+def _copy_s3_folder(uri: str, copy: Path) -> list[str]:
+    """Copy every object under the `s3://` prefix `uri` (no trailing `/`)
+    into the folder `copy`; the problems that stopped any of it, one line
+    each, or none. A copy with a problem is never served: the caller fails
+    the whole source."""
+    copy.mkdir()
+    lister = default_object_lister()
+    if lister is None:
+        return [f"{uri}: unreadable: an s3:// registry needs the `aws` extra"]
+    try:
+        bucket, prefix = split_s3_prefix(uri)
+        keys = [key for key, _ in lister(bucket, prefix)]
+    except Exception as error:  # noqa: BLE001 - a listing refused, of whatever kind, fails the source
+        return [f"{uri}: unreadable: {_error_name(error)}"]
+    files: list[tuple[str, str]] = []
+    for key in keys:
+        name = key[len(prefix):]
+        if not name:
+            continue  # the prefix's own folder-marker object
+        if "/" in name:
+            # A subfolder, as on disk; the loader refuses it there too.
+            (copy / name.split("/", 1)[0]).mkdir(exist_ok=True)
+            continue
+        files.append((name, key))
+
+    def fetch_one(item: tuple[str, str]) -> str | None:
+        name, key = item
+        try:
+            _ = (copy / name).write_text(read_document(f"s3://{bucket}/{key}"), encoding="utf-8")
+        except Exception as error:  # noqa: BLE001 - one unreadable object fails the source
+            return f"{uri}/{name}: unreadable: {_error_name(error)}"
+        return None
+
+    with ThreadPoolExecutor(max_workers=_S3_READERS) as pool:
+        return [line for line in pool.map(fetch_one, files) if line]
+
+
+def _error_name(error: BaseException) -> str:
+    """The error's type, and an AWS error's code (`AccessDenied`), never its
+    message: a refusal's message names the account and the role."""
+    response = cast("object", getattr(error, "response", None))
+    code: object = None
+    if isinstance(response, dict):
+        detail = cast("dict[str, object]", response).get("Error")
+        if isinstance(detail, dict):
+            code = cast("dict[str, object]", detail).get("Code")
+    return f"{type(error).__name__} {code}" if isinstance(code, str) and code else type(error).__name__
 
 
 def _aliases(row: dict[str, Any]) -> list[str]:

@@ -73,6 +73,7 @@ from typing import Any, Mapping
 
 from .. import calendar_cadence
 from .. import registry_document
+from ..drivers.context import evidence_link, is_s3
 from ..model.entity import Edge, Entity, Provenance
 from ..index.build import now_iso
 from ..model.envelope import AdapterResult, AdapterStatus, ClaimClass
@@ -133,7 +134,9 @@ def fetch(
     kind_name = config.get("kind")
     kind = Kind.from_route(str(kind_name)) if kind_name else None
 
-    if not path or not os.path.isfile(path):
+    # A local registry is checked for before it is read; an `s3://` one can
+    # only be read, and its absence is the same `all` below.
+    if not path or (not is_s3(path) and not os.path.isfile(path)):
         return _failed(config, ("all",))
     if kind is None:
         return _failed(config, ("kind",))
@@ -147,6 +150,8 @@ def fetch(
 
     try:
         raw = registry_document.dig(registry_document.load(path), entries_field)
+    except FileNotFoundError:
+        return _failed(config, ("all",))
     except Exception:
         return _failed(config, ("source",))
 
@@ -168,7 +173,7 @@ def fetch(
             kind=kind,
             id=eid,
             state=state,
-            provenance=Provenance(source=path, as_of=None, evidence=f"file://{path}"),
+            provenance=Provenance(source=path, as_of=None, evidence=evidence_link(path)),
             facets=_facets(entry),
             detail=detail,
         ))

@@ -113,7 +113,7 @@ from ..model.entity import Entity, Provenance
 from ..index.build import now_iso
 from ..model.envelope import AdapterResult, AdapterStatus, ClaimClass
 from ..model.kinds import Kind
-from ..aws import client as _aws_client
+from ..drivers.context import default_object_lister as _default_lister
 from ..drivers.context import default_object_stat as _default_stat
 from ..trading_calendar import TradingDayChecker, default_trading_day_checker
 
@@ -270,38 +270,6 @@ def _state(
     """
     return _freshness(last_modified, cadence_seconds, staleness_factor, now,
                       missing=_NO_STAMP)
-
-
-def _default_lister() -> StoreLister | None:
-    """boto3-backed lister when the optional AWS extra is installed."""
-    try:
-        import boto3  # type: ignore  # pyright: ignore[reportMissingTypeStubs]
-    except ImportError:
-        return None
-
-    def lister(bucket: str, prefix: str) -> list[StoredObject]:
-        client = _aws_client("s3")
-        out: list[StoredObject] = []
-        token: str | None = None
-        while True:
-            kwargs: dict[str, Any] = {"Bucket": bucket, "Prefix": prefix}
-            if token:
-                kwargs["ContinuationToken"] = token
-            page = client.list_objects_v2(**kwargs)
-            for obj in page.get("Contents") or []:
-                key = obj.get("Key") or ""
-                lm = obj.get("LastModified")
-                if hasattr(lm, "isoformat"):
-                    stamp = lm.isoformat()
-                else:
-                    stamp = str(lm) if lm else None
-                out.append((key, stamp))
-            if not page.get("IsTruncated"):
-                break
-            token = page.get("NextContinuationToken")
-        return out
-
-    return lister
 
 
 def _parse_cadence(cadence: Any) -> float | None:

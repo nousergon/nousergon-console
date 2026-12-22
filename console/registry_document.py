@@ -34,13 +34,16 @@ from typing import Any, Mapping
 
 import yaml
 
-from .config_dir import describe_read_error, load_yaml
+from .config_dir import describe_read_error, load_yaml_text
+from .drivers.context import is_s3, read_document
 
 
 def document_errors(path: str) -> list[str]:
     """Why the registry document at `path` cannot be read as `load` reads it;
-    empty when it reads clean or does not exist."""
-    if not os.path.exists(path):
+    empty when it reads clean or does not exist. An `s3://` document is not
+    read here: like a missing file, whether it can be read is a runtime fact,
+    the serving build's FAILED source."""
+    if is_s3(path) or not os.path.exists(path):
         return []
     if not os.path.isfile(path):
         return [f"{path}: is not a registry document"]
@@ -52,10 +55,11 @@ def document_errors(path: str) -> list[str]:
 
 
 def load(path: str) -> Any:
-    """The parsed document. Raises — the caller decides what a source it
-    cannot read renders as, and for both callers that is `FAILED`, never an
-    empty result rendered as a fleet with no artifacts (§5.5)."""
-    return load_yaml(path) or {}
+    """The parsed document at `path`, a local path or an `s3://bucket/key`
+    URI (`drivers.context.read_document`). Raises — the caller decides what a
+    source it cannot read renders as, and for both callers that is `FAILED`,
+    never an empty result rendered as a fleet with no artifacts (§5.5)."""
+    return load_yaml_text(read_document(path), path) or {}
 
 
 def dig(raw: Any, dotted: str | None) -> Any:

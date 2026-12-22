@@ -47,7 +47,7 @@ from .config_dir import (FragmentError, assemble as assemble_fragments, base_lea
                          entries, entry_id, fragment_files, interpolate, load_config_yaml,
                          with_presets)
 from .drivers import KNOWN_DRIVERS, SOURCE_PREFIX as DRIVER_SOURCE_PREFIX, resolve_bindings
-from .drivers.context import defaults as driver_defaults
+from .drivers.context import defaults as driver_defaults, is_s3
 from .index import milestones as milestone_predicates
 from .index import actions as your_actions
 from .index import ticks as tick_lists
@@ -291,11 +291,13 @@ def resolve_local_paths(config: dict[str, object], base: str) -> dict[str, objec
     its config tree reads the files copied with it, not whatever the
     process's working directory holds. Which keys are paths is declared once,
     by their owner (`_local_path_slots`). A `~` path is expanded; an absolute
-    one is kept."""
-    def absolute(path: str) -> str:
-        return os.path.normpath(os.path.join(base, os.path.expanduser(path)))
+    one, or a registry's `s3://` URI, is kept."""
+    for doc, key, _, registry in _local_path_slots(config):
+        def absolute(path: str, registry: bool = registry) -> str:
+            if registry and is_s3(path):
+                return path
+            return os.path.normpath(os.path.join(base, os.path.expanduser(path)))
 
-    for doc, key, _, _ in _local_path_slots(config):
         value, paths = doc[key], _paths_in(doc[key])
         doc[key] = [absolute(p) for p in paths] if isinstance(value, list) else absolute(str(value))
     return config
@@ -512,13 +514,15 @@ def registry_folder_collisions(plan: BuildPlan) -> list[str]:
     """One line per folder that more than one `yaml-directory` source declares,
     or one source lists twice. Each source loads the folder alone and passes,
     and the index would serve every row twice. Folders compare by resolved
-    path, so `./x` and `x` are one folder; this only refuses, so following
+    path (an `s3://` one by its URI), so `./x` and `x` are one folder; this
+    only refuses, so following
     links catches more duplicates. Strict-only, read by `config check` and
     `check-namespace`."""
     owners: dict[str, list[str]] = {}
     for source in yaml_directory_sources(plan):
         for folder in yaml_directory.folders(source.cfg):
-            owners.setdefault(os.path.realpath(folder), []).append(source.name)
+            resolved = folder.rstrip("/") if is_s3(folder) else os.path.realpath(folder)
+            owners.setdefault(resolved, []).append(source.name)
     return [f"registry folder {folder} is declared by more than one registry source: "
             f"{', '.join(names)}" for folder, names in sorted(owners.items()) if len(names) > 1]
 
@@ -1002,13 +1006,16 @@ def _source(name: str, where: str, kind_key: str, kind: object, raw_cfg: object,
         return _refused_source(plan, refused(ConfigError, f"{where}.config", "must be a mapping",
                                              raw_cfg))
     lists = bool(getattr(module, "PATH_LISTS", False))
-    for keys, _ in _declared_paths(kind):
+    for keys, registry in _declared_paths(kind):
         if _path_or_unset(cfg, keys, lists=lists):
             continue
         at = f"{where}.{'.'.join(keys)}"
         if lists:
             return _refused_source(plan, refused(
-                ConfigError, at, "must be a local path or a non-empty list of local paths"))
+                ConfigError, at, "must be a local path or s3:// URI, or a non-empty list of them"))
+        if registry:
+            return _refused_source(plan, refused(
+                ConfigError, at, "must be a local path or s3:// URI (a non-empty string)"))
         return _refused_source(plan, refused(ConfigError, at, "must be a local path (a non-empty string)"))
     if kind == "declared-registry":
         try:

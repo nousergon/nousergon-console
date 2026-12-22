@@ -46,20 +46,6 @@ from ..refusal import describe as describe_refusal
 
 
 @dataclasses.dataclass(frozen=True)
-class Collision:
-    """One identifier declared more than once, with every place it came from."""
-
-    identifier: str
-    scope: str
-    sources: tuple[str, ...]
-
-    def render(self) -> str:
-        return "{} {!r} declared {} times: {}".format(
-            self.scope, self.identifier, len(self.sources), ", ".join(self.sources)
-        )
-
-
-@dataclasses.dataclass(frozen=True)
 class RegistryProblem:
     """One line from the shared component-registry loader, which refused the
     configured registry folders read together (an id or alias declared twice,

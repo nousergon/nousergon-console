@@ -12,6 +12,7 @@ scheduled fleet check publishes:
       "status":    "ok" | "attention" | "error",
       "summary":   "…",
       "cadence_minutes": <int>,
+      "valid_until": "ISO-8601", # optional; past it the record is MISSED
       "deep_link": "…",          # optional
       "findings":  […] }
 
@@ -243,7 +244,10 @@ def _from_envelope(
     deep_link = body.get("deep_link")
     evidence = str(deep_link) if deep_link else f"s3://{bucket}/{key}"
 
-    state = _component_state(status, ran_at, cadence_minutes, staleness_factor, now)
+    valid_until = body.get("valid_until")
+    state = _component_state(
+        status, ran_at, cadence_minutes, staleness_factor, now, valid_until
+    )
 
     component = Entity(
         kind=Kind.COMPONENT,
@@ -264,6 +268,7 @@ def _from_envelope(
             **({"status_as_published": body["status_as_published"]}
                if body.get("status_as_published") else {}),
             "cadence_minutes": cadence_minutes,
+            **({"valid_until": valid_until} if valid_until is not None else {}),
             "findings_count": len(body.get("findings") or []),
             # The rows behind the count (alpha-engine-config-I12535). A check
             # whose findings are its answer — an account registry's one row per
@@ -415,6 +420,7 @@ def _component_state(
     cadence_minutes: Any,
     staleness_factor: float,
     now: datetime,
+    valid_until: Any = None,
 ) -> State:
     """Status first, then staleness. A dying check's last write is almost
     always ``ok`` — ``ran_at`` + ``cadence_minutes`` are what catch it when it
@@ -423,11 +429,23 @@ def _component_state(
     Past its cadence the component is §8.3's **MISSED**: the schedule fired or
     should have and no run started, which is a failure UPSTREAM of the
     component, in its trigger. Not STALLED (nothing reported a start) and not
-    FAILED (it did not stop, it never began)."""
+    FAILED (it did not stop, it never began).
+
+    ``valid_until`` (optional) is the writer's own deadline for the record. It
+    can only make the verdict stricter: past it the record is MISSED even inside
+    ``staleness_factor`` × cadence. A present but unreadable value (not an
+    ISO-8601 time with a zone) is UNREPORTED, never the last status. A record
+    without the field is graded on cadence alone."""
     base = _status_to_state(status)
+    if valid_until is not None:
+        deadline = _aware_time(valid_until)
+        if deadline is None:
+            return State.UNREPORTED
+        if now > deadline:
+            return State.MISSED
     if ran_at is None or cadence_minutes in (None, "", 0):
         # No freshness inputs → cannot compute staleness; return the status
-        # mapping (UNKNOWN if status itself was missing).
+        # mapping.
         return base
     try:
         ts = datetime.fromisoformat(str(ran_at).replace("Z", "+00:00"))
@@ -438,6 +456,17 @@ def _component_state(
     if age > cadence_s * staleness_factor:
         return State.MISSED
     return base
+
+
+def _aware_time(raw: Any) -> datetime | None:
+    """An ISO-8601 time that names its zone, else None (unreadable)."""
+    if not isinstance(raw, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
 
 
 #: The envelope's own status vocabulary — the only targets an alias may name.

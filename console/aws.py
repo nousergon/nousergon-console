@@ -57,7 +57,7 @@ def client(service: str, region: str | None = None) -> Any:
         return existing
     # Imported here, not at module scope: this module is imported by adapters
     # that must remain importable without the AWS extra installed.
-    import boto3  # type: ignore[import-not-found]
+    import boto3  # type: ignore[import-not-found]  # pyright: ignore[reportMissingTypeStubs]
 
     with _LOCK:
         # Re-check under the lock: the supervisor thread rebuilds the index

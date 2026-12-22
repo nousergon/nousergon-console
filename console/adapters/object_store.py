@@ -266,7 +266,7 @@ def _state(
 def _default_lister() -> StoreLister | None:
     """boto3-backed lister when the optional AWS extra is installed."""
     try:
-        import boto3  # type: ignore
+        import boto3  # type: ignore  # pyright: ignore[reportMissingTypeStubs]
     except ImportError:
         return None
 

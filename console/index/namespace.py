@@ -41,6 +41,8 @@ from typing import Any
 
 import yaml
 
+from ..adapters.yaml_directory import folders
+
 
 @dataclasses.dataclass(frozen=True)
 class Collision:
@@ -60,7 +62,7 @@ class DeclaredNamespaceCollision(Exception):
     """Raised by `assert_unique`. Carries every collision, not just the first —
     a build error that reports one of four duplicates gets fixed four times."""
 
-    def __init__(self, collisions: list[Collision]):
+    def __init__(self, collisions: list[Collision]) -> None:
         self.collisions = collisions
         super().__init__(
             "declared namespace is not unique (console-policy.md §3.6):\n  "
@@ -143,12 +145,13 @@ def check(config: dict[str, Any]) -> list[Collision]:
 
     seen: dict[str, list[str]] = {}
     for ordinal, reg in enumerate(_registry_entries(config), start=1):
-        for identifier, source in _rows(
-            reg.get("path"),
-            reg.get("id_field", "component_id"),
-            reg.get("alias_field", "alias_ids"),
-        ):
-            seen.setdefault(identifier, []).append(source)
+        for folder in folders(reg):
+            for identifier, source in _rows(
+                folder,
+                reg.get("id_field", "component_id"),
+                reg.get("alias_field", "alias_ids"),
+            ):
+                seen.setdefault(identifier, []).append(source)
     for identifier, sources in sorted(seen.items()):
         if len(sources) > 1:
             collisions.append(

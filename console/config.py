@@ -612,7 +612,7 @@ def build_index(config: dict[str, Any]) -> Index:
     # so it arrives as configuration and never as a literal here (§2.3).
     index.set_liveness_watcher(console_cfg.get("liveness_watcher"))
     repo_root = console_cfg.get("repo_root") or os.getcwd()
-    registry_paths = [str(r["path"]) for r in registry_entries if r.get("path")]
+    registry_paths = [folder for r in registry_entries for folder in yaml_directory.folders(r)]
     registry_id_field = next(
         (r.get("id_field", "component_id") for r in registry_entries if r.get("path")),
         "component_id",

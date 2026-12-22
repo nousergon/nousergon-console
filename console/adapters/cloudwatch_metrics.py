@@ -500,11 +500,11 @@ def _default_cloudwatch(
     paints a substrate `ABSENT` on a missing dependency.
     """
     try:
-        import boto3  # type: ignore
+        import boto3  # type: ignore  # pyright: ignore[reportMissingTypeStubs]
     except ImportError:
         return None, None
 
-    def _client():
+    def _client() -> Any:  # pyright: ignore[reportExplicitAny]  # an untyped boto3 client
         return _aws_client("cloudwatch", region) if region \
             else _aws_client("cloudwatch")
 

@@ -54,7 +54,7 @@ def read(binding: Binding, context: dict[str, Any]) -> DriverResult:
 def _default_reader(mechanism: str) -> Callable[[str, int], list[str]] | None:
     """Optional AWS readers; descriptors provide every source instance."""
     try:
-        import boto3  # type: ignore[import-not-found]
+        import boto3  # type: ignore[import-not-found]  # pyright: ignore[reportMissingTypeStubs]
     except ImportError:
         return None
     if mechanism in ("lambda_cloudwatch", "cloudwatch"):

@@ -12,7 +12,7 @@ EXAMPLE_REGISTRY = os.path.join(os.path.dirname(__file__), "..", "example", "reg
 
 
 def test_reads_one_component_per_file():
-    result = yaml_directory.fetch({"path": EXAMPLE_REGISTRY, "id_field": "component_id"})
+    result = yaml_directory.fetch({"path": EXAMPLE_REGISTRY})
     assert result.status is AdapterStatus.OK
     ids = {e.id for e in result.entities}
     # comp-gamma (nousergon-console#56) demonstrates a `document-fields`
@@ -23,7 +23,7 @@ def test_reads_one_component_per_file():
 
 
 def test_facets_mapped_from_identity_fields():
-    result = yaml_directory.fetch({"path": EXAMPLE_REGISTRY, "id_field": "component_id"})
+    result = yaml_directory.fetch({"path": EXAMPLE_REGISTRY})
     alpha = next(e for e in result.entities if e.id == "comp-alpha")
     assert alpha.facets.get("substrate") == "lambda"
     assert alpha.facets.get("repo") == "example-repo"
@@ -33,13 +33,13 @@ def test_pipeline_mapped_to_facet(tmp_path: Path) -> None:
     (tmp_path / "c.yaml").write_text(
         "component_id: comp-x\nowner: x\npipeline: weekly-freshness-preflight\n"
     )
-    result = yaml_directory.fetch({"path": str(tmp_path), "id_field": "component_id"})
+    result = yaml_directory.fetch({"path": str(tmp_path)})
     assert result.entities[0].facets["pipeline"] == "weekly-freshness-preflight"
 
 
 def test_missing_pipeline_has_no_facet(tmp_path: Path) -> None:
     (tmp_path / "c.yaml").write_text("component_id: comp-x\nowner: x\n")
-    result = yaml_directory.fetch({"path": str(tmp_path), "id_field": "component_id"})
+    result = yaml_directory.fetch({"path": str(tmp_path)})
     assert "pipeline" not in result.entities[0].facets
 
 
@@ -47,21 +47,22 @@ def test_unknown_pipeline_has_no_facet(tmp_path: Path) -> None:
     (tmp_path / "c.yaml").write_text(
         "component_id: comp-x\nowner: x\npipeline: unknown\n"
     )
-    result = yaml_directory.fetch({"path": str(tmp_path), "id_field": "component_id"})
+    result = yaml_directory.fetch({"path": str(tmp_path)})
     assert "pipeline" not in result.entities[0].facets
 
 
 def test_missing_directory_is_failed_state_not_exception():
-    result = yaml_directory.fetch({"path": "/no/such/dir", "id_field": "component_id"})
+    result = yaml_directory.fetch({"path": "/no/such/dir"})
     assert result.status is AdapterStatus.FAILED
-    assert "all" in result.unavailable
+    assert result.unavailable == ("/no/such/dir: unreadable: FileNotFoundError",)
+    assert result.entities == ()
 
 
 def test_declared_lifecycle_renders_the_declared_state(tmp_path):
     (tmp_path / "old.yaml").write_text(
         "component_id: comp-old\nlifecycle: retired\nowner: x\n"
     )
-    result = yaml_directory.fetch({"path": str(tmp_path), "id_field": "component_id"})
+    result = yaml_directory.fetch({"path": str(tmp_path)})
     ent = result.entities[0]
     # §8.3: DISABLED/DEPRECATED/RETIRED are DECLARED in the registry and
     # nothing else may produce them. ABSENT is a different finding entirely —
@@ -73,7 +74,7 @@ def test_registry_row_is_declared_not_measured(tmp_path):
     # A registry declaration has no telemetry: state is UNKNOWN, as_of is None
     # (declared absence, §2.3), never a guessed freshness.
     (tmp_path / "c.yaml").write_text("component_id: comp-x\nlifecycle: in-service\n")
-    result = yaml_directory.fetch({"path": str(tmp_path), "id_field": "component_id"})
+    result = yaml_directory.fetch({"path": str(tmp_path)})
     ent = result.entities[0]
     # An in-service row with no observation is UNREPORTED — "registered, in
     # service, emitting nothing", which IS the transparency-gap count. It is
@@ -111,7 +112,7 @@ _FRIDAY_RUN = datetime(2026, 8, 14, 21, 0, tzinfo=timezone.utc)
 def _fetch_one(tmp_path, body: str, **kwargs):
     (tmp_path / "c.yaml").write_text(body)
     result = yaml_directory.fetch(
-        {"path": str(tmp_path), "id_field": "component_id"}, **kwargs
+        {"path": str(tmp_path)}, **kwargs
     )
     return result.entities[0]
 
@@ -265,7 +266,7 @@ def test_an_alias_mints_its_own_declaration_carrying_alias_of(tmp_path):
         "component_id: comp-parent\nlifecycle: in-service\n"
         "owner: brian\nalias_ids: [comp-alias-one, comp-alias-two]\n"
     )
-    result = yaml_directory.fetch({"path": str(tmp_path), "id_field": "component_id"})
+    result = yaml_directory.fetch({"path": str(tmp_path)})
     ids = {e.id for e in result.entities}
     assert ids == {"comp-parent", "comp-alias-one", "comp-alias-two"}
     alias = next(e for e in result.entities if e.id == "comp-alias-one")
@@ -280,7 +281,7 @@ def test_an_alias_carries_an_alias_of_edge_to_its_parent(tmp_path):
     (tmp_path / "c.yaml").write_text(
         "component_id: comp-parent\nlifecycle: in-service\nalias_ids: [comp-alias]\n"
     )
-    result = yaml_directory.fetch({"path": str(tmp_path), "id_field": "component_id"})
+    result = yaml_directory.fetch({"path": str(tmp_path)})
     assert any(
         e.source == "comp-alias" and e.rel == "alias-of" and e.target == "comp-parent"
         for e in result.edges
@@ -289,7 +290,7 @@ def test_an_alias_carries_an_alias_of_edge_to_its_parent(tmp_path):
 
 def test_a_row_with_no_alias_ids_mints_no_extra_entity(tmp_path):
     (tmp_path / "c.yaml").write_text("component_id: comp-solo\nlifecycle: in-service\n")
-    result = yaml_directory.fetch({"path": str(tmp_path), "id_field": "component_id"})
+    result = yaml_directory.fetch({"path": str(tmp_path)})
     assert {e.id for e in result.entities} == {"comp-solo"}
 
 
@@ -297,17 +298,7 @@ def test_a_single_string_alias_is_accepted_alongside_a_list(tmp_path):
     (tmp_path / "c.yaml").write_text(
         "component_id: comp-parent\nlifecycle: in-service\nalias_ids: comp-alias\n"
     )
-    result = yaml_directory.fetch({"path": str(tmp_path), "id_field": "component_id"})
-    assert {e.id for e in result.entities} == {"comp-parent", "comp-alias"}
-
-
-def test_a_custom_alias_field_is_honoured(tmp_path):
-    (tmp_path / "c.yaml").write_text(
-        "component_id: comp-parent\nlifecycle: in-service\nother_names: [comp-alias]\n"
-    )
-    result = yaml_directory.fetch(
-        {"path": str(tmp_path), "id_field": "component_id", "alias_field": "other_names"}
-    )
+    result = yaml_directory.fetch({"path": str(tmp_path)})
     assert {e.id for e in result.entities} == {"comp-parent", "comp-alias"}
 
 
@@ -323,3 +314,75 @@ def test_a_genuine_weekday_miss_is_still_caught(tmp_path):
         _silent_since(ent, _SUNDAY - timedelta(days=14)), now=_SUNDAY
     )
     assert placed.state is State.MISSED
+
+
+# ------------------ several folders, one loader (nousergon-lib) ---------------
+#
+# A registry may span folders (a fleet-wide one beside a product's own). They
+# are read together by `nousergon_lib.component_registry.load`, so a component
+# declared in both is refused rather than one row silently shadowing the
+# other, and a refused registry serves no rows at all.
+
+
+def _two_folders(tmp_path: Path) -> tuple[Path, Path]:
+    fleet, product = tmp_path / "fleet", tmp_path / "product"
+    fleet.mkdir()
+    product.mkdir()
+    (fleet / "comp-north.yaml").write_text(
+        "component_id: comp-north\nlifecycle: in-service\nalias_ids: [comp-north-old]\n"
+    )
+    (product / "comp-south.yaml").write_text(
+        "component_id: comp-south\nlifecycle: retired\n"
+    )
+    return fleet, product
+
+
+def test_component_in_two_folders_fails_the_source_naming_it_and_serves_no_rows(tmp_path):
+    fleet, product = _two_folders(tmp_path)
+    (product / "comp-north.yaml").write_text("component_id: comp-north\n")
+    result = yaml_directory.fetch({"path": [str(fleet), str(product)]})
+    assert result.status is AdapterStatus.FAILED
+    assert result.unavailable == (
+        f"{product / 'comp-north.yaml'}: its component_id or an alias is also "
+        f"declared by {fleet / 'comp-north.yaml'}",
+    )
+    assert result.entities == () and result.edges == () and result.descriptors == ()
+
+
+def test_stray_non_yaml_file_fails_the_source(tmp_path):
+    fleet, product = _two_folders(tmp_path)
+    (product / "README.md").write_text("notes\n")
+    result = yaml_directory.fetch({"path": [str(fleet), str(product)]})
+    assert result.status is AdapterStatus.FAILED
+    assert result.unavailable == (f"{product / 'README.md'}: not a component file",)
+    assert result.entities == ()
+
+
+def test_valid_pair_of_folders_serves_every_row(tmp_path):
+    fleet, product = _two_folders(tmp_path)
+    result = yaml_directory.fetch({"path": [str(fleet), str(product)]})
+    assert result.status is AdapterStatus.OK
+    states = {e.id: e.state for e in result.entities}
+    assert states == {
+        "comp-north": State.UNREPORTED,
+        "comp-north-old": State.UNREPORTED,
+        "comp-south": State.RETIRED,
+    }
+    assert {d.component_id for d in result.descriptors} == {"comp-north", "comp-south"}
+
+
+def test_failed_registry_source_leaves_the_rest_of_the_index_built(tmp_path):
+    fleet, product = _two_folders(tmp_path)
+    intact = tmp_path / "intact"
+    intact.mkdir()
+    (intact / "comp-east.yaml").write_text("component_id: comp-east\n")
+    (product / "comp-north.yaml").write_text("component_id: comp-north\n")
+    from console.config import build_index
+
+    index = build_index({"registries": [
+        {"name": "broken", "adapter": "yaml-directory", "path": [str(fleet), str(product)]},
+        {"name": "intact", "adapter": "yaml-directory", "path": str(intact)},
+    ]})
+    assert index.broken_registries() == ["broken"]
+    assert index.entity("comp-east") is not None
+    assert index.entity("comp-south") is None

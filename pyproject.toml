@@ -15,6 +15,12 @@ dependencies = [
     # markdown.py) with raw HTML off — CommonMark-compliant, GFM tables built
     # in, pure Python, one dependency (`mdurl`).
     "markdown-it-py>=3.0,<5",
+    # The one loader for component registries (`yaml-directory` reads through
+    # it): every rule about which files a registry folder may hold and which
+    # ids may repeat lives there, not here. Hash-pinned so the archive cannot
+    # change under the pin.
+    # TODO(nousergon-lib#691): the first release that contains it.
+    "nousergon-lib @ https://github.com/nousergon/nousergon-lib/archive/21801a618cb033de5903573676ec7568ebd98560.tar.gz#sha256=a9b01cce2301d412287758c63ceaa419bc6d47223ac7650c2d4a30a83b3819c4",
 ]
 
 [project.optional-dependencies]

@@ -31,8 +31,10 @@ import pytest
 import yaml
 from nousergon_lib import fleet_check_result, host_deploy, host_release
 
+from console import host_units
 from tests.systemd.test_handoff import (
-    DROP_INS, LEGACY, LEGACY_UNIT, NOBODY_GROUP, PORT, ROOT, SERVE, TIMER, UNITS, eventually, reset, sh, state,
+    DEPLOY, DROP_INS, HANDOFF, LEGACY, LEGACY_UNIT, NOBODY_GROUP, PORT, ROOT, SERVE, TIMER, UNITS, eventually, reset,
+    sh, state,
 )
 
 pytestmark = pytest.mark.skipif(
@@ -148,6 +150,13 @@ class Host:
         report = json.loads(sh(str(release / "venv/bin/nousergon-console"), "probe", "--config-dir",
                                str(release / "config/config.d"), "--release-config", str(release / "config/config.yaml")))
         assert report["pid"] == int(sh("systemctl", "show", SERVE, "--property=MainPID", "--value"))
+        # What the dashboard box's admission reads: each unit's loaded caps are its own file's, finite
+        # and reloaded, so the box admits it with no budget drop-in.
+        for unit, key in ((SERVE, "serve"), (HANDOFF, "handoff"), (DEPLOY, "deploy")):
+            shown = dict(line.split("=", 1) for line in sh(
+                "systemctl", "show", unit, "--property=MemoryHigh,MemoryMax,NeedDaemonReload").splitlines())
+            high, maximum = (int(size[:-1]) * 1024**2 for size in host_units.CAPS[key])
+            assert shown == {"MemoryHigh": str(high), "MemoryMax": str(maximum), "NeedDaemonReload": "no"}, unit
 
 
 @pytest.fixture

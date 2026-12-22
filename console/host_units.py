@@ -20,6 +20,12 @@ and sockets. The worker pulls it in with `Requires=` and `After=`:
 
 The handoff and the worker's `Conflicts=`/`After=`/`Requires=` on it leave in a release made after
 the legacy unit file is deleted and systemd reloaded (row C-4), with its own injected-failure test.
+
+Every service unit carries its own finite `MemoryHigh=`/`MemoryMax=` (`CAPS`). The dashboard box
+admits a unit from another repository on the cap in its own unit file and refuses one without
+it, and its budget renders no drop-in for these units, so the unit file is where the cap is set.
+The worker also carries the rest of what the box's generated drop-in gave the legacy unit
+(`DROP_IN_CARRIED`), so the cutover loosens nothing.
 """
 
 from __future__ import annotations
@@ -40,6 +46,23 @@ UNIT_DIR = "/etc/systemd/system"
 #: Time a deploy run may need beyond waiting for the lock and the two health windows: the fetch,
 #: a venv built from the lock, the render and the qualification.
 BUILD_SECONDS = 1800
+#: (MemoryHigh, MemoryMax) per unit. The worker's are the legacy unit's measured caps (2026-12-20,
+#: alpha-engine-config-I7291: memory.peak 399 MiB over 120.5 days, max at 2.4x and high at 70%); the
+#: dashboard budget's declared-mode row for it refuses any MemoryMax but 950M. The deploy run's
+#: peak, measured off the box on this release's host lock: pip installing it 161 MiB RSS and the
+#: deployer around it under 60 MiB, so about 2.3x. The handoff only runs systemctl, 13 MiB.
+CAPS = {"serve": ("670M", "950M"), "deploy": ("384M", "512M"), "handoff": ("32M", "48M")}
+#: What the box's generated drop-in (`99-resource-limits.conf`) set on the legacy unit beyond its
+#: caps and its own unit file. No drop-in is rendered for the worker, so it carries them itself.
+DROP_IN_CARRIED = (
+    "MemoryAccounting=yes\nOOMPolicy=stop\n"
+    "ProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectControlGroups=yes\nRestrictSUIDSGID=yes\n"
+)
+
+
+def _caps(unit: str) -> str:
+    high, maximum = CAPS[unit]
+    return f"MemoryHigh={high}\nMemoryMax={maximum}\n"
 
 
 def _aws_region(config: Path) -> str:
@@ -74,7 +97,9 @@ def units(config: Path) -> dict[str, str]:
             "Wants=network-online.target\n"
             # Both bind the console's port: starting the worker stops the legacy unit first.
             f"After=network-online.target {LEGACY} {HANDOFF}\n"
-            f"Requires={HANDOFF}\nConflicts={LEGACY}\n\n"
+            f"Requires={HANDOFF}\nConflicts={LEGACY}\n"
+            # The drop-in's restart bound: five failed starts in five minutes stop the loop.
+            "StartLimitIntervalSec=300\nStartLimitBurst=5\n\n"
             f"[Service]\nType=simple\nUser={block.user}\nGroup={block.group}\n"
             f"WorkingDirectory={current}/config\n"
             f"Environment=AWS_REGION={_aws_region(config)}\n"
@@ -85,9 +110,9 @@ def units(config: Path) -> dict[str, str]:
             "Restart=always\nRestartSec=5\n"
             # shared-application-host-policy.md T0-6 / T1-1 / T1-2
             "NoNewPrivileges=yes\nPrivateTmp=yes\nProtectSystem=full\nProtectHome=read-only\n"
+            + DROP_IN_CARRIED + _caps("serve") +
             # $CACHE_DIRECTORY, the legacy unit's too: the last-good index and finished Step
-            # Functions answers survive the switch (console/index/warm_start.py). Memory limits
-            # stay in the box budget's drop-in.
+            # Functions answers survive the switch (console/index/warm_start.py).
             "CacheDirectory=nousergon-console\n\n"
             "[Install]\nWantedBy=multi-user.target\n"
         ),
@@ -99,6 +124,7 @@ def units(config: Path) -> dict[str, str]:
             f"ExecStart=/usr/bin/systemctl disable --no-reload {LEGACY}\n"
             f"ExecStopPost=-/usr/bin/systemctl enable --no-reload {LEGACY}\n"
             f"ExecStopPost=-/usr/bin/systemctl start --no-block {LEGACY}\n"
+            + _caps("handoff")
         ),
         deploy: (
             "[Unit]\nDescription=Reconcile nousergon-console with its configuration repository\n"
@@ -111,9 +137,13 @@ def units(config: Path) -> dict[str, str]:
             f"CacheDirectory={block.product}-deploy\nEnvironment=HOME=/var/cache/{block.product}-deploy\n"
             "NoNewPrivileges=yes\nPrivateTmp=yes\nProtectSystem=strict\nProtectHome=read-only\n"
             f"ReadWritePaths={block.root} {UNIT_DIR}\n"
+            + _caps("deploy")
         ),
         timer: (
-            "[Unit]\nDescription=Reconcile nousergon-console on a schedule\n\n"
+            "[Unit]\nDescription=Reconcile nousergon-console on a schedule\n"
+            # The dashboard box's watchdog reads this (its generate-box-manifest.py): no trigger for
+            # twice the longest gap between runs, one run's timeout plus the 5 min and 30 s below.
+            f"X-DeadManStaleness={2 * (timeout + 330)}s\n\n"
             # OnUnitInactiveSec counts from the last run's end, so runs never stack.
             "[Timer]\nOnBootSec=2min\nOnUnitInactiveSec=5min\nRandomizedDelaySec=30\n\n"
             "[Install]\nWantedBy=timers.target\n"

@@ -9,7 +9,7 @@ config:
   key_pattern: "^ops/operator-asks/first-try\\.json$"
   as_of_field: generated_utc
   cadence: 1d
-  question: Of the operator asks Brian ran, how many worked on the first run?
+  question: Of the asks the operator ran, how many worked on the first run?
   id_template: "operator-first-try:overall"
   facets:
     pane: {value: operator-first-try}

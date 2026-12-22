@@ -6,7 +6,7 @@ config:
   bucket: ${research_bucket}
   prefix: ops/daily-summaries/
   kind: run
-  question: Each ledger day, how many merges fell on each red line, what share needed Brian, and who merged them?
+  question: Each ledger day, how many merges fell on each red line, what share needed the operator, and who merged them?
   key_pattern: "^ops/daily-summaries/merged-index\\.json$"
   records_path: days
   id_template: "merges-day:{date}"
@@ -28,7 +28,7 @@ config:
     rl3_safety_guard: {path: by_red_line.RL3, render: count, unit: PRs, baseline: none}
     rl4_data_delete: {path: by_red_line.RL4, render: count, unit: PRs, baseline: none}
     rl5_red_line: {path: by_red_line.RL5, render: count, unit: PRs, baseline: none}
-    brian_other: {path: by_red_line.other, render: count, unit: PRs, baseline: none}
+    operator_other: {path: by_red_line.other, render: count, unit: PRs, baseline: none}
     auto: {path: by_red_line.none, render: count, unit: PRs, baseline: none}
     unclassified: {path: by_red_line.unclassified, render: count, unit: PRs, baseline: none}
     human_required_pct: {path: human_required_pct, render: value, unit: "%", baseline: none}

@@ -6,7 +6,7 @@ config:
   bucket: ${research_bucket}
   prefix: ops/checks/console_review/
   kind: signal
-  question: What should Brian know about the system this morning, what fixes each item, what must he do, and is the evening sweep taking it?
+  question: What should the operator know about the system this morning, what fixes each item, what must they do, and is the evening sweep taking it?
   key_pattern: "^ops/checks/console_review/latest-review\\.json$"
   records_path: items
   id_template: "console-review:{rank}"

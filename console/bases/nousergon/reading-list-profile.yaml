@@ -6,7 +6,7 @@ config:
   bucket: ${research_bucket}
   prefix: ops/reading-list/
   kind: run
-  question: What is the reading list for, in Brian's words?
+  question: What is the reading list for?
   key_pattern: "^ops/reading-list/index\\.json$"
   records_path: profile
   id_template: "reading-list:objective"

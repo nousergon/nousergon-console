@@ -10,7 +10,7 @@ pages:
         url: https://github.com/nousergon/alpha-engine-config/issues/11792
     sections:
       - type: table
-        title: "Can this page be trusted? (stale = data over 2 days old; reconciliation fails on a gap over the larger of $1 and 2%)"
+        title: "Can this page be trusted? (stale = data over 2 days old; reconciliation fails on a gap over the larger of ${cost_reconcile_floor} and ${cost_reconcile_share})"
         plain: true
         empty: "No health line yet: the cost ledger has not published ops/checks/cost_ledger/health.json"
         select: {kind: run, facets: {pane: cost, meter: ledger-health}}

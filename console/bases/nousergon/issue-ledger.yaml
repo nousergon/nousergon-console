@@ -73,9 +73,9 @@ config:
     unclaimed: {path: unclaimed, render: count, unit: items, baseline: none}
     unclaimed_sweep: {path: unclaimed_sweep, render: count, unit: items, baseline: none}
     unclaimed_request: {path: unclaimed_request, render: count, unit: items, baseline: none}
-    waiting_on_brian: {path: waiting_on_brian, render: count, unit: items, baseline: none}
-    waiting_on_brian_sweep: {path: waiting_on_brian_sweep, render: count, unit: items, baseline: none}
-    waiting_on_brian_request: {path: waiting_on_brian_request, render: count, unit: items, baseline: none}
+    waiting_on_operator: {path: "waiting_on_${operator_key}", render: count, unit: items, baseline: none}
+    waiting_on_operator_sweep: {path: "waiting_on_${operator_key}_sweep", render: count, unit: items, baseline: none}
+    waiting_on_operator_request: {path: "waiting_on_${operator_key}_request", render: count, unit: items, baseline: none}
     dropped: {path: dropped, render: count, unit: items, baseline: none}
     dropped_sweep: {path: dropped_sweep, render: count, unit: items, baseline: none}
     dropped_request: {path: dropped_request, render: count, unit: items, baseline: none}

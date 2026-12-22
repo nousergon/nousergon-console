@@ -6,7 +6,7 @@ config:
   bucket: ${research_bucket}
   prefix: ops/console/thread-feed/
   kind: run
-  question: Which project threads are waiting on Brian, for what, and since when?
+  question: Which project threads are waiting on the operator, for what, and since when?
   key_pattern: "^ops/console/thread-feed/index\\.json$"
   records_path: asks
   id_template: "thread-feed:ask:{thread}"

@@ -6,7 +6,7 @@ config:
   bucket: ${research_bucket}
   prefix: ops/daily-summaries/
   kind: run
-  question: Across every day the merged-PR ledger has, how many merges fell on each red line, what share needed Brian, and were any red lines merged by an agent?
+  question: Across every day the merged-PR ledger has, how many merges fell on each red line, what share needed the operator, and were any red lines merged by an agent?
   key_pattern: "^ops/daily-summaries/merged-index\\.json$"
   id_template: "merges:summary"
   label_template: "Merged-PR classification, all days"
@@ -27,7 +27,7 @@ config:
     rl3_safety_guard: {path: by_red_line.RL3, render: count, unit: PRs, baseline: none, of: prs_merged}
     rl4_data_delete: {path: by_red_line.RL4, render: count, unit: PRs, baseline: none, of: prs_merged}
     rl5_red_line: {path: by_red_line.RL5, render: count, unit: PRs, baseline: none, of: prs_merged}
-    brian_other: {path: by_red_line.other, render: count, unit: PRs, baseline: none, of: prs_merged}
+    operator_other: {path: by_red_line.other, render: count, unit: PRs, baseline: none, of: prs_merged}
     auto: {path: by_red_line.none, render: count, unit: PRs, baseline: none, of: prs_merged}
     unclassified: {path: by_red_line.unclassified, render: count, unit: PRs, baseline: none, of: prs_merged}
     human_required_pct: {path: human_required_pct, render: value, unit: "%", baseline: none}

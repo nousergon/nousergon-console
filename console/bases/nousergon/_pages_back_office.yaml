@@ -113,7 +113,7 @@ pages:
       - type: text
         title: What this page is
         body: >-
-          Paper-account reconciliation exceptions await human review here (no automatic adjustments); filter with `?tenant=<id>`, review items before their three-trading-day expiry, and note that cash differences up to 5 cents are rounded, over 5 cents through $1 require review, and over $1 page.
+          Paper-account reconciliation exceptions await human review here (no automatic adjustments); filter with `?tenant=<id>`, review items before their three-trading-day expiry, and note that cash differences up to ${paper_break_round_limit} are rounded, over ${paper_break_round_limit} through ${paper_break_page_limit} require review, and over ${paper_break_page_limit} page.
       - type: tiles
         title: Queue (all tenants)
         empty: "No data yet: crucible/trader/exception_scores/current.json is first filed by the trader.reconcile run after crucible-trader-PR84 is pinned"

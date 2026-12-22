@@ -1,8 +1,8 @@
 pages:
   fleet-red-lines:
-    title: "Red lines: what waits for Brian"
+    title: "Red lines: what waits for the operator"
     section: operating model
-    question: Which changes may agents merge on their own, which five kinds wait for Brian, how did the fleet's merges fall against that rule day by day, did the commands handed to Brian work the first time, and how much of the policy library is verifiably met?
+    question: Which changes may agents merge on their own, which five kinds wait for the operator, how did the fleet's merges fall against that rule day by day, did the commands handed to the operator work the first time, and how much of the policy library is verifiably met?
     range: 30d
     links:
       - title: "Back: how it runs, one night end to end"
@@ -13,15 +13,15 @@ pages:
         url: https://github.com/nousergon/alpha-engine-config/actions/workflows/merged-ledger.yml
       - title: Every merged PR with its red line, title and why (operator view)
         url: /page/merges
-      - title: "Red line 1, Brian alone merges: IAM, trust or secret changes that WIDEN access"
+      - title: "Red line 1, the operator alone merges: IAM, trust or secret changes that WIDEN access"
         url: https://github.com/nousergon/nous-ergon-ops/blob/main/policies/change-control-policy.md
-      - title: "Red line 2, Brian alone merges: trading risk limits or sizing (position size, risk caps, kill switch, conviction gate, order routing)"
+      - title: "Red line 2, the operator alone merges: trading risk limits or sizing (position size, risk caps, kill switch, conviction gate, order routing)"
         url: https://github.com/nousergon/nous-ergon-ops/blob/main/policies/change-control-policy.md
-      - title: "Red line 3, Brian alone merges: changes that WEAKEN a safety guard (DLP/egress, agent-harness guard loosening, gitleaks allowlist widening, merge-rule or branch-protection loosening, permission widening)"
+      - title: "Red line 3, the operator alone merges: changes that WEAKEN a safety guard (DLP/egress, agent-harness guard loosening, gitleaks allowlist widening, merge-rule or branch-protection loosening, permission widening)"
         url: https://github.com/nousergon/nous-ergon-ops/blob/main/policies/change-control-policy.md
-      - title: "Red line 4, Brian alone merges: irreversible production data deletes or restatements"
+      - title: "Red line 4, the operator alone merges: irreversible production data deletes or restatements"
         url: https://github.com/nousergon/nous-ergon-ops/blob/main/policies/change-control-policy.md
-      - title: "Red line 5, Brian alone merges: budget or spend increases, or a new paid service"
+      - title: "Red line 5, the operator alone merges: budget or spend increases, or a new paid service"
         url: https://github.com/nousergon/nous-ergon-ops/blob/main/policies/change-control-policy.md
       - title: The policy library (generated index)
         url: https://github.com/nousergon/nous-ergon-ops/blob/main/policies/README.md
@@ -31,7 +31,7 @@ pages:
       - type: text
         title: The rule
         body: |
-          A PR merges on green unless it is on one of five red lines, which wait for Brian's merge:
+          A PR merges on green unless it is on one of five red lines, which wait for the operator's merge:
 
           1. **Access:** trust policies, secrets or keys, production writes or deletes (read-only and staging grants are not).
           2. **Trading risk:** sizing, risk caps, kill switch, conviction gate, order routing.
@@ -45,14 +45,14 @@ pages:
         empty: "No data yet: the merged-PR index has not been published"
         tiles:
           - {label: PRs merged, field: prs_merged, select: {kind: run, facets: {record: merges-summary}}, also: [first_day, last_day]}
-          - {label: "Needed Brian (% of classified)", field: human_required_pct, select: {kind: run, facets: {record: merges-summary}}, also: [{field: human_required_unknown, label: unclassified}]}
+          - {label: "Needed the operator (% of classified)", field: human_required_pct, select: {kind: run, facets: {record: merges-summary}}, also: [{field: human_required_unknown, label: unclassified}]}
           - {label: "Merged on green, no red line", field: auto, select: {kind: run, facets: {record: merges-summary}}}
           - {label: "Red line 1, access", field: rl1_access, select: {kind: run, facets: {record: merges-summary}}}
           - {label: "Red line 2, trading risk", field: rl2_trading_risk, select: {kind: run, facets: {record: merges-summary}}}
           - {label: "Red line 3, safety guard", field: rl3_safety_guard, select: {kind: run, facets: {record: merges-summary}}}
           - {label: "Red line 4, data delete", field: rl4_data_delete, select: {kind: run, facets: {record: merges-summary}}}
           - {label: "Red line 5, spend", field: rl5_red_line, select: {kind: run, facets: {record: merges-summary}}}
-          - {label: "Brian asked, no red line named", field: brian_other, select: {kind: run, facets: {record: merges-summary}}}
+          - {label: "Operator asked, no red line named", field: operator_other, select: {kind: run, facets: {record: merges-summary}}}
           - {label: "No class declared", field: unclassified, select: {kind: run, facets: {record: merges-summary}}}
           - {label: "Red-line PR merged by an agent or bot", field: breaches, select: {kind: run, facets: {record: merges-summary}}}
           - {label: "Merged by an agent", field: merged_agent, select: {kind: run, facets: {record: merges-summary}}, also: [{field: merged_bot, label: bot}, {field: merged_human, label: human}, {field: merger_unknown, label: unknown}]}
@@ -60,15 +60,15 @@ pages:
         title: "Per ledger day, newest first (each day is the 24h ending 12:00Z)"
         empty: "No data yet: no ledger day indexed inside the range"
         select: {kind: run, facets: {record: merged-day}}
-        fields: [day, prs_merged, human_required_pct, human_required, auto, rl1_access, rl2_trading_risk, rl3_safety_guard, rl4_data_delete, rl5_red_line, brian_other, unclassified, breaches, merged_agent, merged_bot, merged_human, merger_unknown]
+        fields: [day, prs_merged, human_required_pct, human_required, auto, rl1_access, rl2_trading_risk, rl3_safety_guard, rl4_data_delete, rl5_red_line, operator_other, unclassified, breaches, merged_agent, merged_bot, merged_human, merger_unknown]
         sort: -day
         limit: 60
       - type: text
         title: Reading who merged
         body: |
-          One shared account carries Brian's and agents' merges, so a merge counts as agent, bot or human only on positive evidence and otherwise as unknown; a red-line PR merged by an agent or bot is a breach.
+          One shared account carries the operator's and agents' merges, so a merge counts as agent, bot or human only on positive evidence and otherwise as unknown; a red-line PR merged by an agent or bot is a breach.
       - type: tiles
-        title: "Commands handed to Brian: worked on the first run (target 100%)"
+        title: "Commands handed to the operator: worked on the first run (target 100%)"
         empty: "No data yet: first-try.json has not been published"
         tiles:
           - {label: First-try rate, field: rate, select: {kind: signal, facets: {pane: operator-first-try, table: overall}}}
@@ -76,7 +76,7 @@ pages:
           - {label: Missed, field: misses, select: {kind: signal, facets: {pane: operator-first-try, table: overall}}}
           - {label: Not run yet, field: not_run, select: {kind: signal, facets: {pane: operator-first-try, table: overall}}}
       - type: table
-        title: "Each command handed to Brian, newest first (outcome: first_try_ok, miss or not_run)"
+        title: "Each command handed to the operator, newest first (outcome: first_try_ok, miss or not_run)"
         empty: "No data yet: no command has been scored"
         select: {kind: signal, facets: {pane: operator-first-try, table: ask}}
         fields: [built_utc, id, outcome, attempts, eventually_ok, thread, family]

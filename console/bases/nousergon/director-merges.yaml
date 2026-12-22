@@ -7,7 +7,7 @@ config:
   keep_days: 30
   prefix: ops/daily-summaries/
   kind: run
-  question: Which PRs merged across the fleet, who merged them (human, agent, bot or unknown), which red line each declared, and did it need Brian?
+  question: Which PRs merged across the fleet, who merged them (human, agent, bot or unknown), which red line each declared, and did it need the operator?
   key_pattern: "^ops/daily-summaries/merged-index\\.json$"
   records_path: prs
   id_template: "merge:{repo_name}-PR{number}"

@@ -6,7 +6,7 @@ config:
   bucket: ${research_bucket}
   prefix: ops/reading-list/watch/
   kind: run
-  question: Which five courses, videos and podcasts should Brian work through this week, and why each one?
+  question: Which five courses, videos and podcasts should the operator work through this week, and why each one?
   key_pattern: "^ops/reading-list/watch/index\\.json$"
   records_path: current
   id_template: "watch:week:{rank}"

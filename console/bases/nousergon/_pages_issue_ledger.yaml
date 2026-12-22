@@ -69,7 +69,7 @@ pages:
         tiles:
           - {label: Being worked now, field: active, select: {kind: signal, facets: {pane: issue-ledger, table: total}}, also: [{field: active_sweep, label: sweep}, {field: active_request, label: requests}]}
           - {label: Queued, field: queued, select: {kind: signal, facets: {pane: issue-ledger, table: total}}, also: [{field: queued_sweep, label: sweep}, {field: queued_request, label: requests}]}
-          - {label: Waiting on Brian, field: waiting_on_brian, select: {kind: signal, facets: {pane: issue-ledger, table: total}}, also: [{field: waiting_on_brian_sweep, label: sweep}, {field: waiting_on_brian_request, label: requests}]}
+          - {label: Waiting on the operator, field: waiting_on_operator, select: {kind: signal, facets: {pane: issue-ledger, table: total}}, also: [{field: waiting_on_operator_sweep, label: sweep}, {field: waiting_on_operator_request, label: requests}]}
           - {label: "Alarms (stuck, stale, dropped?, unclaimed, no action)", field: alarms, select: {kind: signal, facets: {pane: issue-ledger, table: total}}, also: [{field: alarms_sweep, label: sweep}, {field: alarms_request, label: requests}]}
           - {label: "Dropped? (a request with no heartbeat for 24h; on /actions)", field: dropped, select: {kind: signal, facets: {pane: issue-ledger, table: total}}}
           - {label: "Answered in 24h (a reply, no work; candidates not yet decided)", field: answered_24h, select: {kind: signal, facets: {pane: issue-ledger, table: total}}, also: [{field: candidates, label: candidates}]}

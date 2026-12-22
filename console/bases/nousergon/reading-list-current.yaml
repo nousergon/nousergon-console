@@ -6,7 +6,7 @@ config:
   bucket: ${research_bucket}
   prefix: ops/reading-list/
   kind: run
-  question: What should Brian read this week, and why each one?
+  question: What should the operator read this week, and why each one?
   key_pattern: "^ops/reading-list/index\\.json$"
   records_path: current
   id_template: "reading:week:{rank}"

@@ -6,7 +6,7 @@ config:
   bucket: ${research_bucket}
   prefix: data_collection/runs/report.daily/
   kind: run
-  question: What did each data-collection daily update tell Brian, and where is the full update?
+  question: What did each data-collection daily update tell the operator, and where is the full update?
   key_pattern: "^data_collection/runs/report\\.daily/(?P<trading_day>\\d{4}-\\d{2}-\\d{2})/(?P<calendar_date>\\d{4}-\\d{2}-\\d{2})/history_row\\.json$"
   id_template: "data-collection:report.daily@{calendar_date}"
   job_label: Data-collection daily update

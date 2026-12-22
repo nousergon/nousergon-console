@@ -32,7 +32,7 @@ config:
     carried: {path: carried, render: count, unit: items, baseline: none}
     dropped: {path: dropped, render: count, unit: items, baseline: none}
     untouched_hours_longest: {path: untouched_hours_longest, render: count, unit: hours, baseline: none}
-    brian_touches: {path: brian_touches, render: count, unit: times, baseline: none}
+    operator_touches: {path: "${operator_key}_touches", render: count, unit: times, baseline: none}
     claude_nights: {path: claude_nights, render: count, unit: nights, baseline: none}
     codex_nights: {path: codex_nights, render: count, unit: nights, baseline: none}
     claude_usage_pct_of_line_avg: {path: claude_usage_pct_of_line_avg, render: value, unit: pct, baseline: none}
@@ -71,7 +71,7 @@ config:
     closed: {path: closed, render: count, unit: items, baseline: none}
     planned_n: {path: planned_n, render: count, unit: items, baseline: none}
     review_notes: {path: review_notes, render: count, unit: items, baseline: none}
-    brian_touches_total: {path: brian_touches_total, render: count, unit: items, baseline: none}
+    operator_touches_total: {path: "${operator_key}_touches_total", render: count, unit: items, baseline: none}
     open_issues: {path: open_issues, render: count, unit: items, baseline: none}
     open_prs: {path: open_prs, render: count, unit: prs, baseline: none}
     open_prs_start: {path: open_prs_start, render: count, unit: prs, baseline: none}

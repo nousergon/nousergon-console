@@ -6,7 +6,7 @@ config:
   bucket: ${research_bucket}
   prefix: ops/console/thread-feed/
   kind: run
-  question: How many project threads have reported, how many are waiting on Brian, and how many have gone quiet?
+  question: How many project threads have reported, how many are waiting on the operator, and how many have gone quiet?
   key_pattern: "^ops/console/thread-feed/index\\.json$"
   id_template: "thread-feed:summary"
   label_template: "Thread updates"

@@ -46,7 +46,7 @@ pages:
           - {label: "Claude usage against its line", field: claude_against_line, select: {kind: signal, facets: {record: sprint-history, table: daily_current}}}
           - {label: "Codex usage against its line", field: codex_against_line, select: {kind: signal, facets: {record: sprint-history, table: daily_current}}}
           - {label: Open pull requests, field: open_prs, select: {kind: signal, facets: {record: sprint-history, table: daily_current}}}
-          - {label: Brian touches so far, field: brian_touches_total, select: {kind: signal, facets: {record: sprint-history, table: daily_current}}}
+          - {label: Operator touches so far, field: operator_touches_total, select: {kind: signal, facets: {record: sprint-history, table: daily_current}}}
       - type: chart
         title: Committed remaining per day against the ideal line
         empty: "No sprint day measured yet"
@@ -93,7 +93,7 @@ pages:
         title: Every sprint day (newest first)
         empty: "No sprint day measured yet"
         select: {kind: signal, facets: {pane: sprint-history, table: daily}}
-        fields: [date, day_label, committed_closed, remaining, ideal_remaining, ahead_by, closed_today, stretch_closed, pulled_in_closed, merged_claude, merged_codex, red_line_merges, open_prs_start, open_prs, open_issues_start, open_issues, claude_meter_start, claude_meter_end, claude_line, claude_usage_pct_of_line, codex_meter_start, codex_meter_end, codex_line, codex_usage_pct_of_line, brian_touches, planned_n, delivered, hit_rate_pct, review_notes, started, chain_delivered, judged, clean, landed, clean_rate, canary]
+        fields: [date, day_label, committed_closed, remaining, ideal_remaining, ahead_by, closed_today, stretch_closed, pulled_in_closed, merged_claude, merged_codex, red_line_merges, open_prs_start, open_prs, open_issues_start, open_issues, claude_meter_start, claude_meter_end, claude_line, claude_usage_pct_of_line, codex_meter_start, codex_meter_end, codex_line, codex_usage_pct_of_line, operator_touches, planned_n, delivered, hit_rate_pct, review_notes, started, chain_delivered, judged, clean, landed, clean_rate, canary]
         sort: -date
         sortable: [date, remaining, delivered]
         limit: 31
@@ -115,7 +115,7 @@ pages:
           - {label: Delivered percent, field: delivered_pct, select: {kind: signal, facets: {record: sprint-history, table: latest_measured}}}
           - {label: Carried, field: carried, select: {kind: signal, facets: {record: sprint-history, table: latest_measured}}}
           - {label: Longest untouched hours, field: untouched_hours_longest, select: {kind: signal, facets: {record: sprint-history, table: latest_measured}}}
-          - {label: Times Brian had to act, field: brian_touches, select: {kind: signal, facets: {record: sprint-history, table: latest_measured}}}
+          - {label: Times the operator had to act, field: operator_touches, select: {kind: signal, facets: {record: sprint-history, table: latest_measured}}}
       - type: chart
         title: Delivered percent per sprint
         empty: "No measured sprint yet"
@@ -155,7 +155,7 @@ pages:
         title: Every sprint
         empty: "No sprints published yet"
         select: {kind: signal, facets: {pane: sprint-history, table: sprint}}
-        fields: [sprint, start, end, state, committed, delivered, delivered_pct, delivered_pct_change, carried, untouched_hours_longest, brian_touches, summary]
+        fields: [sprint, start, end, state, committed, delivered, delivered_pct, delivered_pct_change, carried, untouched_hours_longest, operator_touches, summary]
         sort: -sprint
         limit: 100
       - type: table

@@ -23,7 +23,7 @@ config:
     rank: {path: rank, render: text}
     stage: {path: stage, render: text}
     outcome: {path: outcome, render: text}
-    brian_time: {path: brian_time, render: text}
+    operator_time: {path: "${operator_key}_time", render: text}
     tracker: {path: tracker, render: text}
     status: {path: status, render: text}
     owner: {path: owner, render: text}

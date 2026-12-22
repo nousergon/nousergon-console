@@ -221,9 +221,9 @@ def test_host_deploy_proves_a_converged_release_that_enables_the_deploy_timer(
     _ = deployer.observe(release)
 
 
-@LIB_CANNOT_PROVE_A_TIMER
 def test_starting_legacy_under_serve_turns_the_run_red(host: tuple[Deployer, Path]) -> None:
-    """F5: the legacy deployer (deploy-on-merge.sh) restarts legacy after the cutover."""
+    """F5: the legacy deployer (deploy-on-merge.sh) restarts legacy after the cutover. `observe`
+    checks the worker before the timer, so this holds despite LIB_CANNOT_PROVE_A_TIMER."""
     deployer, release = host
     deployer.converge(release, Displaced())
     assert eventually(lambda: state(SERVE)[0] == "active")

@@ -160,8 +160,8 @@ def _default_reader() -> ExecutionReader | None:
     reused via the shared ``EXECUTION_CACHE`` (``console/sf_execution_cache.py``).
     """
     try:
-        import boto3  # type: ignore
-        from botocore.exceptions import BotoCoreError, ClientError  # type: ignore
+        import boto3  # type: ignore  # pyright: ignore[reportMissingTypeStubs]
+        from botocore.exceptions import BotoCoreError, ClientError  # type: ignore  # pyright: ignore[reportMissingTypeStubs]
     except ImportError:
         return None
 

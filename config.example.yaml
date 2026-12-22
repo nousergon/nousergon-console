@@ -34,13 +34,6 @@ console:
   # claim about freshness that cannot be checked.
   refresh_seconds: 60
 
-  # §9.8 (onboarding cost) reads THIS repository's own git history to find
-  # when each registry row was added. Defaults to the process's working
-  # directory (the same convention `--config config.yaml` already assumes);
-  # set this only when the console runs from somewhere other than its own
-  # checkout.
-  # repo_root: /path/to/nousergon-console
-
   # §9.7 (surface liveness) — the component id of a watcher that runs OFF this
   # surface and writes somewhere an adapter here reads. A surface cannot notice
   # its own absence, so the console never computes this from its own uptime: it
@@ -69,20 +62,24 @@ console:
 # construction. A wired registry is matched by its configured `name`
 # (`registry-<n>` by position when it sets none). `location` is descriptive.
 registry_manifest:
-  - {name: registry-1, location: ./example/registry.d}
+  - {name: registry-1, location: ./example/registry.d and ./example/bindings.d}
   - {name: playbooks, location: ./example/playbooks.d}
 
 registry:
   adapter: yaml-directory
-  path: ./example/registry.d          # one file per component
-  id_field: component_id
-  # Optional: the key holding a row's alias ids (default `alias_ids`, a list
-  # or a single string). An alias is the SAME substrate process publishing
-  # under a second name, not a second component — each one mints its own
-  # declaration carrying the parent row's facets/lifecycle/cadence plus
-  # `detail.alias_of`, and renders under the id the substrate actually emits
-  # rather than as UNREGISTERED (alpha-engine-config-I8779).
-  # alias_field: alias_ids
+  # One folder, or a list of folders read together as one registry. Each
+  # holds only `.yaml`/`.yml` files, one per component, keyed by
+  # `component_id`. The folders are read by nousergon-lib's component
+  # registry loader: a stray file, or an id or alias declared twice across the
+  # folders, fails this source with one line per problem and serves no rows.
+  # `bindings.d` holds a row with a console `metrics` binding, which the
+  # shared schema does not check (see its header).
+  path: [./example/registry.d, ./example/bindings.d]
+  # A row's `alias_ids` (a list or a single string) is the SAME substrate
+  # process publishing under a second name, not a second component — each one
+  # mints its own declaration carrying the parent row's facets/lifecycle/
+  # cadence plus `detail.alias_of`, and renders under the id the substrate
+  # actually emits rather than as UNREGISTERED.
 
 # One entry per source of truth. Each is handled by exactly one adapter, and no
 # adapter knows about any other — cross-source relations are formed by the index

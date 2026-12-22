@@ -1205,8 +1205,8 @@ def history_reader_for(
     if not degraded_state_names:
         return None
     try:
-        import boto3  # type: ignore
-        from botocore.exceptions import BotoCoreError, ClientError  # type: ignore
+        import boto3  # type: ignore  # pyright: ignore[reportMissingTypeStubs]
+        from botocore.exceptions import BotoCoreError, ClientError  # type: ignore  # pyright: ignore[reportMissingTypeStubs]
     except ImportError:
         return None
 

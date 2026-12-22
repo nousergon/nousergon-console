@@ -511,8 +511,8 @@ def _default_s3() -> tuple[StoreLister | None, BodyReader | None]:
     rather than silently returning zero rows (§5.5).
     """
     try:
-        import boto3  # type: ignore
-        from botocore.exceptions import BotoCoreError, ClientError  # type: ignore
+        import boto3  # type: ignore  # pyright: ignore[reportMissingTypeStubs]
+        from botocore.exceptions import BotoCoreError, ClientError  # type: ignore  # pyright: ignore[reportMissingTypeStubs]
     except ImportError:
         return None, None
 

@@ -62,7 +62,7 @@ from .index import triage as triage_overlay
 from .index import baseline as exceptions_baseline
 from .index.build import BuildStage, Supervisor, now_iso
 from .index.graph import Index
-from .index.onboarding import compute_onboarding_cost
+from .index.onboarding import RegistryRead, compute_onboarding_cost
 from .model.descriptor import Descriptor
 from .model.envelope import AdapterResult, AdapterStatus
 from .model.kinds import EXCEPTION_VALUES
@@ -107,11 +107,6 @@ ADAPTER_KEYS = frozenset({"name", "kind", "enabled", "produces", "config"})
 #: data another tool reads) and is never unknown: Compose's `x-` extension
 #: field rule.
 EXTENSION_PREFIX = "x-"
-
-#: Keys of the `console:` block that name a local file or directory, as
-#: paths into the block (the adapters declare theirs as `LOCAL_PATHS`, or
-#: `REGISTRY_PATHS` for a registry `registry_document` reads).
-CONSOLE_LOCAL_PATHS: tuple[tuple[str, ...], ...] = (("repo_root",),)
 
 _LOG = logging.getLogger(__name__)
 
@@ -170,6 +165,13 @@ def _check_shapes(config: dict[str, object]) -> None:
             raise refused(FragmentError, key, "must be a list of mappings")
 
 
+#: `console` keys a release stopped reading. `repo_root` fed §9.8's git-history
+#: census, which no longer exists (onboarding cost is unknown until registry
+#: rows declare a date). Reported by `unknown_keys`, so `serve` warns and
+#: `config check` refuses, rather than a deployment breaking on upgrade.
+RETIRED_CONSOLE_KEYS = ("repo_root",)
+
+
 def unknown_keys(config: dict[str, object], path: str) -> list[str]:
     """What the loader would carry along unread, one line each: a top-level
     key outside `TOP_LEVEL_KEYS`, an adapter key outside `ADAPTER_KEYS` (an
@@ -196,6 +198,11 @@ def unknown_keys(config: dict[str, object], path: str) -> list[str]:
         if stray:
             found.append(f"adapter {entry.get('name') or ordinal}: unknown key(s) {stray}; "
                          f"an adapter carries {sorted(ADAPTER_KEYS)}, its settings under `config:`")
+    console = config.get("console")
+    retired = sorted(k for k in RETIRED_CONSOLE_KEYS
+                     if isinstance(console, dict) and k in cast("dict[str, object]", console))
+    if retired:
+        found.append(f"console: retired key(s) {retired} are no longer read; delete them")
     if os.path.isdir(path):
         named = [os.path.abspath(p) for _, _, p in _local_paths(config)]
         for entry_name in fragment_files(path)[1]:
@@ -218,9 +225,10 @@ def _declared_paths(kind: object) -> Iterator[tuple[tuple[str, ...], bool]]:
 def _local_path_slots(config: dict[str, object]
                       ) -> Iterator[tuple[dict[str, object], str, str | None, bool]]:
     """(holder, key, adapter kind, is_registry) for every declared local path the config
-    sets: `CONSOLE_LOCAL_PATHS`, and each adapter module's `LOCAL_PATHS` and
-    `REGISTRY_PATHS` (paths into its `config:`, or into a registry block,
-    which carries its adapter config at its own top level)."""
+    sets: each adapter module's `LOCAL_PATHS` and `REGISTRY_PATHS` (paths into
+    its `config:`, or into a registry block, which carries its adapter config
+    at its own top level). A value is one path, or a list of paths for an
+    adapter that reads several (`PATH_LISTS`)."""
     def slot(holder: object, keys: tuple[str, ...]) -> tuple[dict[str, object], str] | None:
         for key in keys[:-1]:
             holder = cast("dict[str, object]", holder).get(key) if isinstance(holder, dict) else None
@@ -228,10 +236,9 @@ def _local_path_slots(config: dict[str, object]
             return None
         doc = cast("dict[str, object]", holder)
         value = doc.get(keys[-1])
-        return (doc, keys[-1]) if isinstance(value, str) and value else None
+        return (doc, keys[-1]) if _paths_in(value) else None
 
-    holders: list[tuple[object, str | None, list[tuple[tuple[str, ...], bool]]]] = [
-        (config.get("console"), None, [(keys, False) for keys in CONSOLE_LOCAL_PATHS])]
+    holders: list[tuple[object, str | None, list[tuple[tuple[str, ...], bool]]]] = []
     for block in [config.get("registry"), *cast("list[object]", config.get("registries") or [])]:
         if isinstance(block, dict):
             doc = cast("dict[str, object]", block)
@@ -249,15 +256,30 @@ def _local_path_slots(config: dict[str, object]
                 yield found[0], found[1], kind, registry
 
 
+def _paths_in(value: object) -> list[str]:
+    """The paths a declared local-path value holds: one non-empty string, or
+    a list of them. Anything else holds none."""
+    if isinstance(value, str):
+        return [value] if value else []
+    if isinstance(value, list):
+        items = cast("list[object]", value)
+        if items and all(isinstance(v, str) and v for v in items):
+            return [str(v) for v in items]
+    return []
+
+
 def _local_paths(config: dict[str, object]) -> list[tuple[str | None, bool, str]]:
     """(adapter kind, is_registry, path) for every declared local path the config sets."""
-    return [(kind, registry, str(doc[key])) for doc, key, kind, registry in _local_path_slots(config)]
+    return [(kind, registry, path) for doc, key, kind, registry in _local_path_slots(config)
+            for path in _paths_in(doc[key])]
 
 
-def registry_errors(kind: str, path: str) -> list[str]:
+def registry_errors(kind: str, path: str | list[str]) -> list[str]:
     """Why the registry at `path` cannot be read, read by adapter `kind`'s own
-    reader (its `registry_errors`, which calls what its `fetch` calls)."""
-    reader = cast("Callable[[str], list[str]] | None",
+    reader (its `registry_errors`, which calls what its `fetch` calls). `path`
+    is the value as configured: a list for an adapter that reads several
+    folders as one registry, so the reader sees them together."""
+    reader = cast("Callable[[str | list[str]], list[str]] | None",
                   getattr(ADAPTERS.get(kind), "registry_errors", None))
     return reader(path) if reader is not None else []
 
@@ -270,8 +292,12 @@ def resolve_local_paths(config: dict[str, object], base: str) -> dict[str, objec
     process's working directory holds. Which keys are paths is declared once,
     by their owner (`_local_path_slots`). A `~` path is expanded; an absolute
     one is kept."""
+    def absolute(path: str) -> str:
+        return os.path.normpath(os.path.join(base, os.path.expanduser(path)))
+
     for doc, key, _, _ in _local_path_slots(config):
-        doc[key] = os.path.normpath(os.path.join(base, os.path.expanduser(str(doc[key]))))
+        value, paths = doc[key], _paths_in(doc[key])
+        doc[key] = [absolute(p) for p in paths] if isinstance(value, list) else absolute(str(value))
     return config
 
 
@@ -283,9 +309,6 @@ class ServeSettings:
     port: int
     refresh_seconds: float
     staleness_factor: float
-    #: The git repository whose history dates the registry rows (§9.8);
-    #: `None` is the process's working directory.
-    repo_root: str | None
     #: The component that watches this surface from outside it (§9.7).
     liveness_watcher: str | None
 
@@ -333,7 +356,7 @@ def serve_settings(config: dict[str, Any]) -> ServeSettings:  # pyright: ignore[
         bind=bind, port=port,
         refresh_seconds=interval("refresh_seconds", DEFAULT_REFRESH_SECONDS),
         staleness_factor=number("staleness_factor", 1.5),
-        repo_root=text("repo_root"), liveness_watcher=text("liveness_watcher"))
+        liveness_watcher=text("liveness_watcher"))
 
 
 def listen_family(bind: str, port: int) -> socket.AddressFamily:
@@ -436,8 +459,9 @@ def config_errors(config: dict[str, Any]) -> list[str]:  # pyright: ignore[repor
     only), and each source it could not build. That is the `nginx -t` /
     `terraform validate` rule: the check runs the program's own construction
     path, not a second description of it, so a key serve learns to read is
-    checked the day it does. One rule only the strict gate holds is added:
-    the dated `s3-records` retention rule (`CONSOLE_RETENTION_CHECK`).
+    checked the day it does. Rules only the strict gate holds are added:
+    the dated `s3-records` retention rule (`CONSOLE_RETENTION_CHECK`), and two
+    over `yaml-directory` sources (`retired_key_errors`, `registry_folder_collisions`).
     """
     errors: list[str] = []
     retention_mode = os.environ.get("CONSOLE_RETENTION_CHECK", "warn")
@@ -459,7 +483,44 @@ def config_errors(config: dict[str, Any]) -> list[str]:  # pyright: ignore[repor
         errors.append(describe_refusal(exc))
         return errors
     errors.extend(plan.refusals())
+    errors.extend(retired_key_errors(plan))
+    errors.extend(registry_folder_collisions(plan))
     return errors
+
+
+def yaml_directory_sources(plan: BuildPlan) -> list[SourcePlan]:
+    """Every constructed `yaml-directory` source, registry block or adapter entry."""
+    return [s for s in (*plan.registries, *plan.adapters) if s.fetch is yaml_directory.fetch]
+
+
+def retired_key_errors(plan: BuildPlan) -> list[str]:
+    """A `yaml-directory` source setting a key the adapter no longer reads
+    (`yaml_directory.RETIRED_KEYS`), one line each. The shared registry
+    loader fixes the id and alias fields, so a retired key still set reads as
+    configured and does nothing. Strict-only: serve ignores the key, so a
+    deployment that still carries the line keeps serving."""
+    errors: list[str] = []
+    for source in yaml_directory_sources(plan):
+        retired = sorted(set(source.cfg) & set(yaml_directory.RETIRED_KEYS))
+        if retired:
+            errors.append(f"{source.name}: yaml-directory no longer reads {', '.join(retired)}; "
+                          "rows are keyed by component_id and alias_ids. Delete the line.")
+    return errors
+
+
+def registry_folder_collisions(plan: BuildPlan) -> list[str]:
+    """One line per folder that more than one `yaml-directory` source declares,
+    or one source lists twice. Each source loads the folder alone and passes,
+    and the index would serve every row twice. Folders compare by resolved
+    path, so `./x` and `x` are one folder; this only refuses, so following
+    links catches more duplicates. Strict-only, read by `config check` and
+    `check-namespace`."""
+    owners: dict[str, list[str]] = {}
+    for source in yaml_directory_sources(plan):
+        for folder in yaml_directory.folders(source.cfg):
+            owners.setdefault(os.path.realpath(folder), []).append(source.name)
+    return [f"registry folder {folder} is declared by more than one registry source: "
+            f"{', '.join(names)}" for folder, names in sorted(owners.items()) if len(names) > 1]
 
 
 def _check_declared_registry_default_state(label: str, cfg: dict[str, Any]) -> None:
@@ -688,9 +749,9 @@ def check_config(path: str) -> list[str]:
     except Exception as exc:  # noqa: BLE001 - whatever loading raises, serve's load raises
         return [f"{path}: {describe_refusal(exc)}"]
     errors.extend(config_errors(config))
-    for kind, registry, local in _local_paths(config):
+    for doc, key, kind, registry in _local_path_slots(config):
         if registry and kind is not None:
-            errors.extend(registry_errors(kind, local))
+            errors.extend(registry_errors(kind, cast("str | list[str]", doc[key])))
     return errors
 
 
@@ -728,8 +789,6 @@ class BuildPlan:
     baseline: exceptions_baseline.BaselineSource | None
     baseline_error: ConfigError | None
     driver_context: dict[str, Any]  # pyright: ignore[reportExplicitAny] - drivers' own context
-    registry_paths: tuple[str, ...]
-    registry_id_field: str
 
     def refusals(self) -> list[str]:
         """What this plan could not construct, one line each, in build order.
@@ -763,26 +822,18 @@ def construct(config: dict[str, Any]) -> BuildPlan:  # pyright: ignore[reportExp
         manifest, manifest_error = tuple(registry_manifest_names(config)), None
     except ConfigError as exc:
         manifest, manifest_error = (), exc
-    blocks = cast("list[dict[str, object]]",
-                  [config["registry"]] if config.get("registry") else [])
-    blocks.extend(cast("list[dict[str, object]]", config.get("registries") or []))
-    registries = tuple(_registry_source(reg, ordinal) for ordinal, reg in enumerate(blocks, start=1))
+    registries = tuple(_registry_source(reg, ordinal)
+                       for ordinal, reg in enumerate(registry_blocks(config), start=1))
     adapters = tuple(
         _adapter_source(entry, ordinal) for ordinal, entry in enumerate(
             cast("list[dict[str, object]]", config.get("adapters") or []), start=1))
     triage, triage_error = _block(triage_overlay.parse, config.get("triage"))
     baseline, baseline_error = _block(exceptions_baseline.parse, config.get("exceptions_baseline"))
-    # §9.8 dates the rows of the registries the build reads: their paths,
-    # which `load_config` already resolved against the config's directory.
-    with_path = [r.cfg for r in registries if r.fetch is not None and r.cfg.get("path")]
     plan = BuildPlan(
         declared=declared, settings=settings, manifest=manifest,
         manifest_error=manifest_error, registries=registries, adapters=adapters,
         triage=triage, triage_error=triage_error, baseline=baseline,
-        baseline_error=baseline_error, driver_context=_driver_context(config),
-        registry_paths=tuple(str(c["path"]) for c in with_path),
-        registry_id_field=str(with_path[0].get("id_field", "component_id"))
-        if with_path else "component_id")
+        baseline_error=baseline_error, driver_context=_driver_context(config))
     twice = repeated_names(plan)
     if twice:
         raise twice[0]
@@ -898,6 +949,13 @@ def _block(parse: Callable[[object], T | None], raw: object) -> tuple[T | None, 
         return None, ConfigError(str(exc))
 
 
+def registry_blocks(config: dict[str, Any]) -> list[dict[str, object]]:  # pyright: ignore[reportExplicitAny] - raw YAML
+    """Every `registry:`/`registries:` block, in build order."""
+    blocks = cast("list[dict[str, object]]", [config["registry"]] if config.get("registry") else [])
+    blocks.extend(cast("list[dict[str, object]]", config.get("registries") or []))
+    return blocks
+
+
 def _registry_source(reg: dict[str, object], ordinal: int) -> SourcePlan:
     """A `registry:`/`registries:` block, which carries its adapter config at
     its own top level."""
@@ -943,10 +1001,15 @@ def _source(name: str, where: str, kind_key: str, kind: object, raw_cfg: object,
     if raw_cfg is not None and not isinstance(raw_cfg, dict):
         return _refused_source(plan, refused(ConfigError, f"{where}.config", "must be a mapping",
                                              raw_cfg))
+    lists = bool(getattr(module, "PATH_LISTS", False))
     for keys, _ in _declared_paths(kind):
-        if not _path_or_unset(cfg, keys):
+        if _path_or_unset(cfg, keys, lists=lists):
+            continue
+        at = f"{where}.{'.'.join(keys)}"
+        if lists:
             return _refused_source(plan, refused(
-                ConfigError, f"{where}.{'.'.join(keys)}", "must be a local path (a non-empty string)"))
+                ConfigError, at, "must be a local path or a non-empty list of local paths"))
+        return _refused_source(plan, refused(ConfigError, at, "must be a local path (a non-empty string)"))
     if kind == "declared-registry":
         try:
             _check_declared_registry_default_state(name, cfg)
@@ -983,9 +1046,10 @@ def _non_finite(value: object, path: str) -> str | None:
     return None
 
 
-def _path_or_unset(cfg: dict[str, object], keys: tuple[str, ...]) -> bool:
+def _path_or_unset(cfg: dict[str, object], keys: tuple[str, ...], lists: bool = False) -> bool:
     """Whether the declared local path `keys` into `cfg` is unset or a
-    non-empty string. A value on the way that is not a mapping is neither."""
+    non-empty string, or, when `lists`, a non-empty list of them. A value on
+    the way that is not a mapping is neither."""
     holder = cfg
     for key in keys[:-1]:
         value = holder.get(key)
@@ -995,7 +1059,8 @@ def _path_or_unset(cfg: dict[str, object], keys: tuple[str, ...]) -> bool:
             return False
         holder = cast("dict[str, object]", value)
     value = holder.get(keys[-1])
-    return value is None or (isinstance(value, str) and bool(value))
+    return value is None or (isinstance(value, str) and bool(value)) or (
+        lists and not isinstance(value, str) and bool(_paths_in(value)))
 
 
 def _refused_source(plan: SourcePlan, error: ConfigError) -> SourcePlan:
@@ -1044,6 +1109,7 @@ def build_index(config: dict[str, Any]) -> Index:  # pyright: ignore[reportExpli
     if plan.manifest_error is not None:
         index.add_result(_config_error_result(MANIFEST_SOURCE, plan.manifest_error))
     descriptors: list[Descriptor] = []
+    registry_reads: list[RegistryRead] = []
     _enter("registry_read")
     for reg in plan.registries:
         index.declare_registry(reg.name)
@@ -1063,6 +1129,10 @@ def build_index(config: dict[str, Any]) -> Index:  # pyright: ignore[reportExpli
             reg.name, count=len(result.entities), ok=result.status is AdapterStatus.OK,
         )
         descriptors.extend(result.descriptors)
+        # Each yaml-directory read is kept: §9.8 reports over exactly these
+        # rows and this status, never over a second read of the same folders.
+        if reg.fetch is yaml_directory.fetch:
+            registry_reads.append(RegistryRead(reg.name, tuple(yaml_directory.folders(reg.cfg)), result))
 
     index.declare_facet_families(descriptors)
 
@@ -1197,21 +1267,12 @@ def build_index(config: dict[str, Any]) -> Index:  # pyright: ignore[reportExpli
             index.add_result(trend_result, elapsed_seconds=trend_elapsed)
         index.set_exceptions_trend(points)
 
-    # §9.8: computed once per build (a git subprocess per registry row is not
-    # something a request handler should pay for). `console.repo_root` names
-    # the git repository whose history dates the registry rows; it defaults
-    # to the process's working directory (config.py carries no filesystem
-    # literal of its own, §2.3). The rows are the files the registry adapter
-    # reads: `load_config` has already resolved a relative registry `path`
-    # (and a relative `repo_root`) against the config's directory, so the two
-    # cannot name different files.
     # §9.7: which component watches this surface from outside it. A fleet fact,
     # so it arrives as configuration and never as a literal here (§2.3).
     index.set_liveness_watcher(plan.settings.liveness_watcher)
+    # §9.8, over the registry reads this build made.
     _enter("onboarding_cost")
-    index.set_onboarding_cost(compute_onboarding_cost(
-        plan.settings.repo_root or os.getcwd(), list(plan.registry_paths),
-        id_field=plan.registry_id_field))
+    index.set_onboarding_cost(compute_onboarding_cost(registry_reads))
     # §9.4: run the standing question set against the index just built.
     _enter("answer_latency")
     index.set_answer_latency(measure_answer_latency(index))

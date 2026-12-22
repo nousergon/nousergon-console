@@ -24,53 +24,17 @@ Nothing in here knows any deployment's field names, bucket, keys or paths: the
 caller passes the field names its own config declares (§2.3).
 
 **Rows.** The other registry shape, a directory of one YAML row per entity,
-is read by `read_rows`, the one reader for the `yaml-directory` adapter, the
-namespace check and §9.8's onboarding census. A row it cannot read (bad YAML,
-a repeated key, not a mapping) comes back as an error naming the file, never
-a raise and never a skip: the adapter fails its own source with it, and
-`config check` and `check-namespace` refuse the config, through each
-adapter's `registry_errors` (`row_directory_errors` or `document_errors`).
+is read by the shared loader (`nousergon_lib.component_registry.load`), not
+here: see `adapters/yaml_directory.py`.
 """
 from __future__ import annotations
 
 import os
-from typing import Any, Mapping, cast
+from typing import Any, Mapping
 
 import yaml
 
 from .config_dir import describe_read_error, load_yaml
-
-
-def read_rows(directory: str) -> tuple[list[tuple[str, dict[str, object]]], list[str]]:
-    """(file name, row) for every `*.yaml`/`*.yml` row in `directory`, in name
-    order (an empty file is an empty row), and one error per row that cannot
-    be read, naming the file."""
-    rows: list[tuple[str, dict[str, object]]] = []
-    errors: list[str] = []
-    for fname in sorted(os.listdir(directory)):
-        if not fname.endswith((".yaml", ".yml")):
-            continue
-        try:
-            row: object = load_yaml(os.path.join(directory, fname)) or {}
-        except (OSError, yaml.YAMLError) as exc:
-            errors.append(f"{fname}: {describe_read_error(exc)}")
-            continue
-        if not isinstance(row, dict):
-            errors.append(f"{fname}: a registry row must be a mapping, not {type(row).__name__}")
-            continue
-        rows.append((fname, cast("dict[str, object]", row)))
-    return rows, errors
-
-
-def row_directory_errors(path: str) -> list[str]:
-    """Why the row directory at `path` cannot be read as `read_rows` reads
-    it; empty when it reads clean or does not exist (a missing source is the
-    serving build's FAILED `all`, a runtime fact)."""
-    if not os.path.exists(path):
-        return []
-    if not os.path.isdir(path):
-        return [f"{path}: is not a directory of registry rows"]
-    return [f"{path}/{e}" for e in read_rows(path)[1]]
 
 
 def document_errors(path: str) -> list[str]:

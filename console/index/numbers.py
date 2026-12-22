@@ -1,8 +1,8 @@
 """§9.5 orphan counts and §9.6 staleness honesty.
 
 The two remaining §9 numbers that are pure graph/registry properties, as
-distinct from execution (§9.3, in `reachability.py`), history (§9.8's git
-archaeology, in `onboarding.py`) or a standing question set (§9.4, in
+distinct from execution (§9.3, in `reachability.py`), declared dates (§9.8,
+in `onboarding.py`) or a standing question set (§9.4, in
 `console/qa/questions.py`). Kept together because both are cheap, pure
 functions of an already-built `Index` and are recomputed on every query
 rather than cached (matching `reachability()` and `conflicts()`, not the
@@ -11,11 +11,15 @@ build-time-cached `onboarding_cost`/`answer_latency`).
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import TYPE_CHECKING
 
 from ..model.entity import Entity
 from ..model.envelope import ClaimClass
 from ..model.kinds import REPORTED_STATE_DETAIL, UNOBSERVED_VALUE, Kind, State
 from ..render.panes import orphan_counts as _pane_orphan_counts
+
+if TYPE_CHECKING:
+    from .graph import Index
 
 #: Rendered values that ALREADY say "this is stale" — a row carrying one of
 #: these has disclosed its own age (§5.2 doing its job), so it is not a
@@ -56,7 +60,7 @@ _DISCLOSED_VALUES = frozenset(
 )
 
 
-def orphan_counts(index=None) -> dict[str, object]:
+def orphan_counts(index: Index | None = None) -> dict[str, object]:
     """§9.5 — delegates to the pane registry.
 
     ``index`` is accepted and unused so every §9 number on `Index` shares one
@@ -105,7 +109,7 @@ def staleness_threshold_seconds(
 
 
 def staleness_honesty(
-    index, now: datetime | None = None, staleness_factor: float = 1.5
+    index: Index, now: datetime | None = None, staleness_factor: float = 1.5
 ) -> dict[str, object]:
     """§9.6 — rows older than their OWN declared cadence with no staleness
     marker. Target 0.
@@ -170,6 +174,8 @@ def staleness_honesty(
         as_of = as_of_provenance.as_of or ent.provenance.as_of
         if not cadence_minutes or not as_of:
             continue  # nothing declared to check against — not a population member
+        if not isinstance(cadence_minutes, (int, float, str)):
+            continue  # float() would raise TypeError on any other type, as before
         try:
             cadence_seconds = float(cadence_minutes) * 60.0
             ts = datetime.fromisoformat(str(as_of).replace("Z", "+00:00"))
@@ -252,7 +258,7 @@ def _refused(reason: str, unauditable: dict[str, str] | None = None) -> dict[str
     }
 
 
-def artifact_observation_coverage(index) -> dict[str, object]:
+def artifact_observation_coverage(index: Index) -> dict[str, object]:
     """How many DECLARED artifacts anything actually looked at.
 
     alpha-engine-config-I8765. A declared registry says what SHOULD exist; only

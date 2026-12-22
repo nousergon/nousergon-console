@@ -12,9 +12,10 @@ name: release
 # digests, then publishes; GitHub's immutable releases create and lock the tag and the assets.
 # `reconcile` runs daily and verifies the release of the newest main commit older than 2 h, so a
 # publish that never ran (CI red on main, the trigger lost) still turns this workflow red, which
-# alpha-engine-config's scheduled-workflow-health grades. `notify-main-failure` pages a failed run.
-# `gh workflow disable release.yml` stops both; hosts keep their pinned release, and a draft left
-# by a refused run is not public and harmless.
+# alpha-engine-config's scheduled-workflow-health grades. A failed run is reported by the fleet's
+# daily red-main digest, which reads every roster repo's default-branch runs; there is no
+# real-time page. `gh workflow disable release.yml` stops both; hosts keep their pinned release,
+# and a draft left by a refused run is not public and harmless.
 on:
   workflow_run:
     workflows: [test]
@@ -41,7 +42,11 @@ jobs:
     permissions:
       actions: read
       contents: write
-    # A re-run of CI at the same SHA waits for this one; different SHAs have different tags.
+    # Overlap safety rests on this block: a re-run of CI or of this job at the same SHA waits for
+    # this one (a newer waiting run replaces an older one, which ends `cancelled`). Different main
+    # SHAs get different versions, so different tags: setuptools-scm's post-release distance grows
+    # with every commit on a main that refuses non-fast-forward pushes. Every job that can publish
+    # must hold this exact block (tests/test_release_workflow.py).
     concurrency:
       group: release-${{ github.event.workflow_run.head_sha }}
       cancel-in-progress: false
@@ -90,20 +95,3 @@ jobs:
           python -m venv "$RUNNER_TEMP/channel"
           "$RUNNER_TEMP/channel/bin/pip" install --quiet "$RELEASE_CHANNEL"
           "$RUNNER_TEMP/channel/bin/nousergon-release-channel" reconcile "$GITHUB_REPOSITORY"
-
-  # One page per failed run. Silence (no run at all) is scheduled-workflow-health's to catch.
-  # The message starts its own line with "You:", the operator action krepis.alerts requires to
-  # send to the chat at all; without one the alert is held tracked-only and the step still passes.
-  notify-main-failure:
-    needs: [publish, reconcile]
-    if: failure()
-    permissions: {}
-    uses: nousergon/nousergon-lib/.github/workflows/notify-ci-failure.yml@e4b144e0cce0d806c59fd35e15da2c76d7427595  # main after lib#665
-    with:
-      blast_radius_message: >-
-        ${{ github.event_name == 'workflow_run'
-        && format('You: open this run and fix the refusal or error it names. Release of {0} failed; hosts keep their pinned release.', github.event.workflow_run.head_sha)
-        || 'You: open this run and release or fix the newest main commit older than 2 h. Daily release reconcile is red: that commit has no verified release.' }}
-    secrets:
-      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

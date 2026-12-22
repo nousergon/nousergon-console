@@ -6,13 +6,17 @@ the first, and a page the console refuses at process start passing a check
 """
 from __future__ import annotations
 
+import socket
+
 import pytest
 import yaml
 
 from console.__main__ import main
 from console.adapters import yaml_directory
 from console.config import (TOP_LEVEL_KEYS, ConfigError, build_index, check_config, construct,
-                            load_config, named_collections)
+                            load_config, named_collections, serve_settings)
+from console.index.graph import Index
+from console.server.app import serve
 from console.model.envelope import AdapterStatus
 
 PAGE = {"title": "T", "question": "Q?", "sections": [{"type": "text", "body": "x"}]}
@@ -284,6 +288,38 @@ def test_a_rebuild_interval_below_a_second_is_refused(tmp_path):
     path.write_text(yaml.safe_dump({"console": {"refresh_seconds": 0.001}}))
     errors = check_config(str(path))
     assert errors and errors[0].startswith("console.refresh_seconds: must be at least 1 second"), errors
+
+
+def _ipv6_loopback() -> bool:
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as probe:
+            probe.bind(("::1", 0))
+    except OSError:
+        return False
+    return True
+
+
+@pytest.mark.parametrize("bind, binds", [
+    pytest.param("::1", True, marks=pytest.mark.skipif(
+        not _ipv6_loopback(), reason="this runner has no IPv6 loopback to bind")),
+    ("127.0.0.1", True),
+    ("localhost", True),
+    ("no-such-host.invalid", False),  # RFC 6761: .invalid never resolves
+])
+def test_check_and_serve_agree_on_which_bind_listens(tmp_path, bind, binds):
+    """`bind: "::1"` passed check, then serve exited on `socket.gaierror`
+    because it opened an IPv4 socket (#408 r8)."""
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump({"console": {"bind": bind}}))
+    errors = [e for e in check_config(str(path)) if e.startswith("console.bind")]
+    assert errors == ([] if binds else
+                      ["console.bind: does not resolve to a listen address (got str)"])
+    if not binds:
+        with pytest.raises(ConfigError):
+            serve_settings(load_config(str(path)))
+        return
+    server = serve(Index(), host=serve_settings(load_config(str(path))).bind, port=0)
+    server.server_close()
 
 
 def test_a_non_finite_number_serve_never_reads_only_warns(tmp_path, caplog):

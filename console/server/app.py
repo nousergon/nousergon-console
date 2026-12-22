@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, cast
 from urllib.parse import parse_qsl, urlsplit
 
 from .. import demo as demo_mode
+from ..config import listen_family
 from ..index import pages, planner, reports
 from ..index.graph import Index
 from ..render import html as render_html
@@ -556,6 +557,9 @@ class ConsoleServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, address: tuple[str, int], source: "Index | Supervisor") -> None:
+        # The family the bind resolves to (IPv6, IPv4 or a host name's), set
+        # before the socket is made; the same resolution `config check` runs.
+        self.address_family = listen_family(*address)
         super().__init__(address, ConsoleHandler)
         # Either an Index or a Supervisor. A Supervisor hands back whichever
         # index is current at the moment the request is served, so a rebuild is

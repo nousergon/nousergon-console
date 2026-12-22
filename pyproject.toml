@@ -19,7 +19,7 @@ dependencies = [
     # it): every rule about which files a registry folder may hold and which
     # ids may repeat lives there, not here. Exact release: a newer loader is a
     # deliberate bump, not a drift.
-    "nousergon-lib==0.124.286",
+    "nousergon-lib==0.124.293",
 ]
 
 [project.optional-dependencies]

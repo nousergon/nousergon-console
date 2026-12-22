@@ -1,0 +1,24 @@
+name: books-ledger-accounts
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/trader/ledger/reconciliation/
+  kind: signal
+  question: What does every ledger account hold at the close of the day, and does it all sum to zero?
+  key_pattern: "^crucible/trader/ledger/reconciliation/(?P<tenant>[a-z0-9][a-z0-9-]*)/views/(?P<day>\\d{4}-\\d{2}-\\d{2})\\.json$"
+  records_path: accounts
+  id_template: "books:account@{tenant}:{trading_day}:{broker_account}:{ledger_account}"
+  state_default: filed
+  facets:
+    pane: {value: back-office}
+    books: {value: account}
+    books_day: {path: trading_day}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    account: {path: ledger_account, render: text}
+    broker_account: {path: broker_account, render: text}
+    balance_usd: {path: balance_cents, format: cents, unit: USD, baseline: none}
+    shares: {path: quantity, render: count, unit: shares, baseline: none}
+    postings_to_date: {path: postings_to_date, render: count, unit: postings, baseline: none}

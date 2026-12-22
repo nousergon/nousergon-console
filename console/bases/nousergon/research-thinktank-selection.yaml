@@ -1,0 +1,30 @@
+name: research-thinktank-selection
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: thinktank/challenger_selection/
+  kind: signal
+  question: Which tickers did the Think Tank select today, at what rating, stance and conviction, and was its coverage complete?
+  key_pattern: "^thinktank/challenger_selection/latest\\.json$"
+  records_path: selections
+  id_template: "research-thinktank:selection:{ticker}"
+  label_template: "{ticker}"
+  as_of_field: calendar_date
+  state_field: stance
+  facets:
+    pane: {value: research}
+    research: {value: thinktank-selection}
+  fields:
+    ticker: {path: ticker, render: text}
+    rating: {path: rating, render: value, unit: points of 100, baseline: 50}
+    stance: {path: stance, render: text}
+    conviction: {path: conviction, render: value, unit: points of 100, baseline: none}
+    attractiveness_rank: {path: attractiveness_rank, render: count, unit: rank, baseline: none}
+    thesis_version: {path: thesis_version, render: count, unit: versions, baseline: none}
+    trading_day: {path: trading_day, render: text}
+    board_date: {path: board_date, render: text}
+    coverage_complete: {path: coverage_complete, render: text}
+    uncovered_tickers: {path: uncovered_count, render: count, unit: tickers, baseline: 0}
+    selection_mode: {path: mode, render: text}

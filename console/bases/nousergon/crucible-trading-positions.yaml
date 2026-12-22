@@ -1,0 +1,27 @@
+name: crucible-trading-positions
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/trader/broker_statements/
+  kind: signal
+  question: What does the broker say the Crucible v2 paper account holds after each session?
+  key_pattern: "^crucible/trader/broker_statements/(?P<day>\\d{4}-\\d{2}-\\d{2})\\.json$"
+  records_path: "positions.*"
+  group_field: symbol
+  value_field: shares
+  id_template: "crucible-trading:position@{day}:{symbol}"
+  as_of_field: trading_day
+  label_template: "{symbol} — broker statement {trading_day}"
+  state_default: held
+  facets:
+    pane: {value: crucible-v2}
+    trading_day: {path: trading_day}
+    crucible_trading: {value: position}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    symbol: {path: symbol, render: text}
+    shares: {path: shares, render: count, unit: shares, baseline: none}
+    account_cash_usd: {path: cash_usd, unit: USD, baseline: none}
+    source: {path: source, render: text}

@@ -1,0 +1,22 @@
+name: reading-list-roles
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/reading-list/
+  kind: run
+  question: Which roles is the reading list building toward, and through which topics?
+  key_pattern: "^ops/reading-list/index\\.json$"
+  records_path: roles
+  id_template: "reading:role:{role}"
+  label_template: "{role}"
+  as_of_field: week
+  state_default: HEALTHY
+  facets:
+    pane: {value: reading-list}
+    record: {value: reading-role}
+  fields:
+    tier: {path: tier, render: text}
+    role: {path: role, render: text}
+    topics: {path: topics, render: text}

@@ -1,0 +1,25 @@
+name: watch-list-sources
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/reading-list/watch/
+  kind: run
+  question: Did every courses, videos and podcasts source answer this week, and how many candidates did each give?
+  key_pattern: "^ops/reading-list/watch/index\\.json$"
+  records_path: sources
+  id_template: "watch:source:{source}"
+  label_template: "{name}"
+  as_of_field: week
+  state_field: ok
+  state_map:
+    "True": HEALTHY
+    "False": DEGRADED
+  facets:
+    pane: {value: reading-list}
+    record: {value: watch-source}
+  fields:
+    name: {path: name, render: text}
+    items: {path: items, render: count, unit: items, baseline: none}
+    error: {path: error, render: text}

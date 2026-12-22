@@ -1,0 +1,42 @@
+name: watch-list-current
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/reading-list/watch/
+  kind: run
+  question: Which five courses, videos and podcasts should the operator work through this week, and why each one?
+  key_pattern: "^ops/reading-list/watch/index\\.json$"
+  records_path: current
+  id_template: "watch:week:{rank}"
+  label_template: "{title}"
+  as_of_field: week
+  state_default: HEALTHY
+  facets:
+    pane: {value: reading-list}
+    record: {value: watch-current}
+    kind_of: {path: kind}
+    week: {path: week}
+  fields:
+    item_id: {path: id, render: text}
+    roles: {path: roles, render: text}
+    week: {path: week, render: text}
+    rank: {path: rank, render: text}
+    title: {path: title, render: text}
+    kind: {path: kind, render: text}
+    source: {path: source, render: text}
+    authors: {path: authors, render: text}
+    published: {path: published, render: text}
+    first_seen: {path: first_seen, render: text}
+    why: {path: why, render: text}
+    note: {path: note, render: text}
+    picked_weeks: {path: picked_weeks, render: text}
+    summary: {path: summary, render: text}
+    topics: {path: topics, render: text}
+    score: {path: score, render: value, baseline: none}
+    hf_upvotes: {path: hf_upvotes, render: text}
+    hn_points: {path: hn_points, render: text}
+    weeks_in_backlog: {path: weeks_in_backlog, render: text}
+    link: {path: url, render: link}
+    discussion: {path: discussion, render: link}

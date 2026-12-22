@@ -1,0 +1,62 @@
+pages:
+  incidents:
+    title: Incidents
+    section: ops
+    question: Which incidents are open at each severity, which are past their age limit, and what closed recently?
+    variables: [sev]
+    links:
+      - title: Retros, public and private (the archive)
+        url: /page/retros
+      - title: Incident records (incident-labelled issues in nous-ergon-ops)
+        url: https://github.com/nousergon/nous-ergon-ops/issues?q=is%3Aissue+label%3Aincident
+      - title: Incident index by month (incidents/INDEX.md)
+        url: https://github.com/nousergon/nous-ergon-ops/blob/main/incidents/INDEX.md
+      - title: Monthly incident reviews (incidents/reviews/)
+        url: https://github.com/nousergon/nous-ergon-ops/tree/main/incidents/reviews
+      - title: Incident response policy (severities and age limits)
+        url: https://github.com/nousergon/nous-ergon-ops/blob/main/policies/incident-response-policy.md
+      - title: "Source, rows (ops/checks/nous-ergon-ops-incident-aging/incidents.json, every 4 hours and on every incident issue event)"
+        url: https://us-east-1.console.aws.amazon.com/s3/object/${research_bucket}?region=us-east-1&prefix=ops/checks/nous-ergon-ops-incident-aging/incidents.json
+    sections:
+      - type: tiles
+        title: Open by severity
+        empty: "No data yet: ops/checks/nous-ergon-ops-incident-aging/summary.json has not been published"
+        tiles:
+          - {label: SEV1 open, field: open_sev1, select: {kind: signal, facets: {record: incidents-summary}}}
+          - {label: SEV2 open, field: open_sev2, select: {kind: signal, facets: {record: incidents-summary}}}
+          - {label: SEV3 open, field: open_sev3, select: {kind: signal, facets: {record: incidents-summary}}}
+          - {label: SEV4 open, field: open_sev4, select: {kind: signal, facets: {record: incidents-summary}}}
+      - type: tiles
+        title: Age limits and the last 30 days
+        empty: "No data yet: ops/checks/nous-ergon-ops-incident-aging/summary.json has not been published"
+        tiles:
+          - {label: Past their age limit, field: past_limit_total, select: {kind: signal, facets: {record: incidents-summary}}}
+          - {label: SEV1 or SEV2 past limit, field: past_limit_sev1_sev2, select: {kind: signal, facets: {record: incidents-summary}}}
+          - {label: Occurred in the last 30 days, field: occurred_last_30d, select: {kind: signal, facets: {record: incidents-summary}}}
+          - {label: Closed in the last 30 days, field: closed_last_30d, select: {kind: signal, facets: {record: incidents-summary}}}
+      - type: table
+        title: Past their age limit, most severe first
+        empty: "None past their age limit, or incidents.json has not been published"
+        select: {kind: incident, facets: {pane: incidents, status: open-over-limit}}
+        fields: [sev, title, age_days, age_limit_days, occurred, classes, issue]
+        sortable: [sev, age_days, occurred]
+        sort: sev
+        sort_order: [SEV1, SEV2, SEV3, SEV4, UNLABELLED]
+        limit: 200
+      - type: table
+        title: Open within their age limit, most severe first
+        empty: "No open incidents within their limit, or incidents.json has not been published"
+        select: {kind: incident, facets: {pane: incidents, status: open}}
+        fields: [sev, title, age_days, age_limit_days, occurred, classes, issue]
+        sortable: [sev, age_days, occurred]
+        sort: sev
+        sort_order: [SEV1, SEV2, SEV3, SEV4, UNLABELLED]
+        limit: 200
+      - type: table
+        title: Closed, every record, most recent first
+        empty: "No closed incidents, or incidents.json has not been published"
+        select: {kind: incident, facets: {pane: incidents, status: closed}}
+        fields: [sev, title, occurred, closed, classes, issue]
+        sortable: [sev, occurred, closed]
+        sort: -closed
+        limit: 500

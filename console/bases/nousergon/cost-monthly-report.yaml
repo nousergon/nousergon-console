@@ -1,0 +1,23 @@
+name: cost-monthly-report
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/aws_spend/monthly/
+  kind: run
+  format: object
+  body: markdown
+  question: What did each month's budget review say, line by line?
+  key_pattern: "^ops/aws_spend/monthly/(?P<month>\\d{4}-\\d{2})\\.md$"
+  id_template: "cost-monthly-report:{month}"
+  label_template: "Budget review {month}"
+  as_of_field: last_modified
+  state_default: HEALTHY
+  facets:
+    pane: {value: cost}
+    meter: {value: monthly-report}
+    month: {path: month}
+  fields:
+    month: {path: month, render: text}
+    written: {path: last_modified, render: text}

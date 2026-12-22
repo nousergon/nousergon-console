@@ -1,0 +1,27 @@
+name: data-collection-phase-ladder
+kind: s3-records
+enabled: true
+produces: [decision]
+config:
+  bucket: ${research_bucket}
+  prefix: data_collection/gates/
+  kind: decision
+  question: Which data-collection phase is the gate on, is it met, and is any phase out of order?
+  key_pattern: "data_collection/gates/ladder\\.json$"
+  records_path: phases
+  id_template: "{decision_id}"
+  as_of_field: generated_utc
+  state_field: console_state
+  facets:
+    pane: {value: data-collector}
+    data_collection: {value: phase}
+  fields:
+    ladder_state: {path: state}
+    current_phase: {path: current_phase, render: text}
+    phases_met: {path: phases_met, render: count, unit: phases, baseline: none, of: phases_total}
+    phases_total: {path: phases_total, render: count, unit: phases, baseline: none}
+    clauses_met: {path: clauses_met, render: count}
+    clauses_total: {path: clauses_total, render: count}
+    clauses_unmeasurable: {path: clauses_unmeasurable, render: count}
+    read_on: {path: read_on}
+    detail: {path: detail}

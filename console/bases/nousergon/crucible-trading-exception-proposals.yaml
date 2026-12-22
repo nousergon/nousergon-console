@@ -1,0 +1,26 @@
+name: crucible-trading-exception-proposals
+kind: s3-records
+enabled: true
+produces: [decision]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/trader/exception_proposals/
+  kind: decision
+  question: For each filed break, what does the deterministic rule say it is and what should happen next?
+  key_pattern: "^crucible/trader/exception_proposals/(?P<day>\\d{4}-\\d{2}-\\d{2})\\.json$"
+  records_path: proposals
+  id_template: "crucible-trading:proposal@{day}:{proposal_id}"
+  as_of_field: proposed_at
+  state_field: action
+  facets:
+    pane: {value: crucible-v2}
+    crucible_trading: {value: exception-proposal}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    exception_class: {path: class, render: text}
+    nature: {path: nature, render: text}
+    action: {path: action, render: text}
+    rationale: {path: rationale, render: text}
+    promotable: {path: promotable, render: text}
+    held: {path: held, render: text}
+    rule_id: {path: rule_id, render: text}

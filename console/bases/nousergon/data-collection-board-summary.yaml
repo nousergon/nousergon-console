@@ -1,0 +1,27 @@
+name: data-collection-board-summary
+kind: s3-records
+enabled: true
+produces: [decision]
+config:
+  bucket: ${research_bucket}
+  prefix: data_collection/gates/board/
+  kind: decision
+  question: How many data-collection board clauses are MET, UNMET, UNMEASURABLE, UNCONNECTED and RETIRED right now?
+  key_pattern: "data_collection/gates/board/latest\\.json$"
+  id_template: "data-collection-board:summary"
+  as_of_field: generated_utc
+  cadence: 1d
+  facets:
+    pane: {value: data-collector}
+    data_collection: {value: summary}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    clauses_met: {path: clauses_met, render: count, unit: clauses, baseline: none, of: clauses_total}
+    clauses_unmet: {path: clauses_unmet, render: count, unit: clauses, baseline: none, of: clauses_total}
+    clauses_unmeasurable: {path: transparency_gap, render: count, unit: clauses, baseline: none, of: clauses_total}
+    clauses_unconnected: {path: clauses_unconnected, render: count, unit: clauses, baseline: none}
+    clauses_retired: {path: clauses_retired, render: count, unit: clauses, baseline: none}
+    clauses_standing: {path: clauses_standing, render: count, unit: clauses, baseline: none}
+    clauses_total: {path: clauses_total, render: count, unit: clauses, baseline: none}
+    units_connected: {path: connection_counts.connected, render: count, unit: units, baseline: none, of: units_total}
+    units_total: {path: connection_counts.units_total, render: count, unit: units, baseline: none}

@@ -1,0 +1,27 @@
+pages:
+  retros:
+    title: Retros
+    question: Which incident retros exist, public and private, and where is each one written up?
+    variables: [visibility, severity]
+    links:
+      - title: Incidents (open, past their age limit, and closed)
+        url: /page/incidents
+      - title: Private retros (nous-ergon-ops retros/)
+        url: https://github.com/nousergon/nous-ergon-ops/tree/main/retros
+      - title: Public retros (nousergon.ai/retros)
+        url: https://nousergon.ai/retros/
+      - title: "Source (ops/checks/nous-ergon-ops-incident-aging/retros.json, every 4 hours)"
+        url: https://us-east-1.console.aws.amazon.com/s3/object/${research_bucket}?region=us-east-1&prefix=ops/checks/nous-ergon-ops-incident-aging/retros.json
+    sections:
+      - type: text
+        title: What is listed
+        body: >-
+          Each row links to a private or public incident retro; both marks a private retro with a public write-up linked in the last column.
+      - type: table
+        title: Every retro, newest first
+        empty: "No retros yet, or ops/checks/nous-ergon-ops-incident-aging/retros.json has not been published"
+        select: {kind: signal, facets: {pane: retros}}
+        fields: [date, severity, visibility, title, domain, summary, url, other_version]
+        sort: -date
+        sortable: [date, severity, visibility]
+        limit: 500

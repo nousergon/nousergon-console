@@ -1,0 +1,15 @@
+name: weekly-preflight-assertions
+kind: cloudwatch-metrics
+enabled: true
+produces: [component]
+config:
+  region: us-east-1
+  namespace: AlphaEngine/WeeklyPreflight
+  dimension: Profile
+  invocations_metric: ChecksRan
+  errors_metric: RequiredChecksSkipped
+  window_minutes: 10080
+  history_days: 30
+  cadence_seconds: 900
+  discovery_facet: pipeline
+  discovery_value: weekly-freshness-preflight

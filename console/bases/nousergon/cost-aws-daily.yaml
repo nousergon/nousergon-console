@@ -1,0 +1,31 @@
+name: cost-aws-daily
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/checks/cost_ledger/table
+  kind: run
+  question: How does each AWS service's daily spend compare with its daily budget?
+  key_pattern: "ops/checks/cost_ledger/table\\.json$"
+  records_path: daily_charts
+  id_template: "cost2-aws-daily:{key}"
+  as_of_field: checked_at
+  state_field: pace
+  state_map:
+    under: HEALTHY
+    over: DEGRADED
+    unbudgeted: DEGRADED
+  facets:
+    pane: {value: cost}
+    meter: {value: aws-daily}
+    service: {path: key}
+  fields:
+    service: {path: key, render: text}
+    daily_usd: {path: daily_usd, render: timeseries, unit: usd, baseline: none, of: daily_budget_usd}
+    daily_budget_usd: {path: daily_budget_usd, render: value, unit: usd, baseline: none}
+    days_over_daily_budget: {path: days_over_daily_budget, render: count, unit: days, baseline: none}
+    peak_day_usd: {path: peak_day_usd, render: value, unit: usd, baseline: none}
+    through: {path: through, render: text}
+    verdict: {path: verdict, render: text}
+    why: {path: why, render: text}

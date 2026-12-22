@@ -1,0 +1,138 @@
+pages:
+  merge-queue:
+    title: Merge queue dequeues, code size, duplication and fixes
+    section: ops
+    question: Why were pull requests taken out of the merge queue in each repo, how many lines of code and duplicate lines does each repo hold, and what share of its main commits are fixes?
+    links:
+      - title: How each cause is decided (runbooks/gha-billing-daily.md)
+        url: https://github.com/nousergon/nous-ergon-ops/blob/main/runbooks/gha-billing-daily.md
+      - title: "Source (ops/checks/gha-billing-daily/repo_days.json)"
+        url: https://us-east-1.console.aws.amazon.com/s3/object/${research_bucket}?region=us-east-1&prefix=ops/checks/gha-billing-daily/repo_days.json
+      - title: GitHub Actions per day
+        url: /page/gha
+    sections:
+      - type: text
+        title: How each dequeue is classified
+        body: >-
+          A dequeue is a queue removal that did not merge. **Own failure**: a workflow failed on
+          the PR's own queue entry and on neither commit it was built on. **Groupmate failure**:
+          the same workflow also failed on the entry ahead of it. **Main red**: the same workflow
+          also failed on the base-branch commit outside the queue. **Cross-repo stale registry row**
+          means an ops registry guard confirmed a component in another repository was absent.
+          **Merge conflict**: the queue built no entry for the PR before removing it. **Removed by
+          actor**: a person or another
+          app removed it. **Unknown**: none of these could be shown, such as a cancelled or
+          timed-out entry. An empty cell is a day recorded before the field existed.
+          **Lines of code** are non-blank lines per language, classified by extension as GitHub
+          Linguist does, leaving out files .gitattributes marks generated, vendored or
+          documentation, JSON, lockfiles and other data, and audit, evidence and fixture
+          directories. Workflows are GitHub Actions YAML and count as code; other YAML is
+          data and, like markdown, has its own row outside code lines. There is no gate on it.
+          **Duplicate lines** are pylint's duplicate-code (R0801) total over the same Python
+          files: blocks of 4 or more lines alike once comments, docstrings, imports and
+          signatures are stripped, counted once per extra copy; the three largest blocks are
+          listed. **Fix share** is, over the 7 UTC days ending that day, the share of commits on
+          main (first parent, one per merged PR) whose PR title is fix, hotfix or revert. No gate.
+      - type: chart
+        title: Ops queue dropout rate over seven UTC days
+        empty: No measured queue admissions in this period
+        select: {kind: signal, facets: {record: gha-repo-day, repo: nous-ergon-ops}}
+        fields: [queue_dropout_rate_7d_pct]
+        x: day
+        sort: day
+        limit: 60
+      - type: chart
+        title: nous-ergon-ops dequeues per UTC day, by cause (approval, registry, own and groupmate failures)
+        empty: "No data yet: repo_days.json has not been published"
+        select: {kind: signal, facets: {record: gha-repo-day, repo: nous-ergon-ops}}
+        fields: [approval_missing, cross_repo_stale_registry_row, own_failure, groupmate_failure]
+        x: day
+        sort: day
+        limit: 60
+      - type: chart
+        title: nous-ergon-ops dequeues per UTC day, by cause (red main, conflict, removed, unknown)
+        empty: "No data yet: repo_days.json has not been published"
+        select: {kind: signal, facets: {record: gha-repo-day, repo: nous-ergon-ops}}
+        fields: [main_red, merge_conflict, removed_by_actor, unknown]
+        x: day
+        sort: day
+        limit: 60
+      - type: chart
+        title: alpha-engine-config dequeues per UTC day, by cause
+        empty: "No data yet: repo_days.json has not been published"
+        select: {kind: signal, facets: {record: gha-repo-day, repo: alpha-engine-config}}
+        fields: [own_failure, groupmate_failure, main_red, merge_conflict, removed_by_actor, unknown]
+        x: day
+        sort: day
+        limit: 60
+      - type: chart
+        title: nous-ergon-ops lines of code by language (non-blank)
+        empty: "No data yet: repo_days.json has not been published"
+        select: {kind: signal, facets: {record: gha-repo-day, repo: nous-ergon-ops}}
+        fields: [code_lines, lines_python, lines_shell, lines_workflows, lines_typescript, lines_rust]
+        x: day
+        sort: day
+        limit: 60
+      - type: chart
+        title: nous-ergon-ops YAML data and markdown lines (non-blank; not code)
+        empty: "No data yet: repo_days.json has not been published"
+        select: {kind: signal, facets: {record: gha-repo-day, repo: nous-ergon-ops}}
+        fields: [lines_yaml, lines_markdown]
+        x: day
+        sort: day
+        limit: 60
+      - type: chart
+        title: alpha-engine-config lines of code by language (non-blank)
+        empty: "No data yet: repo_days.json has not been published"
+        select: {kind: signal, facets: {record: gha-repo-day, repo: alpha-engine-config}}
+        fields: [code_lines, lines_python, lines_shell, lines_workflows, lines_typescript, lines_rust]
+        x: day
+        sort: day
+        limit: 60
+      - type: chart
+        title: alpha-engine-config YAML data and markdown lines (non-blank; not code)
+        empty: "No data yet: repo_days.json has not been published"
+        select: {kind: signal, facets: {record: gha-repo-day, repo: alpha-engine-config}}
+        fields: [lines_yaml, lines_markdown]
+        x: day
+        sort: day
+        limit: 60
+      - type: chart
+        title: nous-ergon-ops duplicate Python lines (pylint duplicate-code)
+        empty: "No data yet: repo_days.json has not been published"
+        select: {kind: signal, facets: {record: gha-repo-day, repo: nous-ergon-ops}}
+        fields: [duplicate_lines]
+        x: day
+        sort: day
+        limit: 60
+      - type: chart
+        title: nous-ergon-ops fix share of main commits, 7 days ending each day
+        empty: "No data yet: repo_days.json has not been published"
+        select: {kind: signal, facets: {record: gha-repo-day, repo: nous-ergon-ops}}
+        fields: [fix_share_7d]
+        x: day
+        sort: day
+        limit: 60
+      - type: chart
+        title: alpha-engine-config duplicate Python lines (pylint duplicate-code)
+        empty: "No data yet: repo_days.json has not been published"
+        select: {kind: signal, facets: {record: gha-repo-day, repo: alpha-engine-config}}
+        fields: [duplicate_lines]
+        x: day
+        sort: day
+        limit: 60
+      - type: chart
+        title: alpha-engine-config fix share of main commits, 7 days ending each day
+        empty: "No data yet: repo_days.json has not been published"
+        select: {kind: signal, facets: {record: gha-repo-day, repo: alpha-engine-config}}
+        fields: [fix_share_7d]
+        x: day
+        sort: day
+        limit: 60
+      - type: table
+        title: Per repo and UTC day, newest first
+        empty: "No data yet: repo_days.json has not been published"
+        select: {kind: signal, facets: {record: gha-repo-day}}
+        fields: [day, repo, queue_dropout_rate_7d_pct, dequeues, approval_missing, cross_repo_stale_registry_row, own_failure, groupmate_failure, main_red, merge_conflict, removed_by_actor, unknown, code_lines, lines_python, lines_shell, lines_workflows, lines_yaml, lines_typescript, lines_rust, lines_markdown, duplicate_lines, python_lines, main_commits_7d, fix_commits_7d, fix_share_7d, duplicate_top, commit, run_id]
+        sort: -day
+        limit: 200

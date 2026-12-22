@@ -1,0 +1,25 @@
+name: watch-list-weeks
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/reading-list/watch/
+  kind: run
+  format: object
+  body: markdown
+  question: What did each week's courses, videos and podcasts list say, in full?
+  key_pattern: "^ops/reading-list/watch/week-(?P<week>\\d{4}-\\d{2}-\\d{2})\\.md$"
+  id_template: "report:{week}:watch-list"
+  date_fields:
+    weekof: {path: week}
+  label_template: "Courses, videos and podcasts, week of {weekof:%a %-m/%-d}"
+  job_label: Courses, videos and podcasts
+  as_of_field: last_modified
+  state_default: HEALTHY
+  facets:
+    pane: {value: reports}
+    report: {value: watch-list}
+  fields:
+    week: {path: week, render: text}
+    published: {path: last_modified, render: text}

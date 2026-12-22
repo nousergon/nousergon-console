@@ -1,0 +1,53 @@
+name: llm-calls-day
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/checks/llm_calls/
+  key_pattern: '^ops/checks/llm_calls/table\.json$'
+  kind: signal
+  records_path: rows
+  id_template: "llm-calls:day:{day}:cat:{category}:mod:{model}:src:{source}"
+  as_of_field: day
+  state_field: state
+  state_default: partial
+  question: How many LLM calls were made by purpose and model, and what was their context size and efficiency?
+  facets:
+    record: {value: llm-calls-day}
+    category: {path: category}
+    model: {path: model}
+    source: {path: source}
+  fields:
+    day: {render: text}
+    category: {render: text}
+    model: {render: text}
+    source: {render: text}
+    per_call: {render: text}
+    state: {render: text}
+    calls: {render: count}
+    calls_failed: {render: count}
+    calls_retried: {render: count}
+    calls_fallback: {render: count}
+    distinct_runs: {render: count}
+    items_completed: {render: count}
+    context_input_tokens_mean: {render: count}
+    context_input_tokens_median: {render: count}
+    context_input_tokens_p95: {render: count}
+    context_input_tokens_max: {render: count}
+    context_over_50k_pct: {render: value}
+    context_over_150k_pct: {render: value}
+    output_tokens_mean: {render: count}
+    output_tokens_p95: {render: count}
+    output_to_input_ratio: {render: value}
+    tokens_prompt: {render: count}
+    tokens_completion: {render: count}
+    tokens_cached: {render: count}
+    tokens_total: {render: count}
+    cached_share_pct: {render: value}
+    cache_read_calls: {render: count}
+    latency_mean_ms: {render: value}
+    latency_p95_ms: {render: value}
+    spend_usd: {render: value}
+    meter_points: {render: value}
+    reasons: {render: text}

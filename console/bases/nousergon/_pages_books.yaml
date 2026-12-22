@@ -1,0 +1,84 @@
+pages:
+  books:
+    product: crucible
+    title: Books
+    section: back-office
+    question: Does the ledger agree with the broker each day, and what did it post, adjust and leave in suspense?
+    variables: [books_day]
+    default_newest: [books_day]
+    links:
+      - title: Exception review desk
+        url: /page/back-office
+    sections:
+      - type: tiles
+        title: Latest day
+        empty: The ledger has not published a daily check yet.
+        tiles:
+          - {label: Trading day, field: trading_day, select: {facets: {books: day}}}
+          - {label: Agrees with the broker, field: clean, select: {facets: {books: day}}}
+          - {label: Trial balance, field: trial_balance_usd, select: {facets: {books: day}}}
+          - {label: Cash in suspense, field: suspense_cash_usd, select: {facets: {books: day}}}
+          - {label: Open breaks, field: open_breaks, select: {facets: {books: day}}, also: [{field: cleared_today, label: cleared today}]}
+          - {label: Ledger cash, field: ledger_cash_usd, select: {facets: {books: day}}, also: [{field: broker_cash_usd, label: broker}]}
+      - type: table
+        title: Every day against the broker
+        empty: The ledger has not published a daily check yet.
+        select: {facets: {books: day}}
+        fields: [trading_day, tenant, clean, entries_today, trial_balance_usd, ledger_cash_usd, broker_cash_usd, suspense_cash_usd, open_breaks, cleared_today, rounded_to_broker_usd]
+        sort: -trading_day
+        limit: 30
+      - type: table
+        title: "Master ledger: cash against the broker on the picked day"
+        empty: The ledger has not published its views for this day yet.
+        select: {facets: {books: tieout, books_unit: cents}}
+        fields: [item, ledger_usd, broker_usd, difference_usd, in_suspense_usd, open_since, break_card]
+        sort: item
+        limit: 5
+      - type: table
+        title: "Master ledger: each position against the broker on the picked day"
+        empty: The ledger has not published its views for this day yet.
+        select: {facets: {books: tieout, books_unit: shares}}
+        fields: [item, ledger_shares, broker_shares, difference_shares, in_suspense_shares, open_since, break_card]
+        sort: item
+        limit: 60
+      - type: text
+        title: How to read the trial balance
+        body: |
+          Every account the ledger has ever posted to, at the close of the picked day. The total is the
+          trial balance tile above, and it is always 0.
+
+          A securities account for a name the fund no longer holds can show a large balance with
+          0 shares. That is not a break. Positions held when the ledger opened on 2026-10-30 were
+          booked with no cost (`cost_basis: not established at opening`), so selling one credits the
+          proceeds against a zero cost. Recognising those gains properly is tracked on
+          alpha-engine-config#13787.
+      - type: table
+        title: "Master ledger: trial balance by account at the close of the picked day"
+        empty: The ledger has not published its views for this day yet.
+        select: {facets: {books: account}}
+        fields: [account, balance_usd, postings_to_date, broker_account]
+        sort: account
+        sortable: [account, balance_usd, postings_to_date]
+        limit: 200
+      - type: table
+        title: "Master ledger: every posting on the picked day, with the balance it left"
+        empty: Nothing was posted on this day.
+        select: {facets: {books: posting}}
+        fields: [kind, event, account, amount_usd, shares, balance_after_usd, shares_after, source, source_document, entry]
+        sort: account
+        sortable: [kind, account, amount_usd]
+        limit: 400
+      - type: table
+        title: Adjustments and gaps
+        empty: No adjustment or gap has been posted.
+        select: {facets: {books: entry, books_attention: "*"}}
+        fields: [trading_day, kind, event, postings, decision]
+        sort: -trading_day
+        limit: 50
+      - type: table
+        title: Every journal entry
+        empty: The ledger has not posted a journal yet.
+        select: {facets: {books: entry}}
+        fields: [trading_day, kind, event, postings, source]
+        sort: -trading_day
+        limit: 200

@@ -1,0 +1,23 @@
+name: data-collection-units
+kind: s3-records
+enabled: true
+produces: [component]
+config:
+  bucket: ${research_bucket}
+  prefix: data_collection/gates/board/
+  kind: component
+  question: Did this data-collection unit's recent runs record ok?
+  key_pattern: "data_collection/gates/board/latest\\.json$"
+  records_path: units
+  id_template: "{component_id}"
+  as_of_field: as_of
+  state_field: console_state
+  cadence: 1d
+  facets:
+    data_collection: {value: unit}
+  fields:
+    unit_id: {path: unit_id, render: text}
+    run_record: {path: detail, render: text}
+    run_record_state: {path: state, render: text}
+    run_as_of: {path: run_as_of, render: text}
+    clause: {path: clause, render: text}

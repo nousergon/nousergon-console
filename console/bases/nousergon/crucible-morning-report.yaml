@@ -1,0 +1,27 @@
+name: crucible-morning-report
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/runs/report.morning/
+  kind: run
+  question: What did each Crucible v2 morning report say, and where is the full update?
+  key_pattern: "^crucible/runs/report\\.morning/(?P<day>\\d{4}-\\d{2}-\\d{2})/(?P<delivered>\\d{4}-\\d{2}-\\d{2})/history_row\\.json$"
+  id_template: "crucible-morning-report:{day}:{delivered}"
+  evidence_template: "{comment_url}"
+  date_fields:
+    sent_on: {path: delivered}
+    covers: {path: day}
+  label_template: "{sent_on:%a %-m/%-d} Crucible v2 morning report (trading day {covers:%-m/%-d})"
+  state_default: HEALTHY
+  window_days: 14
+  facets:
+    pane: {value: crucible-v2}
+    pipeline: {value: crucible-morning-report}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    delivered_pt: {path: delivered_pt, render: text}
+    acceptance_met: {path: acceptance_met, render: count, unit: criteria, baseline: none, of: acceptance_total}
+    acceptance_total: {path: acceptance_total, render: count, unit: criteria, baseline: none}
+    comment_url: {path: comment_url, render: link}

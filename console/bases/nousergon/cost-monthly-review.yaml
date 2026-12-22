@@ -1,0 +1,36 @@
+name: cost-monthly-review
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/aws_spend/monthly/latest
+  kind: run
+  question: Did each month finish inside its budget, and is the figure final?
+  key_pattern: "ops/aws_spend/monthly/latest\\.json$"
+  records_path: months
+  id_template: "cost-monthly:{month}"
+  label_template: "{month_name} budget review"
+  as_of_field: checked_at
+  state_field: [grade, pace]
+  state_map:
+    under: HEALTHY
+    over: DEGRADED
+    closed: HEALTHY
+  facets:
+    pane: {value: cost}
+    meter: {value: monthly-review}
+    month: {path: month}
+  fields:
+    month: {path: month, render: text}
+    status: {path: status, render: text}
+    pace: {path: pace, render: text}
+    actual_usd: {path: actual_usd, render: value, unit: usd, baseline: none, of: budget_usd}
+    budget_usd: {path: budget_usd, render: value, unit: usd, baseline: none}
+    over_usd: {path: over_usd, render: value, unit: usd, baseline: none}
+    over_pct: {path: over_pct, render: ratio}
+    aws_usd: {path: aws_usd, render: value, unit: usd, baseline: none, of: aws_budget_usd}
+    aws_budget_usd: {path: aws_budget_usd, render: value, unit: usd, baseline: none}
+    over_lines: {path: over_lines, render: text}
+    verdicts: {path: verdicts, render: text}
+    report_key: {path: report_key, render: text}

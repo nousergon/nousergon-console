@@ -1,0 +1,27 @@
+name: perf-annotations-promotions
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/champions/
+  kind: signal
+  question: When did each Crucible v2 slot's champion last change, and to which arm?
+  key_pattern: "^crucible/champions/(?P<slot>[a-z]+)/current\\.json$"
+  id_template: "perf:promotion:{slot}"
+  label_template: "slot {slot} champion {arm_id}"
+  as_of_field: decided_at
+  state_default: HEALTHY
+  facets:
+    pane: {value: performance}
+    perf: {value: annotation}
+    annotation: {value: promotion}
+    slot: {path: slot}
+  fields:
+    decided_at: {path: decided_at, render: text}
+    arm_id: {path: arm_id, render: text}
+    slot: {path: slot, render: text}
+    promotion_source: {path: promotion_source, render: text}
+    moved: {path: evidence.moved, render: text}
+    reason: {path: evidence.reason, render: text}
+    code_sha: {path: code_sha, render: text}

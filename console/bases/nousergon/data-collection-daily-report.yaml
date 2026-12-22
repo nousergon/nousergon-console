@@ -1,0 +1,25 @@
+name: data-collection-daily-report
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${research_bucket}
+  prefix: data_collection/runs/report.daily/
+  kind: run
+  question: What did each data-collection daily update tell the operator, and where is the full update?
+  key_pattern: "^data_collection/runs/report\\.daily/(?P<trading_day>\\d{4}-\\d{2}-\\d{2})/(?P<calendar_date>\\d{4}-\\d{2}-\\d{2})/history_row\\.json$"
+  id_template: "data-collection:report.daily@{calendar_date}"
+  job_label: Data-collection daily update
+  state_default: HEALTHY
+  facets:
+    pane: {value: data-collector}
+    pipeline: {value: data-collection-report}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    phase: {path: columns.phase, render: text}
+    phases_met: {path: columns.phases MET, render: text}
+    board_met: {path: columns.board met, render: text}
+    moved: {path: columns.moved, render: text}
+    unmeasurable: {path: columns.unmeasurable, render: text}
+    delivered: {path: delivered_local, render: text}
+    update_url: {path: update_url, render: text}

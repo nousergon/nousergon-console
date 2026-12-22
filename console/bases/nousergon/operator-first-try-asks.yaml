@@ -1,0 +1,26 @@
+name: operator-first-try-asks
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/operator-asks/
+  kind: signal
+  key_pattern: "^ops/operator-asks/first-try\\.json$"
+  as_of_field: generated_utc
+  cadence: 1d
+  question: Which operator asks failed on their first run, and did they work later?
+  records_path: asks
+  id_template: "operator-first-try:ask:{id}"
+  facets:
+    pane: {value: operator-first-try}
+    table: {value: ask}
+    outcome: {path: outcome}
+  fields:
+    id: {path: id, render: text}
+    built_utc: {path: built_utc, render: text}
+    thread: {path: thread, render: text}
+    family: {path: family, render: text}
+    outcome: {path: outcome, render: text}
+    attempts: {path: attempts, render: count, unit: runs, baseline: none}
+    eventually_ok: {path: eventually_ok, render: text}

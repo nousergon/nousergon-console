@@ -1,0 +1,24 @@
+name: crucible-model-drift-predictions
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/drift/
+  kind: signal
+  question: How far has each arm's prediction distribution moved from its own earlier cross-sections (PSI)?
+  key_pattern: "^crucible/drift/(?P<day>\\d{4}-\\d{2}-\\d{2})/input_predictions\\.json$"
+  records_path: "psi_by_arm.*"
+  group_field: arm
+  value_field: psi
+  id_template: "crucible-drift-prediction:{day}:{arm}"
+  state_default: measured
+  window_days: 14
+  facets:
+    pane: {value: crucible-v2}
+    crucible_models: {value: drift-prediction}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    arm: {path: arm, render: text}
+    psi: {path: psi, unit: psi, baseline: none}
+    worst_arm: {path: worst_arm, render: text}

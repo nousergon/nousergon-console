@@ -1,0 +1,29 @@
+name: back-office-summary
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/trader/exception_scores/
+  kind: signal
+  question: How many reconciliation breaks wait for a decision, how many are overdue, and how often has the reviewer agreed with the proposer?
+  key_pattern: "^crucible/trader/exception_scores/current\\.json$"
+  id_template: "back-office:summary"
+  label_template: "Back office as of {trading_day}"
+  as_of_field: generated_at
+  state_default: HEALTHY
+  facets:
+    back_office: {value: summary}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    queue: {path: totals.queue, render: count, unit: proposals}
+    overdue: {path: totals.overdue, render: count, unit: proposals}
+    oldest_age_trading_days: {path: totals.oldest_age_trading_days, render: count, unit: trading days}
+    proposals: {path: totals.proposals, render: count, unit: proposals}
+    agree: {path: totals.agree, render: count, unit: decisions}
+    correct: {path: totals.correct, render: count, unit: decisions}
+    defer: {path: totals.defer, render: count, unit: decisions}
+    agreement: {path: totals.agreement, unit: ratio, baseline: none}
+    orphan_decisions: {path: totals.orphan_decisions, render: count, unit: decisions}
+    auto_apply: {path: auto_apply, render: text}
+    age_limit_trading_days: {path: age_limit_trading_days, render: count, unit: trading days}

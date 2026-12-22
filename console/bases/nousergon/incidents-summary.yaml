@@ -1,0 +1,30 @@
+name: incidents-summary
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/checks/nous-ergon-ops-incident-aging/
+  kind: signal
+  question: How many incidents are open at each severity, and how many are past their age limit?
+  key_pattern: "^ops/checks/nous-ergon-ops-incident-aging/summary\\.json$"
+  id_template: "incidents:summary"
+  label_template: "Incidents summary"
+  as_of_field: generated_utc
+  state_field: status
+  state_map: {ok: HEALTHY, attention: DEGRADED, error: FAILED}
+  facets:
+    record: {value: incidents-summary}
+    pane: {value: incidents}
+  fields:
+    open_sev1: {path: open_sev1, render: count, unit: open, baseline: none}
+    open_sev2: {path: open_sev2, render: count, unit: open, baseline: none}
+    open_sev3: {path: open_sev3, render: count, unit: open, baseline: none}
+    open_sev4: {path: open_sev4, render: count, unit: open, baseline: none}
+    open_total: {path: open_total, render: count, unit: open, baseline: none}
+    past_limit_total: {path: past_limit_total, render: count, unit: incidents, baseline: none}
+    past_limit_sev1_sev2: {path: past_limit_sev1_sev2, render: count, unit: incidents, baseline: none}
+    occurred_last_30d: {path: occurred_last_30d, render: count, unit: incidents, baseline: none}
+    closed_last_30d: {path: closed_last_30d, render: count, unit: incidents, baseline: none}
+    unlabelled: {path: unlabelled, render: count, unit: incidents, baseline: none}
+    status_summary: {path: status_summary, render: text}

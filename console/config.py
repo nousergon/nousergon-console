@@ -43,8 +43,9 @@ from .adapters import (
     yaml_directory,
 )
 from . import demo as demo_mode
-from .config_dir import (FragmentError, assemble as assemble_fragments, describe_read_error,
-                         entries, entry_id, fragment_files, load_config_yaml, with_presets)
+from .config_dir import (FragmentError, assemble as assemble_fragments, base_leaks, describe_read_error,
+                         entries, entry_id, fragment_files, interpolate, load_config_yaml,
+                         with_presets)
 from .drivers import KNOWN_DRIVERS, SOURCE_PREFIX as DRIVER_SOURCE_PREFIX, resolve_bindings
 from .drivers.context import defaults as driver_defaults
 from .index import milestones as milestone_predicates
@@ -91,11 +92,11 @@ ADAPTERS = {
 #: the block's own parser checks its shape). Any other key is unknown
 #: (`unknown_keys`) unless it starts with `EXTENSION_PREFIX`.
 TOP_LEVEL_KEYS: dict[str, type | None] = {
-    "console": dict, "presets": list, "adapters": list, "registry": dict,
+    "console": dict, "presets": list, "bases": list, "adapters": list, "registry": dict,
     "registries": list, "registry_manifest": None, "sql_credentials": None,
     "actions": None, "citations": None, "demo": None, "exceptions_baseline": None,
     "home": None, "milestones": None, "pages": None, "planner": None,
-    "products": None, "reports": None, "ticks": None, "triage": None,
+    "products": None, "reports": None, "ticks": None, "triage": None, "values": dict,
 }
 
 #: The keys one `adapters:` entry (and so one `config.d/` adapter fragment)
@@ -118,20 +119,22 @@ _LOG = logging.getLogger(__name__)
 def load_config(path: str) -> dict[str, Any]:  # pyright: ignore[reportExplicitAny] - raw YAML
     """The config at `path`: one YAML file, or a `config.d/` directory of
     fragments assembled by `config_dir.assemble`, plus any named `presets:`,
-    with relative local paths resolved against the config's directory (raises
+    each `${name}` replaced from `values:` (`config_dir.interpolate`), with
+    relative local paths resolved against the config's directory (raises
     `FragmentError`, or `yaml.YAMLError` on a duplicate key).
 
     The serving path: anything `unknown_keys` names is logged as one warning
     and carried along unread, so a deployment's config that loads today keeps
     loading. `config check` refuses it (`check_config`)."""
-    config, unknown = _load(path)
+    config, unknown = _load(path, strict=False)
     if unknown:
         _LOG.warning("config.unknown path=%s ignored=%r", path, unknown)
     return config
 
 
-def _load(path: str) -> tuple[dict[str, Any], list[str]]:  # pyright: ignore[reportExplicitAny] - raw YAML
-    """`load_config`'s config, and what `unknown_keys` names in it."""
+def _load(path: str, *, strict: bool) -> tuple[dict[str, Any], list[str]]:  # pyright: ignore[reportExplicitAny] - raw YAML
+    """`load_config`'s config, and what `unknown_keys` names in it; `strict`
+    (`config check`) adds each value a named base restates (`base_leaks`)."""
     if os.path.isdir(path):
         config, base = assemble_fragments(path), path
     else:
@@ -140,8 +143,13 @@ def _load(path: str) -> tuple[dict[str, Any], list[str]]:  # pyright: ignore[rep
             raise refused(FragmentError, path, 'a config must be a mapping')
         config, base = cast("dict[str, object]", raw), os.path.dirname(path)
     _check_shapes(config)
-    config = resolve_local_paths(with_presets(config), os.path.abspath(base))
-    unknown = unknown_keys(config, path)
+    bases, values = config.get("bases"), config.get("values")
+    config, unused = interpolate(with_presets(config))
+    _check_shapes(config)
+    config = resolve_local_paths(config, os.path.abspath(base))
+    unknown = [*unknown_keys(config, path), *unused]
+    if strict and bases and values:  # both validated by the two calls above
+        unknown += base_leaks(cast("list[str]", bases), cast("dict[str, object]", values))
     if os.path.isdir(path) and not config.get("adapters"):
         raise FragmentError("; ".join([f"{path} declares no adapter (no adapter fragment "
                                        "and no preset)", *unknown]))
@@ -672,7 +680,7 @@ def check_config(path: str) -> list[str]:
     declared registry read as its adapter reads it (serve fails that source).
     """
     try:
-        config, errors = _load(path)
+        config, errors = _load(path, strict=True)
     except FragmentError as exc:
         return [f"{path}: {exc}"]
     except (OSError, yaml.YAMLError) as exc:

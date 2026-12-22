@@ -1,0 +1,295 @@
+name: sweep-nightly-table
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/checks/sweep_nightly/
+  key_pattern: '^ops/checks/sweep_nightly/table\.json$'
+  kind: signal
+  records_path: rows
+  id_template: "sweep-nightly:day:{day}"
+  as_of_field: day
+  state_field: state
+  state_default: unreported
+  question: What did the sweep plan, start and complete per unit of model usage for this Pacific day?
+  facets:
+    record: {value: sweep-nightly-table}
+  fields:
+    day: {render: text}
+    status: {render: text}
+    planned: {render: count}
+    started: {render: count}
+    completed: {render: count}
+    usage_pct: {render: value}
+    completed_per_pct: {render: value}
+    started_per_pct: {render: value}
+    planned_per_pct: {render: value}
+    problem_count: {render: count}
+    publication_state: {path: state, render: text}
+    generated_utc: {path: generated_utc, render: text}
+    day_start: {render: text}
+    claude_reached_at: {render: text}
+    codex_reached_at: {render: text}
+    deepseek_reached_at: {render: text}
+    cursor_reached_at: {render: text}
+    gemini_reached_at: {render: text}
+    written_at: {render: text}
+    open_prs_start: {render: count}
+    open_prs_end: {render: count}
+    open_issues_start: {render: count}
+    open_issues_end: {render: count}
+    open_prs_limit: {render: count}
+    open_prs_drafts_start: {render: count}
+    open_prs_drafts_end: {render: count}
+    open_counts_start_utc: {render: text}
+    open_counts_end_utc: {render: text}
+    open_prs_limit_check: {render: text}
+    open_prs_limit_note: {render: text}
+    open_prs_by_route_start: {render: text}
+    open_prs_by_route_end: {render: text}
+    open_prs_by_repo_end: {render: text}
+    open_issues_by_repo_end: {render: text}
+    open_counts_unreadable_start: {render: text}
+    open_counts_unreadable_end: {render: text}
+    open_counts_state: {render: text}
+    open_counts_notes: {render: text}
+    issues_opened: {render: count}
+    issues_closed_landed: {render: count}
+    issues_closed_parked: {render: count}
+    issues_closed_other: {render: count}
+    issues_net_change: {render: count}
+    errors_console_start: {render: count}
+    errors_console_end: {render: count}
+    errors_telegram_start: {render: count}
+    errors_telegram_end: {render: count}
+    errors_email_start: {render: count}
+    errors_email_end: {render: count}
+    gha_utc_day: {render: text}
+    gha_billed_minutes: {render: value}
+    gha_job_minutes: {render: value}
+    gha_top_workflows: {render: text}
+    merged_prs_total: {render: count}
+    merged_prs_by_repo: {render: text}
+    planned_completed: {render: count}
+    planned_awaiting_merge: {render: count}
+    planned_not_completed: {render: count}
+    pulled_in_started: {render: count}
+    pulled_in_completed: {render: count}
+    plan_completed_at: {render: text}
+    all_at_backstop_at: {render: text}
+    models_short: {render: text}
+    claude_usage_start_pct: {render: value, unit: pct}
+    claude_usage_end_pct: {render: value, unit: pct}
+    claude_usage_pct: {render: value, unit: pct}
+    claude_computed_backstop_pct: {render: value, unit: pct}
+    claude_effective_backstop_pct: {render: value, unit: pct}
+    claude_stop_basis: {render: text}
+    claude_reached_backstop: {render: text}
+    claude_short_of_backstop_pct: {render: value}
+    claude_stop_reason: {render: text}
+    codex_usage_start_pct: {render: value, unit: pct}
+    codex_usage_end_pct: {render: value, unit: pct}
+    codex_usage_pct: {render: value, unit: pct}
+    codex_computed_backstop_pct: {render: value, unit: pct}
+    codex_effective_backstop_pct: {render: value, unit: pct}
+    codex_stop_basis: {render: text}
+    codex_reached_backstop: {render: text}
+    codex_short_of_backstop_pct: {render: value}
+    codex_stop_reason: {render: text}
+    deepseek_usage_start_pct: {render: value, unit: pct}
+    deepseek_usage_end_pct: {render: value, unit: pct}
+    deepseek_usage_pct: {render: value, unit: pct}
+    deepseek_computed_backstop_pct: {render: value, unit: pct}
+    deepseek_effective_backstop_pct: {render: value, unit: pct}
+    deepseek_stop_basis: {render: text}
+    deepseek_reached_backstop: {render: text}
+    deepseek_short_of_backstop_pct: {render: value}
+    deepseek_stop_reason: {render: text}
+    cursor_usage_start_pct: {render: value, unit: pct}
+    cursor_usage_end_pct: {render: value, unit: pct}
+    cursor_usage_pct: {render: value, unit: pct}
+    cursor_computed_backstop_pct: {render: value, unit: pct}
+    cursor_effective_backstop_pct: {render: value, unit: pct}
+    cursor_stop_basis: {render: text}
+    cursor_reached_backstop: {render: text}
+    cursor_short_of_backstop_pct: {render: value}
+    cursor_stop_reason: {render: text}
+    gemini_usage_start_pct: {render: value, unit: pct}
+    gemini_usage_end_pct: {render: value, unit: pct}
+    gemini_usage_pct: {render: value, unit: pct}
+    gemini_computed_backstop_pct: {render: value, unit: pct}
+    gemini_effective_backstop_pct: {render: value, unit: pct}
+    gemini_stop_basis: {render: text}
+    gemini_reached_backstop: {render: text}
+    gemini_short_of_backstop_pct: {render: value}
+    gemini_stop_reason: {render: text}
+    total_note: {render: text}
+    claude_completed_per_pct: {render: value}
+    claude_started_per_pct: {render: value}
+    claude_planned_per_pct: {render: value}
+    codex_completed_per_pct: {render: value}
+    codex_started_per_pct: {render: value}
+    codex_planned_per_pct: {render: value}
+    deepseek_completed_per_pct: {render: value}
+    deepseek_started_per_pct: {render: value}
+    deepseek_planned_per_pct: {render: value}
+    cursor_completed_per_pct: {render: value}
+    cursor_started_per_pct: {render: value}
+    cursor_planned_per_pct: {render: value}
+    gemini_completed_per_pct: {render: value}
+    gemini_started_per_pct: {render: value}
+    gemini_planned_per_pct: {render: value}
+    cost_usd: {render: value}
+    completed_per_usd: {render: value}
+    started_per_usd: {render: value}
+    planned_per_usd: {render: value}
+    claude_cost_usd: {render: value}
+    claude_completed_per_usd: {render: value}
+    claude_started_per_usd: {render: value}
+    claude_planned_per_usd: {render: value}
+    codex_cost_usd: {render: value}
+    codex_completed_per_usd: {render: value}
+    codex_started_per_usd: {render: value}
+    codex_planned_per_usd: {render: value}
+    deepseek_cost_usd: {render: value}
+    deepseek_completed_per_usd: {render: value}
+    deepseek_started_per_usd: {render: value}
+    deepseek_planned_per_usd: {render: value}
+    cursor_cost_usd: {render: value}
+    cursor_completed_per_usd: {render: value}
+    cursor_started_per_usd: {render: value}
+    cursor_planned_per_usd: {render: value}
+    gemini_cost_usd: {render: value}
+    gemini_completed_per_usd: {render: value}
+    gemini_started_per_usd: {render: value}
+    gemini_planned_per_usd: {render: value}
+    claude_tokens_in: {render: count}
+    claude_tokens_out: {render: count}
+    claude_tokens_cached: {render: count}
+    claude_tokens_total: {render: count}
+    claude_completed_per_million_tokens: {render: value}
+    codex_tokens_in: {render: count}
+    codex_tokens_out: {render: count}
+    codex_tokens_cached: {render: count}
+    codex_tokens_total: {render: count}
+    codex_completed_per_million_tokens: {render: value}
+    deepseek_tokens_in: {render: count}
+    deepseek_tokens_out: {render: count}
+    deepseek_tokens_cached: {render: count}
+    deepseek_tokens_total: {render: count}
+    deepseek_completed_per_million_tokens: {render: value}
+    cursor_tokens_in: {render: count}
+    cursor_tokens_out: {render: count}
+    cursor_tokens_cached: {render: count}
+    cursor_tokens_total: {render: count}
+    cursor_completed_per_million_tokens: {render: value}
+    gemini_tokens_in: {render: count}
+    gemini_tokens_out: {render: count}
+    gemini_tokens_cached: {render: count}
+    gemini_tokens_total: {render: count}
+    gemini_completed_per_million_tokens: {render: value}
+    tokens_total_all: {render: count}
+    tokens_models_reporting: {render: count}
+    completed_per_million_tokens: {render: value}
+    feature_total: {render: count}
+    bug_total: {render: count}
+    other_total: {render: count}
+    feature_high: {render: count}
+    feature_medium: {render: count}
+    feature_low: {render: count}
+    feature_unlabelled: {render: count}
+    bug_high: {render: count}
+    bug_medium: {render: count}
+    bug_low: {render: count}
+    bug_unlabelled: {render: count}
+    claude_planned: {render: count}
+    claude_started: {render: count}
+    claude_drafted: {render: count}
+    claude_completed: {render: count}
+    claude_reviews: {render: count}
+    claude_rejects: {render: count}
+    claude_passes_with_edits: {render: count}
+    claude_median_minutes: {render: value}
+    claude_completed_share_pct: {render: value, unit: pct}
+    codex_planned: {render: count}
+    codex_started: {render: count}
+    codex_drafted: {render: count}
+    codex_completed: {render: count}
+    codex_reviews: {render: count}
+    codex_rejects: {render: count}
+    codex_passes_with_edits: {render: count}
+    codex_median_minutes: {render: value}
+    codex_completed_share_pct: {render: value, unit: pct}
+    deepseek_planned: {render: count}
+    deepseek_started: {render: count}
+    deepseek_drafted: {render: count}
+    deepseek_completed: {render: count}
+    deepseek_reviews: {render: count}
+    deepseek_rejects: {render: count}
+    deepseek_passes_with_edits: {render: count}
+    deepseek_median_minutes: {render: value}
+    deepseek_completed_share_pct: {render: value, unit: pct}
+    cursor_planned: {render: count}
+    cursor_started: {render: count}
+    cursor_drafted: {render: count}
+    cursor_completed: {render: count}
+    cursor_reviews: {render: count}
+    cursor_rejects: {render: count}
+    cursor_passes_with_edits: {render: count}
+    cursor_median_minutes: {render: value}
+    cursor_completed_share_pct: {render: value, unit: pct}
+    gemini_planned: {render: count}
+    gemini_started: {render: count}
+    gemini_drafted: {render: count}
+    gemini_completed: {render: count}
+    gemini_reviews: {render: count}
+    gemini_rejects: {render: count}
+    gemini_passes_with_edits: {render: count}
+    gemini_median_minutes: {render: value}
+    gemini_completed_share_pct: {render: value, unit: pct}
+    lane_claude_author_items: {render: count}
+    lane_codex_author_items: {render: count}
+    lane_claude_validator_items: {render: count}
+    lane_codex_validator_items: {render: count}
+    claude_validator_reject: {render: count}
+    codex_validator_reject: {render: count}
+    claude_validator_pass_edits: {render: count}
+    claude_throughput: {render: count}
+    codex_throughput: {render: count}
+    deepseek_throughput: {render: count}
+    cursor_throughput: {render: count}
+    claude_validations: {render: count}
+    codex_validations: {render: count}
+    committed_planned: {render: count}
+    committed_done: {render: count}
+    priority_prs: {render: count}
+    upkeep_prs: {render: count}
+    filler_prs: {render: count}
+    drafts_unvalidated: {render: count}
+    lane_claude_author_median_min: {render: value}
+    lane_codex_author_median_min: {render: value}
+    plan_points: {render: value}
+    cap_points: {render: value}
+    claude_share_pct: {render: value, unit: pct}
+    codex_share_pct: {render: value, unit: pct}
+    deepseek_share_pct: {render: value, unit: pct}
+    cursor_share_pct: {render: value, unit: pct}
+    claude_throughput_per_usd: {render: value}
+    codex_throughput_per_usd: {render: value}
+    deepseek_throughput_per_usd: {render: value}
+    cursor_throughput_per_usd: {render: value}
+    committed_delivered_pct: {render: value, unit: pct}
+    claude_line_used_pct: {render: value, unit: pct}
+    codex_line_used_pct: {render: value, unit: pct}
+    claude_points_used: {render: value}
+    claude_room_points: {render: value}
+    codex_points_used: {render: value}
+    codex_room_points: {render: value}
+    prs_per_claude_point: {render: value}
+    priority_share_pct: {render: value, unit: pct}
+    codex_queue_points: {render: value}
+    codex_points_left: {render: value}
+    problems: {render: link}
+    gaps: {render: text}
+    provenance: {render: text}

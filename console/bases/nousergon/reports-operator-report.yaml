@@ -1,0 +1,26 @@
+name: reports-operator-report
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${research_bucket}
+  keep_days: 30
+  prefix: ops/checks/console_review/reports/
+  kind: run
+  format: object
+  body: markdown
+  window_days: 7
+  question: What did the console operator find on its daily review of every console page — concerning readings and data or pages missing — and what did it hand to the evening sweep?
+  key_pattern: "^ops/checks/console_review/reports/(?P<cycle>\\d{4}-\\d{2}-\\d{2})\\.md$"
+  id_template: "report:{cycle}:operator-report"
+  date_fields:
+    day: {path: cycle}
+  label_template: "{day:%a %-m/%-d} operator report"
+  as_of_field: last_modified
+  state_default: HEALTHY
+  facets:
+    pane: {value: reports}
+    report: {value: operator-report}
+  fields:
+    cycle: {path: cycle, render: text}
+    published: {path: last_modified, render: text}

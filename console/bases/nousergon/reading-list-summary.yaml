@@ -1,0 +1,34 @@
+name: reading-list-summary
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/reading-list/
+  kind: run
+  question: This week's reading list, how much of it is new, how big is the backlog, and did every source answer?
+  key_pattern: "^ops/reading-list/index\\.json$"
+  id_template: "reading-list:summary"
+  label_template: "Reading list, week of {week}"
+  as_of_field: generated_at
+  state_field: summary.sources_failed
+  state_map:
+    "0": HEALTHY
+  state_default: DEGRADED
+  facets:
+    pane: {value: reading-list}
+    record: {value: reading-summary}
+  fields:
+    week: {path: summary.week, render: text}
+    picks: {path: summary.picks, render: count, unit: picks, baseline: none}
+    new_this_week: {path: summary.new_this_week, render: count, unit: items, baseline: none}
+    from_backlog: {path: summary.from_backlog, render: count, unit: picks, baseline: none, of: picks}
+    build_picks: {path: summary.build_picks, render: count, unit: picks, baseline: none, of: picks}
+    backlog_size: {path: summary.backlog_size, render: count, unit: items, baseline: none}
+    weeks_published: {path: summary.weeks_published, render: count, unit: weeks, baseline: none}
+    sources_ok: {path: summary.sources_ok, render: count, unit: sources, baseline: none}
+    sources_failed: {path: summary.sources_failed, render: count, unit: sources, baseline: none}
+    failed_sources: {path: summary.failed_sources, render: text}
+    notes: {path: summary.notes, render: text}
+    still_unread: {path: summary.still_unread, render: count, unit: picks, baseline: none, of: picks}
+    marked_done: {path: summary.marked_done, render: text}

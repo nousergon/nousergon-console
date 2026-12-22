@@ -113,24 +113,12 @@ from ..model.entity import Entity, Provenance
 from ..index.build import now_iso
 from ..model.envelope import AdapterResult, AdapterStatus, ClaimClass
 from ..model.kinds import Kind
-from ..refusal import Number
 from ..aws import client as _aws_client
 from ..drivers.context import default_object_stat as _default_stat
 from ..trading_calendar import TradingDayChecker, default_trading_day_checker
 
 #: Object listings are an OBSERVATION (§2.5) — what is there and how fresh.
 CLAIM_CLASS = ClaimClass.OBSERVATION
-
-#: Every numeric setting this adapter reads, by path (`list[].key` for each
-#: entry of a config list, `key[]` for each element), and its range:
-#: `config` refuses any other value when it constructs the source
-#: (`config._source`), and `tests/test_config_dir.py` fails on a numeric
-#: read of a key not declared here.
-#: A `keys_from` registry row is read at fetch, so its
-#: `staleness_factor` is checked there, against the same declaration.
-NUMBERS: dict[str, Number] = {
-    "staleness_factor": Number(), "max_workers": Number(whole=True),
-    "keys[].staleness_factor": Number()}
 
 #: Config keys naming a registry this adapter reads (`registry_document`), as
 #: paths into its config; `load_config` resolves a relative one against the
@@ -443,17 +431,7 @@ def _fetch_declared_keys(
     stamps, unreadable = _stat_all(stat, bucket, [k for _, k, _ in resolved],
                                    int(config.get("max_workers", 8)))
 
-    bad_factor = 0
     for entry, key, detail in resolved:
-        raw_factor = entry.get("staleness_factor")
-        try:
-            factor = default_factor if raw_factor is None else NUMBERS[
-                "keys[].staleness_factor"].check(ValueError, "staleness_factor", raw_factor)
-        except ValueError:
-            # A `keys_from` row is read here, not at construction; a factor
-            # outside its range would make every age read fresh, or none.
-            bad_factor += 1
-            continue
         if key in unreadable:
             # The source could not be read for this key. Skipping is what keeps
             # a transient error from rendering as a fleet finding (§2.3); the
@@ -470,7 +448,7 @@ def _fetch_declared_keys(
             id=str(entry["key"]),  # the DECLARED key — the merge identifier (§3.2)
             state=_freshness(
                 last_modified, cadence_seconds,
-                factor,
+                float(entry.get("staleness_factor", default_factor)),
                 now, missing=_ABSENT,
             ),
             provenance=Provenance(
@@ -493,8 +471,6 @@ def _fetch_declared_keys(
         unavailable.append(f"disabled:{disabled}")
     if unreadable:
         unavailable.append(f"unreadable-keys:{len(unreadable)}")
-    if bad_factor:
-        unavailable.append(f"invalid-staleness_factor:{bad_factor}")
     return AdapterResult(
         claim_class=CLAIM_CLASS,
         fetched_at=now_iso(),

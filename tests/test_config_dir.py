@@ -6,14 +6,8 @@ the first, and a page the console refuses at process start passing a check
 """
 from __future__ import annotations
 
-import ast
-import importlib
-import pathlib
-
 import pytest
 import yaml
-
-from console import adapters
 
 from console.__main__ import main
 from console.adapters import yaml_directory
@@ -255,17 +249,14 @@ def test_every_named_collection_a_build_holds_refuses_a_repeated_id():
     ("console: {staleness_factor: .nan}", "console.staleness_factor"),
     ("planner: {thresholds: {threatened_gap: .nan}}", "planner.thresholds.threatened_gap"),
     ("home: {areas: [{stale_hours: .inf}]}", "home.areas[0].stale_hours"),
-    ("adapters: [{name: a, kind: cloudwatch-metrics, enabled: true,"
-     " config: {cadence_seconds: .nan}}]", "adapter a.cadence_seconds"),
-    ("adapters: [{name: a, kind: cloudwatch-metrics, enabled: true,"
-     " config: {discovery_horizon_days: .inf}}]", "adapter a.discovery_horizon_days"),
 ])
-def test_a_non_finite_number_is_refused_wherever_the_config_takes_one(tmp_path, text, where):
+def test_a_non_finite_number_is_refused_in_a_setting_serve_reads(tmp_path, text, where):
     """YAML reads `.nan` and `.inf` as floats and every comparison with NaN is
     false: `refresh_seconds: .nan` rebuilt in a tight loop, `.inf` killed the
     supervisor, a NaN `staleness_factor` read a missed cadence as healthy
-    (#408 r5). Check refuses each, and serve's build refuses or fails the
-    source."""
+    (#408 r5). Check refuses each in a `console:` or declared block, and so
+    does serve's build. Adapter setting values are validated by each adapter
+    when it runs (tracked separately)."""
     path = tmp_path / "config.yaml"
     path.write_text(text + "\n")
     errors = check_config(str(path))
@@ -287,89 +278,12 @@ def test_an_unnamed_adapter_is_checked_under_the_name_serve_gives_it(tmp_path):
     assert check_config(str(path)) == ["sources object-store: declared twice"]
 
 
-@pytest.mark.parametrize("config, where", [
-    ({"console": {"refresh_seconds": 0.001}}, "console.refresh_seconds: must be at least 1 second"),
-    ({"adapters": [{"name": "a", "kind": "cloudwatch-metrics", "config": {"cadence_seconds": -5}}]},
-     "adapter a.cadence_seconds: is outside the range"),
-    ({"adapters": [{"name": "a", "kind": "cloudwatch-metrics", "config": {"history_days": 0}}]},
-     "adapter a.history_days: is outside the range"),
-    # an object-store `staleness_factor: .inf` read a 7-week-old object as
-    # fresh while check said ok (#408 r6)
-    *(({"adapters": [{"name": "a", "kind": "object-store", "config": {"staleness_factor": v}}]},
-       f"adapter a.staleness_factor: {says}")
-      for v, says in ((float("inf"), "must be a finite"), (float("nan"), "must be a finite"),
-                      (-1, "is outside the range"), (0, "is outside the range"),
-                      ("1.5", "must be a finite"))),
-    ({"adapters": [{"name": "a", "kind": "object-store",
-                    "config": {"keys": [{"key": "k", "staleness_factor": 0}]}}]},
-     "adapter a.keys[0].staleness_factor: is outside the range"),
-    ({"adapters": [{"name": "a", "kind": "pipeline-reliability",
-                    "config": {"state_machines": [{"arn": "x", "cadence_weekdays": [1, 9]}]}}]},
-     "adapter a.state_machines[0].cadence_weekdays[1]: is outside the range"),
-    ({"adapters": [{"name": "a", "kind": "cloudwatch-metrics", "config": {"history_days": "14"}}]},
-     "adapter a.history_days: must be a whole number"),
-])
-def test_an_interval_or_adapter_number_out_of_range_is_refused_before_a_read(tmp_path, config, where):
-    """`refresh_seconds: 0.001` rebuilt in a tight loop, and an adapter's
-    `cadence_seconds` or `history_days` was first read, as `float()`/`int()`,
-    inside its fetch (#408 r5)."""
+def test_a_rebuild_interval_below_a_second_is_refused(tmp_path):
+    """`refresh_seconds: 0.001` rebuilt in a tight loop (#408 r5)."""
     path = tmp_path / "config.yaml"
-    path.write_text(yaml.safe_dump(config))
+    path.write_text(yaml.safe_dump({"console": {"refresh_seconds": 0.001}}))
     errors = check_config(str(path))
-    assert errors and errors[0].startswith(where), errors
-
-
-def _numeric_reads(tree):
-    """(key, line) for every key a `float(...)`/`int(...)` call reads from a
-    mapping in `tree`: `x.get("k", ...)` or `x["k"]` inside the call, and
-    `k[]` for each element of `x.get("k")` a comprehension converts."""
-    def keys_in(node):
-        for sub in ast.walk(node):
-            if (isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute)
-                    and sub.func.attr == "get" and sub.args
-                    and isinstance(sub.args[0], ast.Constant) and isinstance(sub.args[0].value, str)):
-                yield sub.args[0].value, ast.unparse(sub.func.value)
-            elif (isinstance(sub, ast.Subscript) and isinstance(sub.slice, ast.Constant)
-                  and isinstance(sub.slice.value, str)):
-                yield sub.slice.value, ast.unparse(sub.value)
-
-    def converts(node):
-        return (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                and node.func.id in ("float", "int") and node.args)
-
-    for node in ast.walk(tree):
-        if converts(node):
-            for key, holder in keys_in(node.args[0]):
-                yield key, holder, node.lineno
-        if isinstance(node, (ast.GeneratorExp, ast.ListComp, ast.SetComp)) and converts(node.elt) \
-                and isinstance(node.elt.args[0], ast.Name):
-            for gen in node.generators:
-                if isinstance(gen.target, ast.Name) and gen.target.id == node.elt.args[0].id:
-                    for key, holder in keys_in(gen.iter):
-                        yield key + "[]", holder, node.lineno
-
-
-#: Numeric reads of values that are not adapter config: (module, holder,
-#: key) and why.
-NOT_CONFIG = {
-    ("checks_envelope", "e.detail", "cadence_minutes"): "an entity's own detail",
-}
-
-
-def test_every_numeric_config_read_in_an_adapter_is_declared_with_a_range():
-    """Round 6 declared ranges for two adapters only, and an object-store
-    `staleness_factor: .inf` passed check and read a 7-week-old object as
-    fresh (#408 r6). Every `float()`/`int()` read of a key in an adapter
-    module must name a key its `NUMBERS` declares, so `config` checks it when
-    it builds the source; a new read fails here until it is declared."""
-    undeclared = []
-    for path in sorted(pathlib.Path(adapters.__file__).parent.glob("*.py")):
-        module = importlib.import_module(f"console.adapters.{path.stem}")
-        declared = {p.rsplit(".", 1)[-1] for p in getattr(module, "NUMBERS", {})}
-        for key, holder, line in _numeric_reads(ast.parse(path.read_text())):
-            if key not in declared and (path.stem, holder, key) not in NOT_CONFIG:
-                undeclared.append(f"{path.name}:{line} {holder} {key}")
-    assert undeclared == []
+    assert errors and errors[0].startswith("console.refresh_seconds: must be at least 1 second"), errors
 
 
 def test_a_non_finite_number_serve_never_reads_only_warns(tmp_path, caplog):

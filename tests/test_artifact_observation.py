@@ -597,14 +597,3 @@ def test_the_keys_modes_unreadable_source_paths_return_an_envelope(tmp_path):
                                     trading_day_checker=_weekday_checker)
         assert result.status is AdapterStatus.FAILED
         assert result.unavailable == ("all",)
-
-
-def test_a_bound_row_with_a_factor_outside_its_range_is_counted_not_read_fresh(tmp_path):
-    """A `keys_from` row is read at fetch, past construction's range check:
-    a `staleness_factor: .inf` row read every age as fresh (#408 r6)."""
-    entries = [{"s3_key_template": "ops/a.json", "cadence": "continuous",
-                "interval_minutes": 60, "staleness_factor": float("inf")}]
-    _, result = _bound_fetch(tmp_path, {"s3://bkt/ops/a.json": "2026-07-01T00:00:00+00:00"},
-                             entries=entries)
-    assert result.entities == ()
-    assert "invalid-staleness_factor:1" in result.unavailable

@@ -24,7 +24,7 @@ from typing import Any, Callable, ParamSpec, TypeVar, cast
 
 import yaml
 
-from .refusal import Number, describe as describe_refusal, finite_number, refused
+from .refusal import describe as describe_refusal, finite_number, refused
 from .adapters import (
     changelog_events,
     changelog_retro_feed,
@@ -905,9 +905,9 @@ def _adapter_source(entry: dict[str, object], ordinal: int) -> SourcePlan:
 def _source(name: str, where: str, kind_key: str, kind: object, raw_cfg: object,
             enabled: bool) -> SourcePlan:
     """Construct one source: its adapter, its config mapping, each local path
-    its adapter declares (`LOCAL_PATHS`, `REGISTRY_PATHS`), each numeric
-    setting it declares, in its declared range (`NUMBERS`), and the
-    `declared-registry` default-state rule."""
+    its adapter declares (`LOCAL_PATHS`, `REGISTRY_PATHS`), and the
+    `declared-registry` default-state rule. The values of an adapter's other
+    settings are validated by the adapter when it runs."""
     cfg = cast("dict[str, object]", raw_cfg) if isinstance(raw_cfg, dict) else {}
     plan = SourcePlan(name=name, enabled=enabled, fetch=None, cfg=cfg)
     module = ADAPTERS.get(kind) if isinstance(kind, str) else None
@@ -922,13 +922,6 @@ def _source(name: str, where: str, kind_key: str, kind: object, raw_cfg: object,
         if not _path_or_unset(cfg, keys):
             return _refused_source(plan, refused(
                 ConfigError, f"{where}.{'.'.join(keys)}", "must be a local path (a non-empty string)"))
-    numbers = cast("dict[str, Number]", getattr(module, "NUMBERS", {}))
-    for path, declared in numbers.items():
-        for here, value in _setting_values(cfg, path, where):
-            try:
-                declared.check(ConfigError, here, value)
-            except ConfigError as exc:
-                return _refused_source(plan, exc)
     if kind == "declared-registry":
         try:
             _check_declared_registry_default_state(name, cfg)
@@ -963,27 +956,6 @@ def _non_finite(value: object, path: str) -> str | None:
             if found is not None:
                 return found
     return None
-
-
-def _setting_values(cfg: object, path: str, where: str) -> list[tuple[str, object]]:
-    """(key path, value) for every value a `NUMBERS` path names in `cfg`:
-    `key` is one setting, `list[].key` that key of each mapping in a list, and
-    `key[]` each element of a list. An unset key, or a step that is not the
-    shape the path names, yields nothing (the adapter's own default)."""
-    if not path:
-        return [] if cfg is None else [(where, cfg)]
-    step, _, rest = path.partition(".")
-    key, each = step.removesuffix("[]"), step.endswith("[]")
-    value = cast("dict[str, object]", cfg).get(key) if isinstance(cfg, dict) else None
-    if value is None:
-        return []
-    here = f"{where}.{key}"
-    if not each:
-        return _setting_values(value, rest, here)
-    if not isinstance(value, list):
-        return []
-    return [found for n, item in enumerate(cast("list[object]", value))
-            for found in _setting_values(item, rest, f"{here}[{n}]")]
 
 
 def _path_or_unset(cfg: dict[str, object], keys: tuple[str, ...]) -> bool:

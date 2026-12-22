@@ -19,7 +19,6 @@ from __future__ import annotations
 import math
 import os
 import traceback
-from dataclasses import dataclass
 from typing import TypeVar
 
 E = TypeVar("E", bound=Exception)
@@ -55,27 +54,6 @@ def whole_number(error: type[E], path: str, value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise refused(error, path, "must be a whole number", value)
     return value
-
-
-@dataclass(frozen=True)
-class Number:
-    """A numeric setting's declared range: finite (`finite_number`), whole
-    when `whole` (`whole_number`), above `least` (or at least it, when not
-    `exclusive`), and at most `most` when set. Adapters declare one per
-    numeric setting they read (`NUMBERS`), and `config` checks each when it
-    constructs the source."""
-
-    whole: bool = False
-    least: float = 0.0
-    exclusive: bool = True
-    most: float | None = None
-
-    def check(self, error: type[E], path: str, value: object) -> float:
-        number = (whole_number if self.whole else finite_number)(error, path, value)
-        if number < self.least or (self.exclusive and number == self.least) or (
-                self.most is not None and number > self.most):
-            raise refused(error, path, "is outside the range its adapter declares (NUMBERS)", value)
-        return number
 
 
 def is_refusal_name(name: str) -> bool:

@@ -40,7 +40,6 @@ from ..model.entity import Edge, Entity, Provenance
 from ..index.build import now_iso
 from ..model.envelope import AdapterResult, AdapterStatus, ClaimClass
 from ..model.kinds import Kind, State
-from ..refusal import Number
 from ..aws import client as _aws_client
 from ..s3_body_cache import BODY_CACHE, listing_tag, response_tag
 from ..freshness import freshness as _artifact_freshness
@@ -49,13 +48,6 @@ from ..freshness import freshness as _artifact_freshness
 #: and when. It may never produce DISABLED/DEPRECATED/RETIRED — telemetry
 #: structurally cannot tell a decision from a defect (§8.3).
 CLAIM_CLASS = ClaimClass.OBSERVATION
-
-#: Every numeric setting this adapter reads, by path (`list[].key` for each
-#: entry of a config list, `key[]` for each element), and its range:
-#: `config` refuses any other value when it constructs the source
-#: (`config._source`), and `tests/test_config_dir.py` fails on a numeric
-#: read of a key not declared here.
-NUMBERS: dict[str, Number] = {"staleness_factor": Number()}
 
 name = "checks"
 produces = ("component", "run", "artifact")

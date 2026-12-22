@@ -25,13 +25,12 @@ from console.index.namespace import (
 )
 
 
-def _registry(tmp_path, name, rows, id_field="component_id"):
+def _registry(tmp_path, name, rows):
     d = tmp_path / name
     d.mkdir()
     for filename, body in rows.items():
         (d / filename).write_text(yaml.safe_dump(body))
-    return {"name": name, "adapter": "yaml-directory", "path": str(d),
-            "id_field": id_field}
+    return {"name": name, "adapter": "yaml-directory", "path": str(d)}
 
 
 def test_a_unique_namespace_passes(tmp_path):
@@ -52,8 +51,8 @@ def test_one_identifier_in_two_files_is_a_collision(tmp_path):
     })}
     collisions = check(config)
     assert len(collisions) == 1
-    assert collisions[0].identifier == "alpha"
     assert collisions[0].scope == "component"
+    assert "duplicate.yaml" in collisions[0].render()
     with pytest.raises(DeclaredNamespaceCollision):
         assert_unique(config)
 
@@ -81,7 +80,8 @@ def test_a_collision_ACROSS_two_registries_is_caught(tmp_path):
         ],
     }
     collisions = check(config)
-    assert [c.identifier for c in collisions] == ["alpha"]
+    assert len(collisions) == 1
+    assert "fleet" in collisions[0].render() and "second" in collisions[0].render()
 
 
 def test_two_registries_sharing_a_name_collide_on_their_generated_page(tmp_path):
@@ -91,7 +91,7 @@ def test_two_registries_sharing_a_name_collide_on_their_generated_page(tmp_path)
     config = {"registries": [
         _registry(tmp_path, "fleet", {"a.yaml": {"component_id": "alpha"}}),
         {"name": "fleet", "adapter": "yaml-directory",
-         "path": str(tmp_path / "fleet"), "id_field": "component_id"},
+         "path": str(tmp_path / "fleet")},
     ]}
     scopes = {c.scope for c in check(config)}
     assert "registry" in scopes
@@ -105,53 +105,33 @@ def test_every_collision_is_reported_not_just_the_first(tmp_path):
         "b.yaml": {"component_id": "beta"},
         "b2.yaml": {"component_id": "beta"},
     })}
-    assert sorted(c.identifier for c in check(config)) == ["alpha", "beta"]
+    assert len(check(config)) == 2
 
 
-def test_a_malformed_file_is_not_reported_as_a_collision(tmp_path):
-    """A YAML typo is a different finding with a different owner. Failing here
-    on it would make a parse error look like a namespace collision — the way a
-    check earns an exemption list and then stops checking."""
+def test_a_stray_file_the_adapter_would_refuse_fails_the_check(tmp_path):
+    """The check reads the registry with the adapter's own loader, so a
+    registry the adapter would refuse never passes here."""
     d = tmp_path / "fleet"
     d.mkdir()
     (d / "ok.yaml").write_text(yaml.safe_dump({"component_id": "alpha"}))
-    (d / "broken.yaml").write_text("{{{ not yaml")
-    (d / "list.yaml").write_text(yaml.safe_dump(["not", "a", "mapping"]))
-    config = {"registry": {"name": "fleet", "adapter": "yaml-directory",
-                           "path": str(d), "id_field": "component_id"}}
-    assert check(config) == []
+    (d / "README.md").write_text("notes\n")
+    config = {"registry": {"name": "fleet", "adapter": "yaml-directory", "path": str(d)}}
+    assert [c.render() for c in check(config)] == [
+        f"component: {d / 'README.md'}: not a component file"
+    ]
 
 
-def test_a_missing_registry_directory_is_not_a_collision(tmp_path):
-    """An unreadable registry is the `yaml-directory` adapter's FAILED state
-    (§2.3), reported there. This check must not double-report it as something
-    it is not."""
-    config = {"registry": {"name": "fleet", "adapter": "yaml-directory",
-                           "path": str(tmp_path / "does-not-exist"),
-                           "id_field": "component_id"}}
-    assert check(config) == []
+# ------------------------ alias ids -------------------------------------------
 
 
-# ------------------------ alias ids (alpha-engine-config-I8779) -------------
-
-
-def test_an_alias_colliding_with_another_rows_id_is_a_collision(tmp_path):
-    config = {"registry": _registry(tmp_path, "fleet", {
-        "a.yaml": {"component_id": "comp-a", "alias_ids": ["comp-b"]},
-        "b.yaml": {"component_id": "comp-b"},
-    })}
-    collisions = check(config)
-    assert [c.identifier for c in collisions] == ["comp-b"]
+def test_an_alias_colliding_with_another_registrys_id_is_a_collision(tmp_path):
+    config = {"registries": [
+        _registry(tmp_path, "fleet", {"a.yaml": {"component_id": "comp-a", "alias_ids": ["comp-b"]}}),
+        _registry(tmp_path, "second", {"b.yaml": {"component_id": "comp-b"}}),
+    ]}
+    assert len(check(config)) == 1
     with pytest.raises(DeclaredNamespaceCollision):
         assert_unique(config)
-
-
-def test_two_rows_aliasing_the_same_id_is_a_collision(tmp_path):
-    config = {"registry": _registry(tmp_path, "fleet", {
-        "a.yaml": {"component_id": "comp-a", "alias_ids": ["shared-alias"]},
-        "b.yaml": {"component_id": "comp-b", "alias_ids": ["shared-alias"]},
-    })}
-    assert [c.identifier for c in check(config)] == ["shared-alias"]
 
 
 def test_an_alias_with_no_collision_passes(tmp_path):
@@ -160,16 +140,6 @@ def test_an_alias_with_no_collision_passes(tmp_path):
         "b.yaml": {"component_id": "comp-b"},
     })}
     assert check(config) == []
-
-
-def test_a_custom_id_field_is_honoured(tmp_path):
-    """The id field is configuration (§2.3) — a check hardcoding
-    `component_id` would silently pass on any registry that does not use it."""
-    config = {"registry": _registry(tmp_path, "fleet", {
-        "a.yaml": {"artifact_key": "s3://b/k"},
-        "b.yaml": {"artifact_key": "s3://b/k"},
-    }, id_field="artifact_key")}
-    assert [c.identifier for c in check(config)] == ["s3://b/k"]
 
 
 def test_the_shipped_example_configuration_is_clean():

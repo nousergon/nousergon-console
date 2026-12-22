@@ -386,3 +386,19 @@ def test_failed_registry_source_leaves_the_rest_of_the_index_built(tmp_path):
     assert index.broken_registries() == ["broken"]
     assert index.entity("comp-east") is not None
     assert index.entity("comp-south") is None
+
+
+def test_retired_id_field_is_refused_by_the_preflight_and_ignored_when_serving(tmp_path):
+    """A live config still carrying `id_field:` must not turn its registry red
+    on the box; the strict pre-flight names the key so the line is deleted."""
+    import pytest
+    from console.config import ConfigError, build_index, validate_config
+
+    fleet, _ = _two_folders(tmp_path)
+    config = {"registry": {"name": "fleet", "adapter": "yaml-directory",
+                           "path": str(fleet), "id_field": "component_id"}}
+    with pytest.raises(ConfigError, match="fleet: yaml-directory no longer reads id_field"):
+        validate_config(config)
+    index = build_index(config)
+    assert index.broken_registries() == []
+    assert index.entity("comp-north") is not None

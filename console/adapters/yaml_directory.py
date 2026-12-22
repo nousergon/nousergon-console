@@ -60,6 +60,10 @@ CLAIM_CLASS = ClaimClass.DECLARATION
 name = "registry"
 produces = ("component",)
 
+#: Config keys this adapter read before the shared loader fixed the field
+#: names. `config.validate_config` refuses them; `fetch` ignores them.
+RETIRED_KEYS = ("id_field", "alias_field")
+
 
 def folders(config: Mapping[str, object]) -> list[str]:
     """The registry folders one source declares: `path`, a string or a list."""

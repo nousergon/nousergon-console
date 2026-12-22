@@ -184,8 +184,20 @@ def validate_config(config: dict[str, Any]) -> None:
             raise ConfigError(message)
         print(message)
 
-    for label, cfg in _declared_registry_configs(config):
+    for label, cfg in _adapter_configs(config, "declared-registry"):
         _check_declared_registry_default_state(label, cfg)
+    # A key `yaml-directory` no longer reads. The shared registry loader fixes
+    # the id and alias fields (`component_id`, `alias_ids`), so a retired key
+    # still set reads as configured and does nothing. Refused here, in the
+    # strict pre-flight only: at serve time the adapter ignores it, so a
+    # deployment that still carries the line keeps serving.
+    for label, cfg in _adapter_configs(config, "yaml-directory"):
+        retired = sorted(set(cfg) & set(yaml_directory.RETIRED_KEYS))
+        if retired:
+            raise ConfigError(
+                f"{label}: yaml-directory no longer reads {', '.join(retired)}; "
+                "rows are keyed by component_id and alias_ids. Delete the line."
+            )
     # Second rule (alpha-engine-config-I10035): a malformed
     # `registry_manifest:` would shrink §7's denominator unseen.
     registry_manifest_names(config)
@@ -220,8 +232,8 @@ def _check_declared_registry_default_state(label: str, cfg: dict[str, Any]) -> N
         )
 
 
-def _declared_registry_configs(config: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
-    """`(fragment label, adapter config)` for every configured declared-registry.
+def _adapter_configs(config: dict[str, Any], adapter: str) -> list[tuple[str, dict[str, Any]]]:  # pyright: ignore[reportExplicitAny]  # raw YAML config
+    """`(fragment label, adapter config)` for every configured `adapter` source.
 
     Both shapes: a `registry:`/`registries:` entry carries its adapter config at
     the top level, an `adapters:` entry nests it under `config:`. The label is
@@ -233,11 +245,11 @@ def _declared_registry_configs(config: dict[str, Any]) -> list[tuple[str, dict[s
     registries = ([config["registry"]] if config.get("registry") else [])
     registries.extend(config.get("registries") or [])
     for reg in registries:
-        if reg.get("adapter") == "declared-registry":
+        if reg.get("adapter") == adapter:
             out.append((str(reg.get("name", "registry")), reg))
     for entry in config.get("adapters") or []:
-        if entry.get("kind") == "declared-registry":
-            out.append((str(entry.get("name", "declared-registry")),
+        if entry.get("kind") == adapter:
+            out.append((str(entry.get("name", adapter)),  # pyright: ignore[reportUnknownArgumentType]  # raw YAML
                         entry.get("config") or {}))
     return out
 
@@ -613,13 +625,9 @@ def build_index(config: dict[str, Any]) -> Index:
     index.set_liveness_watcher(console_cfg.get("liveness_watcher"))
     repo_root = console_cfg.get("repo_root") or os.getcwd()
     registry_paths = [folder for r in registry_entries for folder in yaml_directory.folders(r)]
-    registry_id_field = next(
-        (r.get("id_field", "component_id") for r in registry_entries if r.get("path")),
-        "component_id",
-    )
     _enter("onboarding_cost")
     index.set_onboarding_cost(
-        compute_onboarding_cost(repo_root, registry_paths, id_field=registry_id_field)
+        compute_onboarding_cost(repo_root, registry_paths)
     )
     # §9.4: run the standing question set against the index just built.
     _enter("answer_latency")

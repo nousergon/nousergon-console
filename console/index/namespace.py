@@ -36,12 +36,13 @@ dashboard's 74 numeric-prefixed view slugs. Different repo, different fix.
 from __future__ import annotations
 
 import dataclasses
-import os
+from pathlib import Path
 from typing import Any
 
-import yaml
+from nousergon_lib.component_registry import RegistryError, load
 
-from ..adapters.yaml_directory import folders
+from ..adapters import yaml_directory
+from ..config import ADAPTERS
 
 
 @dataclasses.dataclass(frozen=True)
@@ -58,11 +59,24 @@ class Collision:
         )
 
 
+@dataclasses.dataclass(frozen=True)
+class RegistryProblem:
+    """One line from the shared component-registry loader, which refused the
+    configured registry folders read together (an id or alias declared twice,
+    a stray file, an unreadable row). The line names files, never values."""
+
+    line: str
+    scope: str = "component"
+
+    def render(self) -> str:
+        return f"{self.scope}: {self.line}"
+
+
 class DeclaredNamespaceCollision(Exception):
     """Raised by `assert_unique`. Carries every collision, not just the first —
     a build error that reports one of four duplicates gets fixed four times."""
 
-    def __init__(self, collisions: list[Collision]) -> None:
+    def __init__(self, collisions: list[Collision | RegistryProblem]) -> None:
         self.collisions = collisions
         super().__init__(
             "declared namespace is not unique (console-policy.md §3.6):\n  "
@@ -82,82 +96,36 @@ def _registry_entries(config: dict[str, Any]) -> list[dict[str, Any]]:
     return entries
 
 
-def _row_aliases(body: dict, alias_field: str) -> list[str]:
-    """Mirrors `yaml_directory._aliases` — a scalar or a list, never raises."""
-    raw = body.get(alias_field)
-    if not raw:
-        return []
-    if isinstance(raw, (str, bytes)):
-        raw = [raw]
-    return [str(a) for a in raw if a]
-
-
-def _rows(path: str, id_field: str, alias_field: str = "alias_ids") -> list[tuple[str, str]]:
-    """(identifier, file) for every readable row in one registry directory,
-    AND for every alias it declares (§3.6, alpha-engine-config-I8779).
-
-    An alias is a second name the same declared row is served under — a
-    component id colliding with someone ELSE's alias, or two rows aliasing the
-    same id, shadows exactly the way two component ids would, so it is checked
-    in the same pass rather than only the primary `id_field`.
-
-    An unreadable or malformed file is SKIPPED rather than raising. This check
-    answers one question — is any identifier declared twice — and a parse error
-    is a different finding with a different owner; failing here on it would
-    make a YAML typo look like a namespace collision.
-    """
-    found: list[tuple[str, str]] = []
-    if not path or not os.path.isdir(path):
-        return found
-    for entry in sorted(os.listdir(path)):
-        if not entry.endswith((".yaml", ".yml")):
-            continue
-        full = os.path.join(path, entry)
-        try:
-            with open(full) as fh:
-                body = yaml.safe_load(fh) or {}
-        except Exception:  # noqa: BLE001 — see docstring; not this check's finding
-            continue
-        if not isinstance(body, dict):
-            continue
-        identifier = body.get(id_field)
-        if identifier:
-            found.append((str(identifier), full))
-        for alias_id in _row_aliases(body, alias_field):
-            found.append((alias_id, full))
-    return found
-
-
-def check(config: dict[str, Any]) -> list[Collision]:
+def check(config: dict[str, Any]) -> list[Collision | RegistryProblem]:
     """Every declared-namespace collision this configuration would serve.
 
     Two scopes, checked separately because they fail differently:
 
-    - `component` — one `component_id` in two registry files. Across ALL
-      configured registries, not per-directory: two registries each declaring
-      `crucible-executor` is the case that shadows hardest, since the losing
-      row's whole declaration is invisible.
+    - `component` — one id or alias declared twice across ALL configured
+      `yaml-directory` registries, not per directory: two registries each
+      declaring one component is the case that shadows hardest, since the
+      losing row's whole declaration is invisible. The rule is the shared
+      loader's (`nousergon_lib.component_registry.load`), run over every
+      registry folder at once, so this check and the adapter cannot disagree.
+      Every line the loader refuses the folders with is reported, a stray or
+      unreadable file included: it is what the adapter would fail on.
     - `registry` — two registries configured under one name. Their generated
       index pages (§7) would share a slug, so one page renders and the other
       silently does not exist.
     """
-    collisions: list[Collision] = []
+    collisions: list[Collision | RegistryProblem] = []
 
-    seen: dict[str, list[str]] = {}
-    for ordinal, reg in enumerate(_registry_entries(config), start=1):
-        for folder in folders(reg):
-            for identifier, source in _rows(
-                folder,
-                reg.get("id_field", "component_id"),
-                reg.get("alias_field", "alias_ids"),
-            ):
-                seen.setdefault(identifier, []).append(source)
-    for identifier, sources in sorted(seen.items()):
-        if len(sources) > 1:
-            collisions.append(
-                Collision(identifier=identifier, scope="component",
-                          sources=tuple(sources))
-            )
+    paths = list(dict.fromkeys(
+        folder
+        for reg in _registry_entries(config)
+        if ADAPTERS.get(str(reg.get("adapter"))) is yaml_directory
+        for folder in yaml_directory.folders(reg)
+    ))
+    if paths:
+        try:
+            _ = load(*(Path(folder) for folder in paths))
+        except RegistryError as error:
+            collisions.extend(RegistryProblem(line) for line in error.problems)
 
     names: dict[str, int] = {}
     for ordinal, reg in enumerate(_registry_entries(config), start=1):

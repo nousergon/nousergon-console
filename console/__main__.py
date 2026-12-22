@@ -10,8 +10,12 @@ Commands:
 - ``console`` / ``console serve`` — build the index and serve it.
 - ``console index`` — build the index and print a machine-readable JSON dump
   of its entities and edges to stdout (the versioned §5.3 projection).
-- ``console deploy --config <host config>`` — reconcile this host with its
-  configuration repository (``deploy.py``; ``--contract``, ``--render DIR``).
+- ``console units --config <host config> --out DIR`` — write the systemd units
+  ``nousergon_lib.host_deploy`` installs for this console (``host_units.py``).
+- ``console qualify --release DIR`` — the checks a release passes before
+  ``host_deploy`` activates it (``qualify.py``).
+- ``console probe --config-dir DIR --release-config FILE`` — whether the
+  served index is a finished one built from that release (``probe.py``).
 - ``console config check <path>`` — load a config file or ``config.d/``
   directory exactly as ``serve`` would and exit 1 naming every error.
 
@@ -41,7 +45,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--host", default=None, help="override bind host (default from config)")
     ap.add_argument("--port", type=int, default=None, help="override port (default from config)")
     sub = ap.add_subparsers(dest="command",
-                            metavar="{serve,index,check-namespace,doctor,config,deploy}")
+                            metavar="{serve,index,check-namespace,doctor,config,units,qualify,probe}")
     # Sub-parser flags use SUPPRESS so a flag given before the subcommand
     # survives (the sub-parser default would otherwise overwrite it).
     serve_p = sub.add_parser("serve", help="build the index and serve it (default)")
@@ -76,24 +80,32 @@ def main(argv: list[str] | None = None) -> int:
     check_p = config_sub.add_parser(
         "check", help="exit 1 unless `serve` would load this config without error")
     check_p.add_argument("path", help="a config.yaml file or a config.d/ directory")
-    deploy_p = sub.add_parser(
-        "deploy", help="reconcile this host with its configuration repository (the release puller)")
-    deploy_p.add_argument("--config", default=argparse.SUPPRESS, required=True, type=str,
-                          help="the host configuration: a YAML file with a deploy: mapping")
-    deploy_p.add_argument("--contract", action="store_true",
-                          help="print the signals each run publishes; with --alarm, check the alarm")
-    deploy_p.add_argument("--alarm", default=None,
-                          help="a CloudWatch alarm definition (JSON) to check against the contract")
-    deploy_p.add_argument("--render", default=None, metavar="DIR",
-                          help="write this release's systemd units into DIR")
+    # The three entry points nousergon_lib.host_deploy runs, named in the host
+    # configuration's `deploy:` section (`render`, `qualify`, `health.report`).
+    units_p = sub.add_parser("units", help="write the systemd units host_deploy installs")
+    units_p.add_argument("--config", default=argparse.SUPPRESS, required=True,
+                         help="the host configuration: a YAML file with a deploy: section")
+    units_p.add_argument("--out", required=True, help="the directory to write the units into")
+    qualify_p = sub.add_parser("qualify", help="check a staged release before it is activated")
+    qualify_p.add_argument("--release", required=True, help="the release directory")
+    probe_p = sub.add_parser("probe", help="report the ready process and release as JSON, or exit 1")
+    probe_p.add_argument("--config-dir", required=True, help="the release's config.d/ directory")
+    probe_p.add_argument("--release-config", required=True, help="the release's host configuration")
     args = ap.parse_args(argv)
 
-    if args.command == "deploy":
-        from .deploy import run as deploy  # needs the `deploy` extra (nousergon-lib)
+    if args.command == "units":
+        from .host_units import render  # needs the `deploy` extra (nousergon-lib)
 
-        return deploy(Path(args.config), contract=args.contract,
-                      alarm=None if args.alarm is None else Path(args.alarm),
-                      render=None if args.render is None else Path(args.render))
+        render(Path(args.config), Path(args.out))
+        return 0
+    if args.command == "qualify":
+        from .qualify import main as qualify
+
+        return qualify(Path(args.release))
+    if args.command == "probe":
+        from .probe import main as probe
+
+        return probe(args.config_dir, args.release_config)
     if args.command == "config":
         errors = check_config(args.path)
         for error in errors:

@@ -1,0 +1,40 @@
+name: systemd units
+
+# The console's host_deploy units on real systemd: one injected-failure test per named failure
+# of the handoff from the legacy unit (tests/systemd/test_handoff.py). A GitHub-hosted
+# ubuntu-24.04 runner is a full VM with systemd as PID 1 and passwordless sudo; the reboot test
+# boots an Ubuntu rootfs under systemd-nspawn, the only real shutdown path a runner has.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  systemd:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install the console with the deploy extra
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet -e ".[test,deploy]"
+      - name: Build a bootable Ubuntu rootfs for the reboot test
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q systemd-container debootstrap
+          sudo debootstrap --variant=minbase --include=systemd,systemd-sysv,dbus,python3 noble \
+            /var/lib/machines/nousergon-console-test http://archive.ubuntu.com/ubuntu
+          systemctl --version | head -1
+      - name: Injected-failure tests on real systemd
+        run: |
+          sudo NOUSERGON_CONSOLE_SYSTEMD_TESTS=1 "$RUNNER_TEMP/venv/bin/python" -m pytest \
+            tests/systemd -v -p no:cacheprovider -rs

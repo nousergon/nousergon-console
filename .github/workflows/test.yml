@@ -30,13 +30,14 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install
-        # The `deploy` extra (nousergon-lib, console/deploy.py) goes in without its
-        # dependencies: host_release needs none of them to import, and its boto3 would
-        # turn every baselined untyped `import boto3` into a new missing-stub error.
+        # The `deploy` extra (nousergon-lib, for console/host_units.py and its tests) goes in
+        # without its dependencies but pydantic, which host_deploy needs to import: the lib's
+        # boto3 would turn every baselined untyped `import boto3` into a new missing-stub error.
         run: |
           pip install -e ".[test]"
           python -c "import tomllib; print(*tomllib.load(open('pyproject.toml', 'rb'))['project']['optional-dependencies']['deploy'], sep='\n')" > /tmp/deploy-extra.txt
           pip install --no-deps -r /tmp/deploy-extra.txt
+          pip install pydantic
       - name: Audit dependencies
         run: |
           python -m pip install pip-audit

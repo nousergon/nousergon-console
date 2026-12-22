@@ -35,7 +35,7 @@ calendar = ["pandas-market-calendars>=4.0"]
 # workflow types the pin.
 # TODO(nousergon-lib#656): pin the released nousergon-lib version once it merges.
 [dependency-groups]
-release = ["nousergon-lib @ git+https://github.com/nousergon/nousergon-lib@2e3cfd1b64971ef12c136ebe4647a4a9ca30c4bd"]
+release = ["nousergon-lib @ git+https://github.com/nousergon/nousergon-lib@3dd60cf6206bbcf0c5376860c302de56f19188bf"]
 # test.yml also compiles the host lock with uv.
 release-build = [{include-group = "release"}, "uv==0.12.24"]
 

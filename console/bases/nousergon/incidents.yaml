@@ -1,0 +1,30 @@
+name: incidents
+kind: s3-records
+enabled: true
+produces: [incident]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/checks/nous-ergon-ops-incident-aging/
+  kind: incident
+  question: Which incidents are open, how old are they, and which are past their severity's age limit?
+  key_pattern: "ops/checks/nous-ergon-ops-incident-aging/incidents\\.json$"
+  records_path: rows
+  id_template: "{id}"
+  as_of_field: generated_utc
+  state_field: state
+  evidence_template: "{url}"
+  facets:
+    pane: {value: incidents}
+    pipeline: {value: incidents}
+    sev: {path: sev}
+    status: {path: state}
+  fields:
+    sev: {path: sev}
+    summary: {path: summary, render: text}
+    age_days: {path: age_days, render: count, unit: days}
+    age_limit_days: {path: age_limit_days, render: count, unit: days}
+    occurred: {path: occurred}
+    closed: {path: closed}
+    classes: {path: classes, render: text}
+    title: {path: title, render: text}
+    issue: {path: url, render: link}

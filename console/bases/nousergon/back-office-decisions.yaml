@@ -1,0 +1,36 @@
+name: back-office-decisions
+kind: s3-records
+enabled: true
+produces: [decision]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/trader/exception_decisions/
+  kind: decision
+  question: Which breaks has the reviewer decided, what did the proposer say, and what did the reviewer decide?
+  key_pattern: "^crucible/trader/exception_decisions/(?P<day>\\d{4}-\\d{2}-\\d{2})/(?P<decision_id>[^/]+)\\.json$"
+  id_template: "back-office-decision:{decision_id}"
+  label_template: "{class} on {day}: {verdict}"
+  state_field: verdict
+  as_of_field: decided_at
+  facets:
+    back_office: {value: decision}
+    tenant: {path: tenant}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    decided_at: {path: decided_at, render: text}
+    decided_by: {path: decided_by, render: text}
+    verdict: {path: verdict, render: text}
+    tenant: {path: tenant, render: text}
+    source: {path: source, render: text}
+    class: {path: class, render: text}
+    proposed_nature: {path: proposed.nature, render: text}
+    proposed_action: {path: proposed.action, render: text}
+    decided_nature: {path: decided.nature, render: text}
+    decided_action: {path: decided.action, render: text}
+    note: {path: note, render: text}
+    supersedes: {path: supersedes, render: text}
+    rule_id: {path: rule_id, render: text}
+    ruleset_version: {path: ruleset_version, render: text}
+    proposal_id: {path: proposal_id, render: text}
+    exception_id: {path: exception_id, render: text}
+    decision_id: {path: decision_id, render: text}

@@ -43,7 +43,7 @@ def _local_path(uri: str) -> str:
 
 def _boto3_available() -> bool:
     try:
-        import boto3  # type: ignore[import-not-found]  # noqa: F401
+        import boto3  # type: ignore[import-not-found]  # noqa: F401  # pyright: ignore[reportMissingTypeStubs]
     except ImportError:
         return False
     return True

@@ -1,0 +1,57 @@
+name: perf-tracker
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/perf/
+  kind: signal
+  question: How has Crucible done over each window, absolutely and against the S&P 500, Nasdaq Composite, Nasdaq 100, Russell 2000 and ${own_benchmark_name}, and what is its alpha?
+  key_pattern: "^ops/perf/latest\\.json$"
+  records_path: windows
+  id_template: "perf:window:{id}"
+  label_template: "{label}"
+  as_of_field: generated_utc
+  state_field: cells.absolute.status
+  facets:
+    pane: {value: performance}
+    perf: {value: window}
+    window: {path: id}
+  fields:
+    window: {path: id, render: text}
+    from: {path: base_date, render: text}
+    to: {path: end_date, render: text}
+    trading_days: {path: trading_days, render: count, unit: days}
+    absolute_pct: {path: cells.absolute.return_pct, unit: "%"}
+    spy_pct: {path: cells.vs_spy.benchmark_pct, unit: "%"}
+    vs_spy_pct: {path: cells.vs_spy.excess_pct, unit: "%"}
+    qqq_pct: {path: cells.vs_qqq.benchmark_pct, unit: "%"}
+    vs_qqq_pct: {path: cells.vs_qqq.excess_pct, unit: "%"}
+    oneq_pct: {path: cells.vs_oneq.benchmark_pct, unit: "%"}
+    vs_oneq_pct: {path: cells.vs_oneq.excess_pct, unit: "%"}
+    iwm_pct: {path: cells.vs_iwm.benchmark_pct, unit: "%"}
+    vs_iwm_pct: {path: cells.vs_iwm.excess_pct, unit: "%"}
+    own_pct: {path: "cells.${own_benchmark_cell}.benchmark_pct", unit: "%"}
+    vs_own_pct: {path: "cells.${own_benchmark_cell}.excess_pct", unit: "%"}
+    alpha_pct: {path: cells.alpha.excess_vs_spy_pct, unit: "%"}
+    beta: {path: cells.alpha.beta, render: ratio, unit: ratio}
+    beta_adjusted_alpha_pct: {path: cells.alpha.beta_adjusted_pct, unit: "%"}
+    status: {path: cells.absolute.status, render: text}
+    vs_qqq_status: {path: cells.vs_qqq.status, render: text}
+    note: {path: insufficient_reason, render: text}
+    from_inception: {path: partial_from_inception, render: text}
+    estimate_reasons: {path: cells.vs_qqq.reasons, render: text}
+    own_status: {path: "cells.${own_benchmark_cell}.status", render: text}
+    own_reasons: {path: "cells.${own_benchmark_cell}.reasons", render: text}
+    risk_days: {path: risk.observations, render: count, unit: days}
+    volatility_pct: {path: risk.volatility_ann_pct, unit: "%"}
+    sharpe: {path: risk.sharpe, render: ratio, unit: ratio}
+    sortino: {path: risk.sortino, render: ratio, unit: ratio}
+    max_drawdown_pct: {path: risk.max_drawdown_pct, unit: "%"}
+    tracking_error_pct: {path: risk.tracking_error_ann_pct, unit: "%"}
+    information_ratio: {path: risk.information_ratio, render: ratio, unit: ratio}
+    up_days_pct: {path: risk.up_days_pct, unit: "%"}
+    days_beating_spy_pct: {path: risk.days_beating_spy_pct, unit: "%"}
+    risk_status: {path: risk.status, render: text}
+    risk_annualised_status: {path: risk.annualised_status, render: text}
+    risk_reasons: {path: risk.reasons, render: text}

@@ -171,12 +171,17 @@ a cloud control plane, someone else's registry — and say so in the PR (§12).
 
 | | |
 |---|---|
-| **Reads** | A directory of YAML files, one component per file |
+| **Reads** | One or more folders of YAML files, one component per file, read together as one registry |
 | **Emits** | `component` |
 | **Cannot supply** | run history, freshness (unless the file carries it) |
-| **Config** | `path`, `id_field` |
+| **Config** | `path` (a folder, or a list of folders) |
 
-The registry adapter. Without a registry the console still runs: it indexes
+The registry adapter. The folders are read by nousergon-lib's
+`component_registry.load`, which owns the registry's file rules: only
+`.yaml`/`.yml` files, each a mapping with a `component_id`, and no id or
+`alias_ids` entry declared twice across the folders. When it refuses them, the
+source is `failed`, its `unavailable` lists one line per problem, and it serves
+no rows; every other source still builds. Without a registry the console still runs: it indexes
 whatever the other adapters return and reports population completeness as
 unknown rather than as 1.0.
 

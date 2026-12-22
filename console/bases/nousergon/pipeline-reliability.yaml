@@ -1,0 +1,30 @@
+name: pipeline-reliability
+kind: pipeline-reliability
+enabled: true
+produces:
+- cycle
+- signal
+config:
+  region: us-east-1
+  state_machines:
+  - arn: arn:aws:states:us-east-1:${aws_account_id}:stateMachine:${preopen_state_machine}
+    pipeline_key: preopen
+    measure_buffer: true
+    degraded_state_names:
+    - WriteCompletionMarkerDegraded
+  - arn: arn:aws:states:us-east-1:${aws_account_id}:stateMachine:${postclose_state_machine}
+    pipeline_key: postclose
+    measure_buffer: false
+    degraded_state_names:
+    - WriteCompletionMarkerDegraded
+  role_field: pipeline_role
+  cadence_roles:
+  - daily
+  - eod
+  recovery_roles:
+  - operator-replay
+  - watch-rerun
+  - recovery
+  window_trading_days: 20
+  open_time: '06:30'
+  open_timezone: America/Los_Angeles

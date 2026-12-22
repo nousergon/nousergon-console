@@ -1,0 +1,50 @@
+name: director-open-counts
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/daily-summaries/
+  kind: run
+  question: How many pull requests and issues were open across the fleet at the start and at the end of each evening sweep, against the limit of 25 open pull requests, and which routes hold them?
+  key_pattern: "^ops/daily-summaries/open-counts\\.json$"
+  records_path: records
+  id_template: "director:open-counts@{cycle}"
+  job_label: Open pull requests and issues
+  date_fields:
+    night: {path: cycle}
+  label_template: "{night:%a %-m/%-d} open pull requests and issues"
+  as_of_field: cycle
+  state_field: open_counts_state
+  state_map:
+    OK: HEALTHY
+    OVER: DEGRADED
+    RED: FAILED
+    RUNNING: RUNNING
+    INCOMPLETE: DEGRADED
+    ATTENTION: DEGRADED
+  facets:
+    pane: {value: nightly-sweeps}
+    record: {value: open-counts}
+  fields:
+    cycle: {path: cycle, render: text}
+    open_prs_start: {path: open_prs_start, render: count, unit: prs, baseline: none}
+    open_prs_end: {path: open_prs_end, render: count, unit: prs, baseline: none}
+    open_prs_limit: {path: open_prs_limit, render: count, unit: prs, baseline: none}
+    open_issues_start: {path: open_issues_start, render: count, unit: issues, baseline: none}
+    open_issues_end: {path: open_issues_end, render: count, unit: issues, baseline: none}
+    open_prs_drafts_start: {path: open_prs_drafts_start, render: count, unit: prs, baseline: none}
+    open_prs_drafts_end: {path: open_prs_drafts_end, render: count, unit: prs, baseline: none}
+    limit_check: {path: open_prs_limit_check, render: text, absent: not recorded}
+    limit_note: {path: open_prs_limit_note, render: text, absent: not recorded}
+    by_route_start: {path: open_prs_by_route_start, render: text, absent: not recorded}
+    by_route_end: {path: open_prs_by_route_end, render: text, absent: not recorded}
+    prs_by_repo_end: {path: open_prs_by_repo_end, render: text, absent: not recorded}
+    issues_by_repo_end: {path: open_issues_by_repo_end, render: text, absent: not recorded}
+    unreadable_start: {path: open_counts_unreadable_start, render: text, absent: not recorded}
+    unreadable_end: {path: open_counts_unreadable_end, render: text, absent: not recorded}
+    start_utc: {path: open_counts_start_utc, render: text, absent: not recorded}
+    end_utc: {path: open_counts_end_utc, render: text, absent: not recorded}
+    state: {path: open_counts_state, render: text}
+    notes: {path: open_counts_notes, render: text}
+    generated: {path: generated_utc, render: text}

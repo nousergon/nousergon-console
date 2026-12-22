@@ -1,0 +1,34 @@
+name: cost-spend
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/checks/cost_ledger/table
+  kind: run
+  question: Is each provider's spend on track to land inside its monthly budget?
+  key_pattern: "ops/checks/cost_ledger/table\\.json$"
+  records_path: providers
+  id_template: "cost2-spend:{key}"
+  as_of_field: checked_at
+  state_field: pace
+  state_map:
+    under: HEALTHY
+    fixed: HEALTHY
+    over: DEGRADED
+    pending_columns: UNREPORTED
+    no_period_yet: UNREPORTED
+    error: FAILED
+  facets:
+    pane: {value: cost}
+    meter: {value: spend}
+    provider: {path: key}
+  fields:
+    provider: {path: key, render: text}
+    pace: {path: pace, render: text}
+    mtd_usd: {path: mtd_usd, render: value, unit: usd, baseline: none, of: budget_usd}
+    budget_usd: {path: budget_usd, render: value, unit: usd, baseline: none}
+    projected_usd: {path: projected_usd, render: value, unit: usd, baseline: none, of: budget_usd}
+    through: {path: through, render: text}
+    complete_days: {path: complete_days, render: count, unit: days, baseline: none}
+    source_status: {path: status, render: text}

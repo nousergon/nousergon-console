@@ -56,7 +56,7 @@ def _index(decl=DECL):
      "console path"),
     ({"areas": [{"id": "unassigned", "title": "A", "link": "/x",
                  "select": {"facets": {"p": "q"}}}]}, "reserved"),
-    ({"tiles": [{"label": "x", "select": {"facets": {"p": "q"}}}]}, "`field`"),
+    ({"tiles": [{"label": "x", "select": {"facets": {"p": "q"}}}]}, "field:"),
 ])
 def test_a_bad_home_declaration_fails_by_name(bad, message):
     with pytest.raises(pages.PagesConfigError, match=message):

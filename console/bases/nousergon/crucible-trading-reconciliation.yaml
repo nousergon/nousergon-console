@@ -1,0 +1,30 @@
+name: crucible-trading-reconciliation
+kind: s3-records
+enabled: true
+produces: [cycle]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/trader/reconciliation/
+  kind: cycle
+  question: Do our books agree with the broker after each session, and did the control arm catch every break planted to test it?
+  key_pattern: "^crucible/trader/reconciliation/(?P<day>\\d{4}-\\d{2}-\\d{2})\\.json$"
+  id_template: "crucible-trading:reconciliation@{day}"
+  state_default: filed
+  facets:
+    pane: {value: crucible-v2}
+    crucible_trading: {value: reconciliation}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    clean: {path: clean, render: text}
+    positions_matched: {path: n_matched, render: count, unit: positions, baseline: none}
+    positions_compared: {path: n_comparable, render: count, unit: positions, baseline: none}
+    match_rate: {path: match_rate, render: ratio, unit: ratio, baseline: none}
+    open_breaks: {path: discrepancies, render: count, format: length, unit: breaks, baseline: none}
+    broker_cash_usd: {path: broker_cash_usd, unit: USD, baseline: none}
+    expected_cash_usd: {path: expected_cash_usd, unit: USD, baseline: none}
+    cash_residual_usd: {path: cash_residual_usd, unit: USD, baseline: none}
+    control_arm_passed: {path: control_arm.passed, render: text}
+    breaks_planted: {path: control_arm.n_planted, render: count, unit: breaks, baseline: none}
+    breaks_caught: {path: control_arm.n_detected, render: count, unit: breaks, baseline: none}
+    void: {path: void, render: text}
+    headline: {path: headline, render: text}

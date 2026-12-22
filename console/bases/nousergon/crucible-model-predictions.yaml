@@ -1,0 +1,23 @@
+name: crucible-model-predictions
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/predictions/
+  kind: signal
+  question: Did the Model slot's champion publish its daily predictions, on which feature version, and for how many names?
+  key_pattern: "^crucible/predictions/(?P<day>\\d{4}-\\d{2}-\\d{2})\\.json$"
+  id_template: "crucible-predictions:{day}"
+  state_default: published
+  window_days: 30
+  facets:
+    pane: {value: crucible-v2}
+    crucible_models: {value: predictions}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    slot: {path: slot, render: text}
+    champion: {path: champion, render: text}
+    feature_version: {path: feature_version, render: text}
+    names_predicted: {path: predicted_alpha, render: count, format: length, unit: names, baseline: none}
+    uncertainty_method: {path: predicted_alpha_std_method, render: text}

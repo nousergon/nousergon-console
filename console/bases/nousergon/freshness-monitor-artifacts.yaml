@@ -1,0 +1,35 @@
+name: freshness-monitor-artifacts
+kind: s3-records
+enabled: true
+produces: [artifact]
+config:
+  bucket: ${research_bucket}
+  prefix: _freshness_monitor/check_results
+  kind: artifact
+  question: What did the freshness monitor last decide about each registered artifact?
+  key_pattern: "^_freshness_monitor/check_results\\.json$"
+  records_path: results
+  id_template: "freshness-monitor:{artifact_id}"
+  as_of_field: run_at
+  state_field: [console_state, state]
+  facets:
+    pane: {value: freshness-monitor}
+    repo: {path: owner_repo}
+  fields:
+    artifact_id: {path: artifact_id, render: text}
+    canonical_key: {path: canonical_key, render: text}
+    monitor_state: {path: state, render: text}
+    severity: {path: severity, render: text}
+    cadence: {path: cadence, render: text}
+    last_modified: {path: last_modified, render: text}
+    sla_violated_by_minutes: {path: sla_violated_by_minutes, render: count, unit: minutes, baseline: none}
+    consecutive_miss_runs: {path: consecutive_miss_runs, render: count, unit: runs, baseline: none}
+    reason: {path: reason, render: text}
+    driver: {path: driver, render: text}
+    driver_consequence: {path: driver_consequence, render: text}
+    declared_off: {path: declared_off, render: text}
+    alert_suppressed: {path: alert_suppressed, render: text}
+    producer_disabled: {path: producer_disabled, render: text}
+    issue_filed_url: {path: issue_filed_url, render: link}
+    owning_item_url: {path: owning_item_url, render: link}
+    monitor_run_at: {path: run_at, render: text}

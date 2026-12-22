@@ -186,8 +186,8 @@ def test_no_event_inside_the_dates_says_so():
     ([], "non-empty list"),
     ("x", "non-empty list"),
     (["x"], "must be a mapping"),
-    ([{"at": "at", "select": {"facets": {"a": "b"}}}], "`label` is required"),
-    ([{"label": "l", "select": {"facets": {"a": "b"}}}], "`at` is required"),
+    ([{"at": "at", "select": {"facets": {"a": "b"}}}], "label: is required"),
+    ([{"label": "l", "select": {"facets": {"a": "b"}}}], "at: is required"),
     ([{"label": "l", "at": "at", "select": {"facets": {}}}], "at least one facet"),
 ])
 def test_a_bad_annotation_fails_the_build_by_name(annotations, message):

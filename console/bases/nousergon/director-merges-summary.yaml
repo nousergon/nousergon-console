@@ -1,0 +1,39 @@
+name: director-merges-summary
+kind: s3-records
+enabled: true
+produces: [run]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/daily-summaries/
+  kind: run
+  question: Across every day the merged-PR ledger has, how many merges fell on each red line, what share needed the operator, and were any red lines merged by an agent?
+  key_pattern: "^ops/daily-summaries/merged-index\\.json$"
+  id_template: "merges:summary"
+  label_template: "Merged-PR classification, all days"
+  as_of_field: generated_at
+  state_field: red_line_breach_count
+  state_map:
+    "0": HEALTHY
+  state_default: DEGRADED
+  facets:
+    pane: {value: merges}
+    record: {value: merges-summary}
+  fields:
+    prs_merged: {path: total, render: count, unit: PRs, baseline: none}
+    first_day: {path: first_day, render: text}
+    last_day: {path: last_day, render: text}
+    rl1_access: {path: by_red_line.RL1, render: count, unit: PRs, baseline: none, of: prs_merged}
+    rl2_trading_risk: {path: by_red_line.RL2, render: count, unit: PRs, baseline: none, of: prs_merged}
+    rl3_safety_guard: {path: by_red_line.RL3, render: count, unit: PRs, baseline: none, of: prs_merged}
+    rl4_data_delete: {path: by_red_line.RL4, render: count, unit: PRs, baseline: none, of: prs_merged}
+    rl5_red_line: {path: by_red_line.RL5, render: count, unit: PRs, baseline: none, of: prs_merged}
+    operator_other: {path: by_red_line.other, render: count, unit: PRs, baseline: none, of: prs_merged}
+    auto: {path: by_red_line.none, render: count, unit: PRs, baseline: none, of: prs_merged}
+    unclassified: {path: by_red_line.unclassified, render: count, unit: PRs, baseline: none, of: prs_merged}
+    human_required_pct: {path: human_required_pct, render: value, unit: "%", baseline: none}
+    human_required_unknown: {path: human_required_unknown, render: count, unit: PRs, baseline: none, of: prs_merged}
+    breaches: {path: red_line_breach_count, render: count, unit: PRs, baseline: none}
+    merged_agent: {path: by_merger_kind.agent, render: count, unit: PRs, baseline: none, of: prs_merged}
+    merged_bot: {path: by_merger_kind.bot, render: count, unit: PRs, baseline: none, of: prs_merged}
+    merged_human: {path: by_merger_kind.human, render: count, unit: PRs, baseline: none, of: prs_merged}
+    merger_unknown: {path: by_merger_kind.unknown, render: count, unit: PRs, baseline: none, of: prs_merged}

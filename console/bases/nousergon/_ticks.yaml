@@ -1,0 +1,7 @@
+ticks:
+  reading-list:
+    store: s3://${research_bucket}/dashboard/reading-list/reads.json
+    label: read
+  watch-list:
+    store: s3://${research_bucket}/dashboard/watch-list/watched.json
+    label: watched

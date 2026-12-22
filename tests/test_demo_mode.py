@@ -11,15 +11,19 @@ demo page shows are the same evaluation as the operator's page.
 """
 from __future__ import annotations
 
+import dataclasses
+import html
 import json
 import re
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import pytest
 
 from console import demo
+from console.adapters import cloudwatch_metrics
 from console.index import pages
 from console.index.build import BuildInfo
 from console.index.graph import Index
@@ -27,6 +31,7 @@ from console.model.entity import Entity, Provenance
 from console.model.envelope import AdapterResult, AdapterStatus
 from console.model.kinds import Kind, State
 from console.render import html as render_html
+from console.render import json as render_json
 from console.server.app import serve
 
 #: One sample of every class that must never reach an audience, planted in a
@@ -45,6 +50,32 @@ SECRETS = {
     "IP address": "10.20.30.40",
     "private key": "-----BEGIN RSA " + "PRIVATE KEY-----MIIEow-----END RSA " + "PRIVATE KEY-----",
     "declared prefix": "/example-org/telegram/BOT_TOKEN",
+    "cloud console link": "https://console.aws.amazon.com/s3/buckets/example-bucket?prefix=private/",
+    "cloud console link (GovCloud)": "https://console.amazonaws-us-gov.com/ec2/home?region=us-gov-west-1",
+    "cloud console link (China)": "https://console.amazonaws.cn/s3/buckets/example-bucket",
+    "cloud console link (mixed case)": "https://US-EAST-1.Console.AWS.Amazon.com/lambda/home",
+    # One row per URL SHAPE the canonical view must see through (#411):
+    "cloud console link (no scheme)": "console.aws.amazon.com/s3/buckets/example-bucket",
+    "cloud console link (host form)": "http://console.aws.amazon.com.:443?bucket=example-bucket",
+    "cloud console link (percent-encoded)":
+        "https%3A%2F%2Fconsole.aws.amazon.com%2Fs3%2Fbuckets%2Fexample-bucket",
+    "cloud console link (HTML references)": "https:&#x2F;&#x2F;console.aws.amazon.com&#x2F;s3",
+    "cloud console link (JSON-escaped)": "https:\\/\\/console.aws.amazon.com\\/s3\\/buckets\\/example-bucket",
+    "cloud console link (nested in a portal link)":
+        "https://d-0000000000.awsapps.com/start/#/console?destination="
+        "https%3A%2F%2Fconsole.aws.amazon.com%2Fs3%2Fbuckets%2Fexample-bucket",
+    "cloud console link (account sign-in host)": "https://210987654321.signin.aws.amazon.com/console",
+    # JSON/JavaScript escapes, and Go's default `&` -> `\u0026` in a query tail (#411 r2):
+    "cloud console link (JSON \\u escapes)":
+        "https:\\u002f\\u002fconsole.aws.amazon.com\\u002fs3\\u002fbuckets\\u002fexample-bucket",
+    "cloud console link (escaped query tail)":
+        "https://console.aws.amazon.com/s3/buckets/b?region=us-east-1\\u0026prefix=private/",
+    # UTS #46 ignored code points inside the host (soft hyphen, ZWJ):
+    "cloud console link (invisible characters)":
+        "https://con\u00adsole.aws.ama\u200dzon.com/s3/buckets/example-bucket",
+    "cloud console link (EU spelling)": "https://console.amazonaws.eu/s3/buckets/example-bucket",
+    "cloud console link (portal, relative destination)":
+        "https://d-0000000000.awsapps.com/start/#/console?destination=%2Fs3%2Fbuckets%2Fexample-bucket",
 }
 LEAKY_NOTE = " · ".join(SECRETS.values())
 
@@ -314,16 +345,229 @@ def test_numbers_are_the_same_evaluation_in_both_views():
 def test_every_builtin_class_is_redacted(label):
     d = demo.parse({"enabled": False, "redact": {"prefixes": ["/example-org/"]}})
     out = d.redact(f"<td>before {SECRETS[label]} after</td>")
-    assert SECRETS[label] not in out
-    assert out.startswith("<td>before ") and out.endswith(" after</td>")
+    # The WHOLE sample is replaced: a redaction that kept a tail (a bucket
+    # name after the host) or ate the markup around it fails here.
+    assert re.fullmatch(r"<td>before (?:\[[^\]]+ hidden\])+ after</td>", out), out
 
 
 @pytest.mark.parametrize("text", [
     "2026-11-01T12:05:00Z", "1,234.56 USD", "v2 rank-IC -0.031", "+0.02% vs SPY",
     '<a href="/demo/page/demo-harness">The harness</a>', "4 of 12 challengers",
+    "see the AWS console", "https://docs.aws.amazon.com/console/latest/userguide/",
+    "https://github.com/o/r/issues/1?a=1&amp;b=2",
 ])
 def test_redaction_leaves_ordinary_text_alone(text):
     assert demo.DISABLED.redact(text) == text
+
+
+#: Producer spellings the console's own encoders changed before redaction
+#: saw them (#411 r3, r4): a backslash doubled by `str()` of a list or by
+#: JSON, `\\u002f` escapes and a Go `\\u0026` tail.
+ENCODED = (r"https:\/\/console.aws.amazon.com\/s3\/buckets\/private-bucket?prefix=secretprefix",
+           r"https://console.aws.amazon.com/s3/buckets/b?region=us-east-1\u0026prefix=secretprefix/",
+           r"https:\u002f\u002fconsole.aws.amazon.com\u002fs3\u002fbuckets\u002fprivate-bucket")
+#: What must not reach an audience in any spelling: a fragment of each sample.
+FRAGMENTS = ("example-bucket", "private-bucket", "secretprefix", "prefix=private",
+             "region=us-east-1", "example-role", "123456789012", "210987654321",
+             "ABCDEFGHIJKLMNOP", "abcdefghijklmnopqrstuvwxyz0123456789", "hunter2",
+             "someone@example", "i-0123456789abcdef0", "10.20.30.40", "MIIEow",
+             "BOT_TOKEN", "d-0000000000", "con\u00adsole")
+
+
+def test_no_field_type_carries_a_hidden_value_into_a_served_demo_page():
+    """Every value the model holds (a str, a list, a dict with the sample as a
+    key and a value, a nested structure, an integer, the row's label and
+    source) is redacted where it enters the demo view, before any formatter
+    or encoder runs. The console's own encoders turned a list-valued field
+    into its `str()` repr and a chart label into JSON first, which doubled a
+    backslash and split the link for redaction (#411 r3, r4). Served through
+    the real HTML and JSON routes, with every SECRETS row; `data-chart` must
+    still parse."""
+    samples = (*SECRETS.values(), *ENCODED)
+    rows = tuple(_run(f"row:{n}", {"area": "crucible", "owner": "harness"},
+                      {"s": {"value": v, "render": "value"},
+                       "l": {"value": [v, n], "render": "value"},
+                       "d": {"value": {"k": v, v: n}, "render": "value"},
+                       "nested": {"value": {"a": [{"b": (v,)}]}, "render": "value"},
+                       "acct": {"value": 210987654321, "render": "value"},
+                       "n": {"value": n, "render": "value"}},
+                      v, source=v)
+                 for n, v in enumerate(samples))
+    idx = Index()
+    idx.add_result(AdapterResult(name="a", status=AdapterStatus.OK, entities=rows))
+    idx.build_info = BuildInfo(built_at="2026-11-01T12:05:00Z")
+    declared = pages.parse({"all": {
+        "title": "All", "question": "Every type?", "sections": [
+            {"type": "table", "title": "t", "select": {"facets": {"area": "crucible"}},
+             "fields": ["s", "l", "d", "nested", "acct"], "limit": len(rows)},
+            {"type": "chart", "title": "c", "select": {"facets": {"area": "crucible"}},
+             "x": "s", "fields": ["n"], "limit": len(rows)}]}})
+    pages.attach(idx, declared)
+    demo.attach(idx, demo.parse({**DEMO, "pages": ["all"]}, page_ids={"all"}))
+    server, base = _serve(idx)
+    try:
+        status, _, body = _get(base + "/demo/page/all")
+        jstatus, _, jbody = _get(base + "/demo/page/all", accept="application/json")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert (status, jstatus) == (200, 200)
+    (attr,) = re.findall(r'data-chart="([^"]*)"', body)
+    chart = json.loads(html.unescape(attr))
+    assert len(chart["labels"]) == len(samples)
+    shown = {"html": html.unescape(body), "json": json.dumps(json.loads(jbody), ensure_ascii=False),
+             "chart": json.dumps(chart, ensure_ascii=False)}
+    for where, text in shown.items():
+        for leak in FRAGMENTS:
+            assert leak not in text, (where, leak)
+
+
+#: The review's two markdown spellings (#411 r5): CommonMark drops a backslash
+#: before punctuation, so the first rendered as a live console href and the
+#: second's tail after the first `\_` reached the page.
+MARKDOWN = (r"https://console\.aws\.amazon\.com/s3/buckets/example-bucket?prefix=secretprefix",
+            r"https://console.aws.amazon.com/s3/buckets/acme\_private\_bucket?prefix=secretprefix",
+            # `\&` dropped out of the token, so the tail after it leaked (#411 r6)
+            r"https://console.aws.amazon.com/s3/buckets/b?region=us-east-1\&prefix=secretprefix",
+            r"https:\&#x2F;\&#x2F;console.aws.amazon.com\&#x2F;s3\&#x2F;buckets\&#x2F;example-bucket")
+MARKDOWN_FRAGMENTS = ("console.aws", "console\\.aws", "example-bucket", "private_bucket",
+                      "private\\_bucket", "secretprefix")
+#: For each canonicalisation layer, a console link spelled the way the
+#: transformation that layer undoes would read it.
+_LINK = "https://console.aws.amazon.com/s3/buckets/example-bucket?prefix=secretprefix"
+SPELLED_FOR = {
+    "json": _LINK.replace("/", r"\/").replace(".", r"\u002e"),
+    "commonmark": _LINK.replace(".", r"\.").replace("/", r"\/").replace("?", r"\?"),
+    "percent": urllib.parse.quote(_LINK, safe=""),
+    "html": _LINK.replace(".", "&#46;").replace("/", "&#x2f;"),
+    "canonical": _LINK.replace("console", "CON\u00adSOLE").replace(".com", "\uff0ecom"),
+    "punycode": _LINK.replace("console", "xn--" + "\uff43\uff4f\uff4e\uff53\uff4f\uff4c\uff45".encode(
+        "punycode").decode()),
+}
+
+
+def test_every_decoding_after_redaction_is_undone_by_a_layer_before_matching():
+    """A transformation that runs after `DemoIndex` and decodes what
+    redaction saw re-opens the link: CommonMark backslash escapes did (#411
+    r5). Each listed transformation names a layer that exists, and each layer
+    hides a link spelled for it, in its own spelling and after every
+    downstream decoding."""
+    passes = demo._ConsoleLinkPattern().layers()
+    layers = {name for name, _ in passes}
+    assert {v for v in demo.DOWNSTREAM_DECODINGS.values() if v} <= layers | {"canonical"}
+    assert set(SPELLED_FOR) == layers | {"canonical"}
+    for layer, text in SPELLED_FOR.items():
+        shown = demo.DISABLED.redact(text)
+        decoded = shown
+        for _, decode in passes:
+            decoded = decode(decoded)
+        for leak in ("example-bucket", "secretprefix"):
+            assert leak not in shown and leak not in decoded, (layer, shown)
+
+
+def test_markdown_escapes_cannot_reopen_a_link_on_a_served_posts_page():
+    """The review's two inputs through a real posts section, whose body is
+    rendered as markdown after redaction, served as HTML and as JSON."""
+    rows = tuple(_run(f"post:{n}", {"area": "crucible", "owner": "harness"},
+                      {"body": {"value": text, "render": "text"}}, f"post {n}")
+                 for n, text in enumerate(MARKDOWN))
+    idx = Index()
+    idx.add_result(AdapterResult(name="a", status=AdapterStatus.OK, entities=rows))
+    idx.build_info = BuildInfo(built_at="2026-11-01T12:05:00Z")
+    pages.attach(idx, pages.parse({"posts": {
+        "title": "Posts", "question": "What was said?", "sections": [
+            {"type": "posts", "title": "p", "select": {"facets": {"area": "crucible"}},
+             "body": "body"}]}}))
+    demo.attach(idx, demo.parse({**DEMO, "pages": ["posts"]}, page_ids={"posts"}))
+    server, base = _serve(idx)
+    try:
+        status, _, body = _get(base + "/demo/page/posts")
+        jstatus, _, jbody = _get(base + "/demo/page/posts", accept="application/json")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert (status, jstatus) == (200, 200)
+    assert body.count("[cloud console link hidden]") == len(MARKDOWN)
+    shown = {"html": html.unescape(body), "json": json.dumps(json.loads(jbody), ensure_ascii=False)}
+    for where, text in shown.items():
+        for leak in MARKDOWN_FRAGMENTS:
+            assert leak not in text, (where, leak)
+
+
+def test_the_cloudwatch_adapters_own_evidence_link_is_hidden_whole_on_a_served_page():
+    """The adapter writes `query=~'AWS/Lambda*3a...`: the token ended at the
+    apostrophe, so the function name showed on demo pages (#411 r7). RFC 3986
+    allows `'` in a URL, so it no longer ends a token."""
+    cloudwatch_metrics.reset_cache()
+    result = cloudwatch_metrics.fetch(
+        {"_name": "lambda-metrics", "region": "us-east-1", "namespace": "AWS/Lambda",
+         "dimension": "FunctionName", "cadence_seconds": 900},
+        enumerator=lambda ns, metric, dim: ["example-function"],
+        reader=lambda queries, start, end: {q.query_id: [] for q in queries},
+        clock=lambda: 0.0)
+    cloudwatch_metrics.reset_cache()
+    assert "'AWS/Lambda" in (result.entities[0].provenance.evidence or "")
+    # A page selects rows by facet; the facet is the only thing added here.
+    rows = tuple(dataclasses.replace(e, facets={"area": "functions"}) for e in result.entities)
+    idx = Index()
+    idx.add_result(dataclasses.replace(result, entities=rows))
+    idx.build_info = BuildInfo(built_at="2026-11-01T12:05:00Z")
+    pages.attach(idx, pages.parse({"lambdas": {
+        "title": "Functions", "question": "What runs?", "sections": [
+            {"type": "table", "title": "t", "select": {"facets": {"area": "functions"}}}]}}))
+    demo.attach(idx, demo.parse({**DEMO, "pages": ["lambdas"]}, page_ids={"lambdas"}))
+    server, base = _serve(idx)
+    try:
+        status, _, body = _get(base + "/demo/page/lambdas")
+        jstatus, _, jbody = _get(base + "/demo/page/lambdas", accept="application/json")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert (status, jstatus) == (200, 200)
+    assert "[cloud console link hidden]" in jbody
+    for where, text in {"html": html.unescape(body), "json": jbody}.items():
+        assert "FunctionName*3dexample-function" not in text, where
+
+
+def test_a_measured_number_stays_a_number_and_two_keys_hidden_alike_stay_two():
+    """A 12-digit metric became the account label, so its chart showed a gap;
+    and two keys redacted to one label collapsed into one entry (#411 r5)."""
+    d = demo.parse({"pages": ["demo-harness"]}, {"demo-harness"})
+    out = demo.redacted({"spend": {"value": 210987654321, "render": "count", "unit": "USD"},
+                         "account": {"value": 210987654321, "render": "value"},
+                         "123456789012": "a", "210987654321": "b"}, d.redact)
+    assert out["spend"] == {"value": 210987654321, "render": "count", "unit": "USD"}
+    assert out["account"]["value"] == "[account id hidden]"
+    assert out["[account id hidden]"] == "a" and out["[account id hidden] (2)"] == "b"
+
+
+def test_bytes_are_redacted_as_text_and_reach_the_wire_as_text():
+    """`redacted` did not walk bytes, so a bytes value carried a link past
+    redaction, and the JSON wire raised on it (#411 r6)."""
+    d = demo.parse({"pages": ["demo-harness"]}, {"demo-harness"})
+    out = demo.redacted({"raw": b"see https://console.aws.amazon.com/s3/buckets/example-bucket \xff"},
+                        d.redact)
+    assert out == {"raw": "see [cloud console link hidden] \ufffd"}
+    assert "example-bucket" not in render_json.dumps(out)
+
+
+def test_a_view_read_follows_the_build_it_was_read_from():
+    """The view cached each attribute it redacted, so a value the index
+    replaced after the view was built stayed stale (#411 r5)."""
+    idx = Index()
+    idx.build_info = BuildInfo(built_at="2026-11-01T12:05:00Z")
+    demo.attach(idx, demo.parse({**DEMO, "pages": ["demo-harness"]}, page_ids={"demo-harness"}))
+    shown = demo.view(idx)
+    assert shown.build_info.built_at == "2026-11-01T12:05:00Z"
+    idx.build_info = BuildInfo(built_at="2026-11-02T12:05:00Z")
+    assert shown.build_info.built_at == "2026-11-02T12:05:00Z"
+
+
+def test_a_token_no_decoding_settles_is_hidden_under_a_neutral_label():
+    # Still changing after the layer cap: not judged, so hidden, and not
+    # claimed to be a console link (#411 r2).
+    text = "https://example.com/?q=%" + "25" * 8 + "41"  # %41 nested 9 deep
+    assert demo.DISABLED.redact(text) == "[encoded link hidden]"
 
 
 def test_declared_patterns_add_to_the_builtin_classes():
@@ -338,14 +582,14 @@ def test_declared_patterns_add_to_the_builtin_classes():
     ({"enabled": "true", "pages": ["demo-harness"]}, "`enabled` must be true or false"),
     ({"enabled": True}, "at least one page"),
     ({"pages": ["no-such-*"]}, "matches no declared page"),
-    ({"hide": {"facet": {"pane": ["cost"]}}}, "unknown key(s) facet"),
-    ({"hidden": {}}, "unknown key(s) hidden"),
+    ({"hide": {"facet": {"pane": ["cost"]}}}, "hide.{facet}: unknown key(s)"),
+    ({"hidden": {}}, "demo.{hidden}: unknown key(s)"),
     ({"redact": {"patterns": ["("]}}, "is not a regex"),
     ({"hide": {"facets": {"pane": "cost"}}}, "must be a list"),
     ({"title": ""}, "`title` must be non-empty"),
     ({"links": {"external": []}}, "must name at least one pattern"),
     ({"links": {"external": ["("]}}, "is not a regex"),
-    ({"links": {"internal": ["x"]}}, "unknown key(s) internal"),
+    ({"links": {"internal": ["x"]}}, "links.{internal}: unknown key(s)"),
     ({"links": "x"}, "`links` must be a mapping"),
 ])
 def test_a_bad_declaration_fails_the_build_by_name(raw, message):
@@ -409,7 +653,7 @@ def test_a_dot_segment_cannot_walk_out_of_the_external_allowlist(url):
 
 def test_a_numeric_account_id_is_redacted_in_json():
     d = demo.parse({"pages": ["demo-harness"]}, {"demo-harness"})
-    out = demo._scrub({"account": 210987654321, "count": 4, "ok": True}, d)
+    out = demo.redacted({"account": 210987654321, "count": 4, "ok": True}, d.redact)
     assert out["account"] == "[account id hidden]"
     assert out["count"] == 4 and out["ok"] is True
 

@@ -869,8 +869,8 @@ def _default_s3() -> tuple[StoreLister | None, BodyReader | None, TextReader | N
     """boto3-backed lister, body reader and text reader when the optional AWS
     extra is installed."""
     try:
-        import boto3  # type: ignore
-        from botocore.exceptions import BotoCoreError, ClientError  # type: ignore
+        import boto3  # type: ignore  # pyright: ignore[reportMissingTypeStubs]
+        from botocore.exceptions import BotoCoreError, ClientError  # type: ignore  # pyright: ignore[reportMissingTypeStubs]
     except ImportError:
         return None, None, None
 

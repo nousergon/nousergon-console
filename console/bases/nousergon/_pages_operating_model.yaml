@@ -1,0 +1,50 @@
+pages:
+  fleet-reliability:
+    title: "Fleet reliability"
+    section: operating model
+    question: How reliable is the system it runs? What the console lists as wrong right now, how many incidents are open and past their age limit, and how often the independent Codex review's findings were confirmed.
+    links:
+      - title: What is wrong now, P0 first
+        url: /exceptions
+      - title: "Source, the exception snapshot (ops/console/exceptions-latest.json)"
+        url: https://us-east-1.console.aws.amazon.com/s3/object/${research_bucket}?region=us-east-1&prefix=ops/console/exceptions-latest.json
+      - title: "Source, incidents (the incident-labelled GitHub issues, exported every 4 hours)"
+        url: https://us-east-1.console.aws.amazon.com/s3/object/${research_bucket}?region=us-east-1&prefix=ops/checks/nous-ergon-ops-incident-aging/incidents.json
+      - title: Incidents page (open by severity, past limit, closed)
+        url: /page/incidents
+      - title: Incident response policy (severities and age limits)
+        url: https://github.com/nousergon/nous-ergon-ops/blob/main/policies/incident-response-policy.md
+      - title: "Codex review page (per night, by category, by repo, the draft pilot)"
+        url: /page/codex
+      - title: "Source, the Codex review scorecard (ops/checks/codex_review/stats.json)"
+        url: https://us-east-1.console.aws.amazon.com/s3/object/${research_bucket}?region=us-east-1&prefix=ops/checks/codex_review/stats.json
+      - title: "The Codex reviewer plan (verdict vocabulary; precision = confirmed / (confirmed + false positive))"
+        url: https://github.com/nousergon/nous-ergon-ops/blob/main/plans/2026-10-30-codex-reviewer.md
+      - title: "Back to the start: how it runs"
+        url: /page/fleet-flow
+    sections:
+      - type: tiles
+        title: Console exceptions at the last daily snapshot
+        empty: "No data yet: ops/console/exceptions-latest.json has not been published"
+        tiles:
+          - {label: Rows listed as wrong, field: exceptions_total, select: {kind: signal, facets: {record: exceptions-snapshot}}}
+          - {label: New since the previous snapshot, field: new_since_previous, select: {kind: signal, facets: {record: exceptions-snapshot}}}
+      - type: tiles
+        title: Incidents now, by severity, from the incident export's own summary
+        empty: "No data yet: ops/checks/nous-ergon-ops-incident-aging/summary.json has not been published"
+        tiles:
+          - {label: Open, field: open_total, select: {kind: signal, facets: {record: incidents-summary}}}
+          - {label: Open SEV1, field: open_sev1, select: {kind: signal, facets: {record: incidents-summary}}}
+          - {label: Open SEV2, field: open_sev2, select: {kind: signal, facets: {record: incidents-summary}}}
+          - {label: Past their age limit, field: past_limit_total, select: {kind: signal, facets: {record: incidents-summary}}}
+          - {label: Opened in the last 30 days, field: occurred_last_30d, select: {kind: signal, facets: {record: incidents-summary}}}
+          - {label: Closed in the last 30 days, field: closed_last_30d, select: {kind: signal, facets: {record: incidents-summary}}}
+      - type: tiles
+        title: "Independent review: each night Codex, a different model from the one that writes the code, reviews the commits merged to main (running total)"
+        empty: "No data yet: ops/checks/codex_review/stats.json has not been published"
+        tiles:
+          - {label: Findings raised, field: found, select: {kind: signal, facets: {record: codex-stats, table: total}}}
+          - {label: Confirmed, field: confirmed, select: {kind: signal, facets: {record: codex-stats, table: total}}}
+          - {label: False positive, field: false_positive, select: {kind: signal, facets: {record: codex-stats, table: total}}}
+          - {label: Still unverified, field: unverified, select: {kind: signal, facets: {record: codex-stats, table: total}}}
+          - {label: Precision (confirmed / judged), field: precision, select: {kind: signal, facets: {record: codex-stats, table: total}}}

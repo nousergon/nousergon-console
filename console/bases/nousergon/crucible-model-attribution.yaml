@@ -1,0 +1,35 @@
+name: crucible-model-attribution
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/report/
+  kind: signal
+  question: Which link of the Crucible v2 chain is earning or losing this week, and is each measurement strong enough to say?
+  key_pattern: "^crucible/report/(?P<day>\\d{4}-\\d{2}-\\d{2})/attribution\\.json$"
+  records_path: rows
+  id_template: "crucible-attribution:{day}:{name}"
+  state_field: status
+  state_default: no-status
+  as_of_field: last_updated_utc
+  window_days: 35
+  facets:
+    pane: {value: crucible-v2}
+    crucible_models: {value: attribution}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    grade: {path: grade, render: text}
+    grade_reason: {path: grade_reason, render: text}
+    metric: {path: name, render: text}
+    module: {path: module, render: text}
+    status: {path: status, render: text}
+    value: {path: value, baseline: none}
+    unit: {path: unit, render: text}
+    baseline: {path: baseline, baseline: none}
+    target: {path: target, baseline: none}
+    criticality: {path: criticality, render: text}
+    samples: {path: n_samples, render: count, unit: samples, baseline: none}
+    window_start: {path: window_start, render: text}
+    window_end: {path: window_end, render: text}
+    why: {path: status_reason, render: text}

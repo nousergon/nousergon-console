@@ -1,0 +1,44 @@
+name: crucible-champions
+kind: s3-records
+enabled: true
+produces: [decision]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/champions/
+  kind: decision
+  question: Which arm serves each Crucible v2 slot, since which trading day, seated by evidence or by an operator, and on what evidence?
+  key_pattern: "^crucible/champions/(?P<slot>[umrs])/current\\.json$"
+  id_template: "crucible-champion:{slot}"
+  label_template: "Crucible v2 champion pointer, slot {slot}"
+  as_of_field: decided_at
+  state_field: evidence.status
+  state_default: no-evidence-status
+  facets:
+    pane: {value: crucible-v2}
+    crucible_champion: {value: pointer}
+    slot: {path: slot}
+  fields:
+    slot: {path: slot, render: text}
+    decided_for: {path: as_of, render: text}
+    decided_at: {path: decided_at, render: text}
+    seated_by: {path: promotion_source, render: text}
+    outcome: {path: evidence.status, render: text}
+    pointer_moved: {path: evidence.moved, render: text}
+    rule: {path: evidence.promote_evidence, render: text}
+    minimum_weeks: {path: evidence.promote_min_weeks, render: count, unit: weeks, baseline: none}
+    paired_dates: {path: evidence.paired_dates, render: count, unit: paired dates, baseline: none}
+    paired_dates_required: {path: evidence.paired_dates_required, render: count, unit: trading days, baseline: none}
+    window_start: {path: evidence.window_start, render: text}
+    window_end: {path: evidence.window_end, render: text}
+    mean_difference: {path: evidence.mean_diff, render: value, unit: score difference, baseline: 0}
+    interval_low: {path: evidence.confidence_sequence.lower, render: value, unit: score difference, baseline: 0}
+    interval_high: {path: evidence.confidence_sequence.upper, render: value, unit: score difference, baseline: 0}
+    interval_supports_lead: {path: evidence.confidence_sequence.supported, render: text}
+    code_version: {path: code_sha, render: text}
+    run_id: {path: run_id, render: text}
+    operator_check: {path: attestation.kind, render: text}
+    operator_check_result: {path: attestation.status, render: text}
+    reason: {path: evidence.reason, render: text}
+    arm_id: {path: arm_id, render: text}
+    incumbent: {path: evidence.incumbent, render: text}
+    manifest_key: {path: manifest_key, render: text}

@@ -1,0 +1,19 @@
+# Lambda invocations and errors per function, as component claims scoped to
+# registry rows with `substrate: lambda`. Hourly: GetMetricData bills per
+# metric requested, and a one-hour lag is 4% of the 24-hour window.
+name: lambda-metrics
+kind: cloudwatch-metrics
+enabled: true
+produces: [component]
+config:
+  namespace: AWS/Lambda
+  dimension: FunctionName
+  invocations_metric: Invocations
+  errors_metric: Errors
+  window_minutes: 1440
+  # At least the longest declared cadence: a shorter lookback reads a weekly
+  # job that missed twice as "never ran". Priced per metric, so it costs nothing.
+  history_days: 30
+  cadence_seconds: 3600
+  discovery_facet: substrate
+  discovery_value: lambda

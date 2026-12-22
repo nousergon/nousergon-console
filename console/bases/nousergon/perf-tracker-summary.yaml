@@ -1,0 +1,34 @@
+name: perf-tracker-summary
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/perf/
+  kind: signal
+  question: As of which NAV date is the performance tracker, how much history does it have, and how many of its cells are estimated?
+  key_pattern: "^ops/perf/latest\\.json$"
+  id_template: "perf:summary"
+  label_template: "Performance tracker as of {as_of}"
+  as_of_field: generated_utc
+  state_default: HEALTHY
+  facets:
+    pane: {value: performance}
+    perf: {value: summary}
+  fields:
+    as_of: {path: as_of, render: text}
+    inception_date: {path: inception_date, render: text}
+    days_of_history: {path: days_of_history, render: count, unit: days}
+    year_window_min_days: {path: year_window_min_days, render: count, unit: days}
+    cells_ok: {path: status_counts.ok, render: count, unit: cells}
+    cells_estimated: {path: status_counts.estimated, render: count, unit: cells}
+    cells_insufficient: {path: status_counts.insufficient_history, render: count, unit: cells}
+    nav_rows: {path: inputs.nav.rows, render: count, unit: rows}
+    nav_basis: {path: inputs.nav.nav_basis_latest, render: text}
+    schema_version: {path: schema_version, render: text}
+    underwater_pct: {path: underwater_pct, render: timeseries, unit: "%"}
+    crucible_pct: {path: growth_pct.portfolio, render: timeseries, unit: "%"}
+    sp500_spy_pct: {path: growth_pct.spy, render: timeseries, unit: "%"}
+    nasdaq100_qqq_pct: {path: growth_pct.qqq, render: timeseries, unit: "%"}
+    nasdaq_composite_oneq_pct: {path: growth_pct.oneq, render: timeseries, unit: "%"}
+    russell2000_iwm_pct: {path: growth_pct.iwm, render: timeseries, unit: "%"}

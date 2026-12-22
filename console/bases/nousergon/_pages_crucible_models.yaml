@@ -1,0 +1,74 @@
+pages:
+  crucible-models:
+    product: crucible
+    title: "Crucible v2 models: attribution, signals, predictions, drift"
+    question: Which link of the Crucible v2 chain is working this week, what did the Research and Model champions publish, and have their inputs or outputs drifted?
+    range: 90d
+    links:
+      - title: Source documents (crucible/report, signals, predictions, drift in the Crucible v2 store)
+        url: https://us-east-1.console.aws.amazon.com/s3/buckets/${crucible_bucket}?region=us-east-1&prefix=crucible/
+      - title: Page scope (alpha-engine-config-I12785)
+        url: https://github.com/nousergon/alpha-engine-config/issues/12785
+      - title: "Next: the weekly run that seats each champion"
+        url: /page/crucible-weekly-run
+    sections:
+      - type: text
+        title: How to read this page
+        body: >-
+          Weekly attribution, Research signals, daily Model predictions and drift are shown below; N/A statuses explain unavailable measurements, and PSI bands are OK below 0.10, WATCH from 0.10 and BREACH from 0.25.
+      - type: tiles
+        title: This week's report card
+        empty: "No data yet: no crucible/report/{day}/attribution.json has been written"
+        tiles:
+          - {label: Trading day, field: trading_day, select: {facets: {crucible_models: attribution}}}
+          - {label: Grade, field: grade, select: {facets: {crucible_models: attribution}}}
+          - {label: Why, field: grade_reason, select: {facets: {crucible_models: attribution}}}
+      - type: table
+        title: 1. Attribution, by link of the chain
+        empty: "No data yet: no crucible/report/{day}/attribution.json has been written"
+        select: {facets: {crucible_models: attribution}}
+        fields: [trading_day, metric, module, status, value, unit, baseline, samples, criticality, why]
+        sort: "-trading_day"
+        limit: 25
+      - type: table
+        title: 2. Research slot signals, newest first
+        empty: "No data yet: no crucible/signals/{day}/signals.json has been written"
+        select: {facets: {crucible_models: signals}}
+        fields: [trading_day, slot, champion, names, members]
+        sort: "-trading_day"
+        limit: 12
+      - type: table
+        title: 3. Model slot predictions, newest first
+        empty: "No data yet: no crucible/predictions/{day}.json has been written"
+        select: {facets: {crucible_models: predictions}}
+        fields: [trading_day, champion, feature_version, names_predicted, uncertainty_method]
+        sort: "-trading_day"
+        limit: 30
+      - type: table
+        title: 4. Drift verdicts (the drift stage's own OK / WATCH / BREACH)
+        empty: "No data yet: no crucible/drift/{day}/metrics.json has been written"
+        select: {facets: {crucible_models: drift-verdict}}
+        fields: [measured, metric, status, value, unit, watch_from, breach_from, why]
+        sort: "-measured"
+        limit: 12
+      - type: table
+        title: 4. Prediction drift by arm (PSI)
+        empty: "No data yet: no crucible/drift/{day}/input_predictions.json has been written"
+        select: {facets: {crucible_models: drift-prediction}}
+        fields: [trading_day, arm, psi, worst_arm]
+        sort: "-trading_day"
+        limit: 40
+      - type: table
+        title: 4. Signal decay by arm (21-day rank IC)
+        empty: "No data yet: no crucible/drift/{day}/input_ic.json has been written"
+        select: {facets: {crucible_models: drift-ic}}
+        fields: [trading_day, arm, ic_decay_21d, worst_arm_21d]
+        sort: "-trading_day"
+        limit: 40
+      - type: table
+        title: 4. Input feature drift (PSI)
+        empty: "No data yet: no crucible/drift/{day}/input_features.json has been written"
+        select: {facets: {crucible_models: drift-feature}}
+        fields: [trading_day, feature, psi, reference_sessions, feature_version]
+        sort: "-trading_day"
+        limit: 120

@@ -13,6 +13,8 @@ finding rather than a blank.
 """
 from __future__ import annotations
 
+import sys
+
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -305,12 +307,15 @@ def test_an_unenumerable_namespace_fails_loud_and_claims_no_absence():
     assert index.entity("fn-busy").state is State.UNREPORTED
 
 
-def test_a_missing_boto3_is_a_declared_unavailability_not_zero_rows():
+def test_a_missing_boto3_is_a_declared_unavailability_not_zero_rows(monkeypatch):
+    # boto3 is installed wherever nousergon-lib is, so its absence is
+    # simulated: a None entry in sys.modules makes `import boto3` raise
+    # ImportError, exactly as a missing package does.
+    monkeypatch.setitem(sys.modules, "boto3", None)
     result = cw.fetch(_config(), enumerator=None, reader=None,
                       now=NOW, clock=lambda: 0.0)
-    if result.status is AdapterStatus.OK:
-        pytest.skip("boto3 present in this environment")
-    assert set(result.unavailable) <= {"enumerator", "reader"}
+    assert result.status is AdapterStatus.FAILED
+    assert set(result.unavailable) == {"enumerator", "reader"}
     assert result.entities == ()
 
 
@@ -561,3 +566,18 @@ def test_an_unread_query_still_answers_with_an_empty_series(monkeypatch):
     enumerator, reader = _default_pair(monkeypatch, fake)
     enumerator("AWS/Events", "Invocations", "RuleName")
     assert reader([_q("quiet", "h0i")], NOW - timedelta(days=30), NOW) == {"h0i": []}
+
+
+def test_an_unnamed_region_links_to_the_region_the_sdk_read(monkeypatch):
+    """A preset names no region; its evidence link must name the region the
+    SDK client actually read (`AWS_DEFAULT_REGION` included), not a second
+    reading of one environment variable that can disagree with it (#408 r2)."""
+    import types
+
+    fake = _FakeCloudWatch(metrics=[{"Dimensions": [{"Name": "FunctionName", "Value": "f"}]}],
+                           series={frozenset({("FunctionName", "f")}): [(NOW, 1.0)]})
+    fake.meta = types.SimpleNamespace(region_name="eu-west-2")
+    _default_pair(monkeypatch, fake)
+    monkeypatch.setattr(cw, "_CACHE", {})
+    result = cw.fetch({"_name": "region-probe"}, now=NOW)
+    assert result.entities[0].provenance.evidence.startswith("https://eu-west-2.console.")

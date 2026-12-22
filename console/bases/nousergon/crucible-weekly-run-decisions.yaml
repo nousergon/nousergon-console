@@ -1,0 +1,35 @@
+name: crucible-weekly-run-decisions
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/report/
+  kind: signal
+  question: What did this week's Crucible v2 arena decide or measure for each arm, and why?
+  key_pattern: "^crucible/report/(?P<day>\\d{4}-\\d{2}-\\d{2})/weekly_summary\\.json$"
+  records_path: decisions
+  id_template: "crucible-weekly-decision:{day}:{event_id}"
+  state_field: status
+  as_of_field: arc.finished
+  cadence: saturday_sf
+  deadline: {weekday: sunday, hour_utc: 12}
+  window_days: 120
+  facets:
+    crucible_weekly: {value: decision}
+    week: {path: trading_day}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    slot: {path: slot, render: text}
+    event_kind: {path: kind, render: text}
+    status: {path: status, render: text}
+    arm_id: {path: arm_id, render: text}
+    incumbent: {path: incumbent, render: text}
+    reason: {path: reason, render: text}
+    mean_diff: {path: window.mean_diff, unit: return, baseline: none}
+    ir_diff: {path: window.ir_diff, unit: ratio, baseline: none}
+    n_dates: {path: window.n_dates, render: count, unit: dates, baseline: none}
+    cs_lower: {path: confidence_sequence.lower, unit: return, baseline: none}
+    cs_upper: {path: confidence_sequence.upper, unit: return, baseline: none}
+    cs_supported: {path: confidence_sequence.supported, render: text}
+    event_id: {path: event_id, render: text}

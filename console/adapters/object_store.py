@@ -120,6 +120,15 @@ from ..trading_calendar import TradingDayChecker, default_trading_day_checker
 #: Object listings are an OBSERVATION (§2.5) — what is there and how fresh.
 CLAIM_CLASS = ClaimClass.OBSERVATION
 
+#: Config keys naming a registry this adapter reads (`registry_document`), as
+#: paths into its config; `load_config` resolves a relative one against the
+#: config's own directory (`config.resolve_local_paths`), and `config check`
+#: reads it as this adapter does.
+REGISTRY_PATHS: tuple[tuple[str, ...], ...] = (("keys_from", "path"),)
+#: Why a registry at one of `REGISTRY_PATHS` cannot be read, by the reader
+#: `fetch` uses; `config check` calls it (`config.registry_errors`).
+registry_errors = registry_document.document_errors
+
 name = "checks"
 produces = ("component", "run", "artifact")
 
@@ -266,7 +275,7 @@ def _state(
 def _default_lister() -> StoreLister | None:
     """boto3-backed lister when the optional AWS extra is installed."""
     try:
-        import boto3  # type: ignore
+        import boto3  # type: ignore  # pyright: ignore[reportMissingTypeStubs]
     except ImportError:
         return None
 

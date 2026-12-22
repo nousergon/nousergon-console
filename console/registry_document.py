@@ -22,20 +22,40 @@ stronger than repetition).
 
 Nothing in here knows any deployment's field names, bucket, keys or paths: the
 caller passes the field names its own config declares (§2.3).
+
+**Rows.** The other registry shape, a directory of one YAML row per entity,
+is read by the shared loader (`nousergon_lib.component_registry.load`), not
+here: see `adapters/yaml_directory.py`.
 """
 from __future__ import annotations
 
+import os
 from typing import Any, Mapping
 
 import yaml
+
+from .config_dir import describe_read_error, load_yaml
+
+
+def document_errors(path: str) -> list[str]:
+    """Why the registry document at `path` cannot be read as `load` reads it;
+    empty when it reads clean or does not exist."""
+    if not os.path.exists(path):
+        return []
+    if not os.path.isfile(path):
+        return [f"{path}: is not a registry document"]
+    try:
+        _ = load(path)
+    except (OSError, yaml.YAMLError) as exc:
+        return [f"{path}: {describe_read_error(exc)}"]
+    return []
 
 
 def load(path: str) -> Any:
     """The parsed document. Raises — the caller decides what a source it
     cannot read renders as, and for both callers that is `FAILED`, never an
     empty result rendered as a fleet with no artifacts (§5.5)."""
-    with open(path) as fh:
-        return yaml.safe_load(fh) or {}
+    return load_yaml(path) or {}
 
 
 def dig(raw: Any, dotted: str | None) -> Any:

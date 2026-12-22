@@ -179,7 +179,7 @@ def write_object(
 
 def _default_putter() -> Callable[[str, str, bytes], None]:
     try:
-        import boto3  # type: ignore[import-not-found]
+        import boto3  # type: ignore[import-not-found]  # pyright: ignore[reportMissingTypeStubs]
     except ImportError as exc:  # pragma: no cover - depends on the extra
         raise RuntimeError(
             "write_object needs the `aws` extra (pip install "

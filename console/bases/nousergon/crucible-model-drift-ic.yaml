@@ -1,0 +1,23 @@
+name: crucible-model-drift-ic
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/drift/
+  kind: signal
+  question: How much of each arm's baseline rank IC has been lost at the 21-day horizon?
+  key_pattern: "^crucible/drift/(?P<day>\\d{4}-\\d{2}-\\d{2})/input_ic\\.json$"
+  records_path: "decay_by_arm.*"
+  group_field: arm
+  id_template: "crucible-drift-ic:{day}:{arm}"
+  state_default: measured
+  window_days: 14
+  facets:
+    pane: {value: crucible-v2}
+    crucible_models: {value: drift-ic}
+  fields:
+    trading_day: {path: trading_day, render: text}
+    arm: {path: arm, render: text}
+    ic_decay_21d: {path: "21", unit: fraction of baseline IC lost, baseline: none}
+    worst_arm_21d: {path: worst_arm_by_horizon.21, render: text}

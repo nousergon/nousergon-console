@@ -1,0 +1,186 @@
+pages:
+  praxis-metrics:
+    title: Praxis metrics
+    section: ops
+    question: What did Praxis spend, draft and land, and what is each removed check's behaviour doing?
+    links:
+      - title: Issue ledger, live
+        url: /page/issue-ledger
+      - title: Running now
+        url: /page/running-now
+      - title: LLM calls
+        url: /page/llm-calls
+    sections:
+      - type: tiles
+        title: Now
+        empty: "Nothing has been recorded yet: ops/checks/praxis-metrics/latest.json has not been written"
+        tiles:
+          - {label: Last updated (red after 3 minutes), field: last_updated, select: {kind: component, facets: {pane: praxis-metrics}}}
+      - type: table
+        plain: true
+        title: Open alert conditions (one per failure class)
+        empty: "No alert condition"
+        select: {kind: signal, facets: {pane: praxis-metrics, table: alert}}
+        fields:
+          - {field: alert, label: Alert}
+          - {field: message, label: Message}
+      - type: table
+        plain: true
+        title: Each family's spend against its monthly budget (this sweep day and month to date)
+        empty: "No family recorded yet"
+        select: {kind: signal, facets: {pane: praxis-metrics, table: family}}
+        fields:
+          - {field: family, label: Family}
+          - {field: models, label: Models}
+          - {field: used_pct, label: Budget used (%)}
+          - {field: spent_usd, label: Spent on the line ($)}
+          - {field: line_usd, label: Monthly line ($)}
+          - {field: basis, label: Basis}
+          - {field: praxis_mtd_usd, label: Praxis month to date ($)}
+          - {field: drafts, label: Drafts today}
+          - {field: landed, label: Landed today}
+          - {field: cost_usd, label: Spent today ($)}
+          - {field: usd_per_landed, label: $ per landed item}
+        sort: family
+      - type: table
+        plain: true
+        sticky_first_column: true
+        title: Sweep days (19:00 PT to 19:00 PT), newest first
+        empty: "No sweep day recorded yet"
+        select: {kind: signal, facets: {pane: praxis-metrics, table: day}}
+        fields:
+          - {field: day, label: Day}
+          - {field: claims, label: Claims}
+          - {field: landed, label: Landed}
+          - {field: needs_fix, label: Needs fix}
+          - {field: chain_errors, label: Chain errors}
+          - {field: cost_usd, label: Spent ($)}
+          - {field: usd_per_landed, label: $ per landed item}
+          - {field: turns_total, label: Draft turns}
+          - {field: turns_max, label: Most turns in a draft}
+          - {field: tokens_out_total, label: Draft output tokens}
+          - {field: tokens_out_max_draft, label: Most output tokens in a draft}
+          - {field: max_turn_tokens_out, label: Most output tokens in a turn}
+          - {field: max_request_tokens, label: Largest request (tokens)}
+          - {field: credit_max_request_bytes, label: Largest credit request (bytes)}
+          - {field: credit_formerly_refused, label: Credit calls the field filter would have refused}
+          - {field: credit_former_refusals, label: Former refusal reasons}
+          - {field: red_line_drafts, label: Red-line drafts}
+          - {field: red_line_outcomes, label: Red-line outcomes}
+          - {field: lint_violations, label: Lint violations landed}
+          - {field: typing_violations, label: Typing errors landed}
+          - {field: cost_gate_findings, label: Cost-gate findings landed}
+          - {field: intake_defaults, label: Intake defaults applied}
+          - {field: box_green, label: Box suite green}
+          - {field: box_red, label: Box suite red}
+          - {field: box_none, label: Box suite none yet}
+          - {field: box_seconds_max, label: Slowest box verdict (s)}
+          - {field: claim_to_landing_p50_s, label: "Claim to landing, median (s)"}
+          - {field: package_lines, label: Praxis package lines}
+        sort: -day
+        limit: 14
+      - type: table
+        plain: true
+        title: Newest claims, one row per draft
+        empty: "No claim recorded yet"
+        select: {kind: signal, facets: {pane: praxis-metrics, table: run}}
+        fields:
+          - {field: started_at, label: Started (UTC)}
+          - {field: item, label: Item}
+          - {field: lane, label: Lane}
+          - {field: family, label: Family}
+          - {field: outcome, label: Outcome}
+          - {field: turns, label: Turns}
+          - {field: tokens_out, label: Output tokens}
+          - {field: max_turn_tokens_out, label: Largest turn (tokens)}
+          - {field: max_request_tokens, label: Largest request (tokens)}
+          - {field: cost_usd, label: Spent ($)}
+          - {field: call_count, label: Calls}
+          - {field: red_line, label: Red line}
+          - {field: lint_violations, label: Lint}
+          - {field: typing_violations, label: Typing}
+          - {field: cost_gate_findings, label: Cost gate}
+          - {field: box_verdict, label: Box suite}
+          - {field: box_seconds, label: Box verdict after (s)}
+          - {field: reason, label: Reason}
+        sort: -started_at
+        sortable: [started_at, item, lane, family, outcome, turns, tokens_out, cost_usd]
+        limit: 60
+      - type: text
+        title: How to read this
+        body: |
+          Written each minute by the always-on Praxis service, with no model call, from the Postgres
+          tables (praxis.sweep_day, praxis.runs, nousergon.llm_trace_v1); catalog/metrics.yaml defines
+          every metric, its unit and its column. Turns, output tokens and request size are what the
+          removed turn, output and size caps bounded. Spend is per drafting family; a family's budget
+          use reads its monthly line as the provider or the credit ledger reports it (every caller of
+          the line), Codex's its plan's weekly window. A blank cell is unknown, never zero. Alerts page
+          once per failure class: a worker down or a stale heartbeat, a family at 80% or 100% of its
+          monthly budget, any chain error in 24 hours, and a lane that spent money in 24 hours and
+          landed nothing.
+  model-policy:
+    title: Model policy
+    section: ops
+    question: Which models may draft and review each complexity, under which ruling?
+    links:
+      - {title: Praxis metrics, url: /page/praxis-metrics}
+    sections:
+      - type: tiles
+        title: Freshness
+        tiles:
+          - {label: Last updated, field: last_updated, select: {kind: component, facets: {pane: praxis-metrics}}}
+      - type: table
+        plain: true
+        title: Policy data status
+        empty: Policy snapshot read
+        select: {kind: signal, facets: {pane: praxis-metrics, table: policy-status}}
+        fields:
+          - {field: basis, label: Status}
+      - type: table
+        plain: true
+        sticky_first_column: true
+        title: Latest policy, split by visibility
+        empty: No policy snapshot recorded; policy is unknown
+        select: {kind: signal, facets: {pane: praxis-metrics, table: policy}}
+        fields:
+          - {field: model, label: Model}
+          - {field: visibility, label: Visibility}
+          - {field: low_draft, label: Low draft}
+          - {field: low_review, label: Low review}
+          - {field: mid_draft, label: Mid draft}
+          - {field: mid_review, label: Mid review}
+          - {field: high_draft, label: High draft}
+          - {field: high_review, label: High review}
+          - {field: policy_sha, label: Policy SHA}
+        sort: model
+      - type: table
+        plain: true
+        title: Last 50 reviews
+        empty: No review record yet
+        select: {kind: signal, facets: {pane: praxis-metrics, table: policy-review}}
+        fields:
+          - {field: updated_at, label: Updated}
+          - {field: item, label: Item}
+          - {field: drafter, label: Drafter}
+          - {field: reviewer, label: Reviewer}
+          - {field: family, label: Drafter family}
+          - {field: policy_rule, label: Rule}
+          - {field: policy_sha, label: Policy SHA}
+        sort: -updated_at
+        limit: 50
+      - type: table
+        plain: true
+        title: No-reviewer waits this sweep day
+        empty: No wait count recorded; unknown
+        select: {kind: signal, facets: {pane: praxis-metrics, table: policy-wait}}
+        fields:
+          - {field: model, label: Lane}
+          - {field: no_reviewer_waits, label: Waits}
+      - type: text
+        title: Reading the matrix
+        body: |
+          Each cell shows its rule and ruling date from the latest stored policy snapshot.
+          🔴 means the validator flagged the cell. 🟠 means every allowed reviewer was refused
+          in the latest selection, no more than one idle-budget poll (10 minutes) old.
+          A missing or older selection means availability unknown. Tests-alone cells do not
+          need a reviewer. Missing ruling metadata is shown as unknown, never inferred.

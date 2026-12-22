@@ -18,14 +18,6 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          # Full history, not the default shallow clone: §9.8 (onboarding
-          # cost) reads this repo's own git log to find when each registry
-          # row was added (console/index/onboarding.py), and a shallow clone
-          # would truncate that history and misattribute the finding — the
-          # code detects and degrades honestly rather than lying, but a
-          # shallow CI clone would mean §9.8 is never actually exercised here.
-          fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version-file: .python-version
@@ -112,6 +104,16 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash scripts/publish_coverage_badge.sh
 
+      - name: Check the example config loads as serve would load it
+        # `config check` runs the one loader (duplicate keys refused,
+        # presets, local paths), then serve's own construction of every
+        # source, page and setting (`config.construct`, no source read), the
+        # strict-only rules, and every declared registry read, and
+        # also refuses what serve only warns about (unknown keys, files a
+        # config.d/ does not load). It exits 1 naming each error, so a change
+        # that makes the example config one serve would refuse fails here.
+        run: python -m console config check config.example.yaml
+
       - name: Build the index against the example config (§3.6 build-time gate)
         # nousergon-console-I4, ruled 2026-08-10: a namespace collision is
         # supposed to "fail the build loudly" — this is that build. Runs the
@@ -133,6 +135,15 @@ jobs:
         # rows and registry names, all knowable from committed files — is
         # unique, and fails the PR that introduces a duplicate.
         run: python -m console check-namespace --config config.example.yaml
+
+      - name: Check the example registry against the shared component schema
+        # The reader (`load`, used by the adapter and check-namespace) accepts
+        # an alias that equals another row's id within one folder. The strict
+        # rule, and the whole row schema, live in the lib's `check`, run here
+        # on the example registry. `bindings.d` holds a row with a console
+        # `metrics` binding the schema does not have, so it counts only for ids
+        # and aliases.
+        run: python -m nousergon_lib.component_registry example/registry.d --beside example/bindings.d
 
       # The release candidate (row C-1, console to system-ops). The box installs the
       # host lock with `pip install --no-deps --require-hashes` (nousergon_lib.host_release),

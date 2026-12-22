@@ -1,0 +1,48 @@
+pages:
+  data-collection:
+    title: Data collection
+    question: Is the data that feeds Crucible arriving, unit by unit, and which data-gate clauses are not met today?
+    links:
+      - title: Data collector list view (every row)
+        url: /run?pane=data-collector
+      - title: "Next in the chain: News"
+        url: /page/news
+      - title: Data gate and units (nousergon-data data_gate/, registry.d/units/)
+        url: https://github.com/nousergon/nousergon-data/tree/main/data_gate
+    sections:
+      - type: text
+        title: How data collection is checked
+        body: >-
+          The board shows the latest data-gate checks for each collector and the rebuild's progress, with checks that cannot be measured marked unmeasurable rather than met.
+      - type: tiles
+        title: Board (the chip is freshness; stale = the gate has not read the board within 36 hours)
+        empty: "No data yet: data_collection/gates/board/latest.json is not readable"
+        tiles:
+          - {label: Trading day, field: trading_day, select: {facets: {data_collection: summary}}}
+          - {label: Clauses met, field: clauses_met, select: {facets: {data_collection: summary}}}
+          - {label: Clauses not met, field: clauses_unmet, select: {facets: {data_collection: summary}}}
+          - {label: Clauses unmeasurable, field: clauses_unmeasurable, select: {facets: {data_collection: summary}}}
+          - {label: Units connected, field: units_connected, select: {facets: {data_collection: summary}}}
+      - type: exceptions
+        title: What is not healthy today (board clauses and units, by priority)
+        select: {facets: {pipeline: data-collection-board}}
+      - type: table
+        title: Phase ladder (the collector rebuild, phase by phase)
+        empty: "No data yet: data_collection/gates/ladder.json is not readable"
+        select: {kind: decision, facets: {data_collection: phase}}
+        fields: [current_phase, ladder_state, phases_met, phases_total, clauses_met, clauses_total, clauses_unmeasurable, read_on, detail]
+        limit: 20
+      - type: table
+        title: Units and their latest run record
+        empty: "No unit rows: the board carries no units array"
+        select: {kind: component, facets: {data_collection: unit}}
+        fields: [unit_id, run_record_state, run_as_of, clause, run_record]
+        sort: unit_id
+        limit: 100
+      - type: table
+        title: Daily updates sent, newest first
+        empty: "No data yet: no data_collection/runs/report.daily/ history row is readable"
+        select: {kind: run, facets: {pipeline: data-collection-report}}
+        fields: [trading_day, phase, phases_met, board_met, moved, unmeasurable, delivered, update_url]
+        sort: -trading_day
+        limit: 14

@@ -1,0 +1,121 @@
+home:
+  areas:
+    - id: trading
+      title: Trading and models
+      link: /page/crucible-trading
+      select:
+        - {facets: {pane: crucible-v2}}
+    - id: data
+      title: Data
+      link: /page/data-collection
+      select:
+        - {facets: {pane: data-collector}}
+        - {facets: {pane: freshness-monitor}}
+        - {kind: artifact}
+    - id: research
+      title: Research
+      link: /page/news
+      select:
+        - {facets: {pane: research}}
+    - id: cost
+      title: Cost
+      link: /page/costs
+      select:
+        - {facets: {pane: cost}}
+    - id: incidents
+      title: Incidents
+      link: /page/incidents
+      select:
+        - {facets: {pane: incidents}}
+        - {facets: {pane: retros}}
+    - id: ci-red-days
+      title: CI red days
+      link: /page/ci-red-days
+      select:
+        - {facets: {pane: ci-red-days}}
+    - id: features
+      title: Features and runbooks
+      link: /page/features
+      select:
+        - {facets: {pane: features}}
+    - id: merges
+      title: Merged PRs
+      link: /page/merges
+      select:
+        - {facets: {pane: merges}}
+    - id: reading-list
+      title: Reading list
+      link: /page/reading-list
+      select:
+        - {facets: {pane: reading-list}}
+    - id: experiments
+      title: Experiments
+      link: /page/experiments
+      select:
+        - {facets: {pane: experiments}}
+    - id: ops
+      title: Operations and reports
+      link: /reports
+      select:
+        - {facets: {pane: director}}
+        - {facets: {pane: reports}}
+        - {facets: {pane: digests}}
+        - {facets: {pane: policy-assurance}}
+        - {facets: {pane: console-review}}
+        - {kind: incident}
+        - {kind: decision}
+    - id: pipelines
+      title: Pipelines and services
+      link: /component
+      select:
+        - {kind: component}
+        - {facets: {pipeline: "*"}}
+        - {kind: run}
+        - {kind: cycle}
+        - {kind: signal}
+  notes:
+    title: Things to know
+    select: {facets: {pane: console-review, record: insight}}
+    severity_field: severity
+    link_field: page
+    sort: rank
+    limit: 8
+    stale_hours: 30
+    empty: "No list yet: the console review runs each morning at 03:50 PT"
+    fields:
+      - {field: impact, label: Why it matters}
+      - {field: fix, label: Fix}
+      - {field: your_action, label: You}
+      - {field: sweep, label: Evening sweep}
+      - {field: intake, label: Queue}
+      - {field: issue, label: Tracked on}
+  groups:
+    - title: Trading today
+      link: /page/crucible-trading
+      tiles:
+        - {label: Last session, field: outcome, select: {facets: {pane: crucible-v2, crucible_trading: session}}}
+        - {label: Orders sent, field: orders, select: {facets: {pane: crucible-v2, crucible_trading: session}}}
+        - {label: Orders filled, field: orders_filled, select: {facets: {pane: crucible-v2, crucible_trading: session}}}
+        - {label: "Return, last day", field: absolute_pct, select: {facets: {perf: window, window: day}}}
+        - {label: "vs S&P 500, last day", field: vs_spy_pct, select: {facets: {perf: window, window: day}}}
+        - {label: "vs S&P 500, year to date", field: vs_spy_pct, select: {facets: {perf: window, window: ytd}}}
+        - {label: "Return, week to date", field: absolute_pct, also: [{field: vs_spy_pct, label: vs SPY}, {field: vs_qqq_pct, label: vs QQQ}], select: {kind: signal, facets: {pane: performance, perf: window, window: wtd}}}
+        - {label: "Return, month to date", field: absolute_pct, also: [{field: vs_spy_pct, label: vs SPY}, {field: vs_qqq_pct, label: vs QQQ}], select: {kind: signal, facets: {pane: performance, perf: window, window: mtd}}}
+        - {label: "Open breaks, latest reconciliation", field: open_breaks, also: [{field: trading_day, label: day}, {field: match_rate, label: matched}], select: {facets: {pane: crucible-v2, crucible_trading: reconciliation}}}
+    - title: Problems open
+      link: /page/incidents
+      tiles:
+        - {label: SEV1 incidents open, field: open_sev1, select: {kind: signal, facets: {record: incidents-summary}}}
+        - {label: Incidents past their age limit, field: past_limit_total, select: {kind: signal, facets: {record: incidents-summary}}}
+        - {label: Repos red more than 1 day, field: repos_over_1_day, select: {kind: signal, facets: {record: ci-red-days-summary}}}
+    - title: Cost this month
+      link: /page/costs
+      tiles:
+        - {label: AWS spend so far, field: mtd_usd, select: {kind: run, facets: {pane: cost, meter: spend, provider: aws}}}
+        - {label: AWS spend projected, field: projected_usd, select: {kind: run, facets: {pane: cost, meter: spend, provider: aws}}}
+        - {label: "Spend vs budget, all providers", field: mtd_usd, also: [{field: projected_usd, label: projected}], select: {kind: signal, facets: {pane: cost, meter: fleet-total}}}
+    - title: Builds in progress
+      tiles:
+        - {label: Crucible morning report criteria met, field: acceptance_met, select: {facets: {pane: crucible-v2, pipeline: crucible-morning-report}}}
+        - {label: Data collector clauses met, field: clauses_met, select: {facets: {pane: data-collector}, kind: decision}}
+  tiles: []

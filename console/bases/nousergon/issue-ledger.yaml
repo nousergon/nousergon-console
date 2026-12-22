@@ -1,0 +1,114 @@
+name: issue-ledger
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/checks/issue-ledger/
+  kind: signal
+  question: Where is every open issue in the sweep right now?
+  key_pattern: "^ops/checks/issue-ledger/page\\.json$"
+  records_path: rows
+  id_template: "issue-ledger:{table}:{key}"
+  as_of_field: generated_utc
+  cadence: 2m
+  facets:
+    pane: {value: issue-ledger}
+    table: {path: table}
+    source: {path: source}
+    owner: {path: owner}
+  fields:
+    key: {path: key, render: text}
+    last_tick: {path: last_tick, render: datetime}
+    open_issues: {path: open_issues, render: count, unit: issues, baseline: none}
+    stuck: {path: stuck, render: value}
+    conflicts: {path: conflicts, render: count, unit: issues, baseline: none}
+    done_this_tick: {path: done_this_tick, render: count, unit: issues, baseline: none}
+    stage: {path: stage, render: text}
+    issues: {path: issues, render: count, unit: issues, baseline: none}
+    issue: {path: issue, render: text}
+    title: {path: title, render: text}
+    url: {path: url, render: link}
+    since: {path: since, render: text}
+    minutes_in_stage: {path: minutes_in_stage, render: count, unit: minutes, baseline: none}
+    repo: {path: repo, render: text}
+    lane: {path: lane, render: text}
+    owner: {path: owner, render: text}
+    reason: {path: reason, render: text}
+    review_waiting: {path: review_waiting, render: count, unit: issues, baseline: none}
+    stale_24h: {path: stale_24h, render: value}
+    drained_24h: {path: drained_24h, render: value}
+    cause: {path: cause, render: text}
+    exhausted: {path: exhausted, render: count, unit: issues, baseline: none}
+    exit: {path: exit, render: text}
+    reviewer: {path: reviewer, render: text}
+    waiting: {path: waiting, render: count, unit: issues, baseline: none}
+    reviewing_now: {path: reviewing_now, render: count, unit: issues, baseline: none}
+    oldest_wait_minutes: {path: oldest_wait_minutes, render: count, unit: minutes, baseline: none}
+    source: {path: source, render: text}
+    ref: {path: ref, render: text}
+    item: {path: item, render: text}
+    progress: {path: progress, render: text}
+    blocker: {path: blocker, render: text}
+    action_url: {path: action_url, render: link}
+    updated_at: {path: updated_at, render: text}
+    done_at: {path: done_at, render: text}
+    alarm: {path: alarm, render: text}
+    state: {path: state, render: text}
+    sweep_issue: {path: sweep_issue, render: text}
+    age: {path: age, render: text}
+    order: {path: order, render: value}
+    active: {path: active, render: count, unit: items, baseline: none}
+    active_sweep: {path: active_sweep, render: count, unit: items, baseline: none}
+    active_request: {path: active_request, render: count, unit: items, baseline: none}
+    queued: {path: queued, render: count, unit: items, baseline: none}
+    queued_sweep: {path: queued_sweep, render: count, unit: items, baseline: none}
+    queued_request: {path: queued_request, render: count, unit: items, baseline: none}
+    open_items: {path: open_items, render: count, unit: items, baseline: none}
+    open_items_sweep: {path: open_items_sweep, render: count, unit: items, baseline: none}
+    open_items_request: {path: open_items_request, render: count, unit: items, baseline: none}
+    alarms: {path: alarms, render: count, unit: items, baseline: none}
+    alarms_sweep: {path: alarms_sweep, render: count, unit: items, baseline: none}
+    alarms_request: {path: alarms_request, render: count, unit: items, baseline: none}
+    unclaimed: {path: unclaimed, render: count, unit: items, baseline: none}
+    unclaimed_sweep: {path: unclaimed_sweep, render: count, unit: items, baseline: none}
+    unclaimed_request: {path: unclaimed_request, render: count, unit: items, baseline: none}
+    waiting_on_operator: {path: "waiting_on_${operator_key}", render: count, unit: items, baseline: none}
+    waiting_on_operator_sweep: {path: "waiting_on_${operator_key}_sweep", render: count, unit: items, baseline: none}
+    waiting_on_operator_request: {path: "waiting_on_${operator_key}_request", render: count, unit: items, baseline: none}
+    dropped: {path: dropped, render: count, unit: items, baseline: none}
+    dropped_sweep: {path: dropped_sweep, render: count, unit: items, baseline: none}
+    dropped_request: {path: dropped_request, render: count, unit: items, baseline: none}
+    candidates: {path: candidates, render: count, unit: items, baseline: none}
+    answered_24h: {path: answered_24h, render: count, unit: items, baseline: none}
+    last_activity: {path: last_activity, render: text}
+    thread: {path: thread, render: text}
+    agent: {path: agent, render: text}
+    serves: {path: serves, render: text}
+    serves_ref: {path: serves_ref, render: text}
+    activity: {path: activity, render: text}
+    last_heartbeat: {path: last_heartbeat, render: text}
+    workers: {path: workers, render: count, unit: agents, baseline: none}
+    worker_sessions: {path: worker_sessions, render: count, unit: sessions, baseline: none}
+    workers_working: {path: workers_working, render: count, unit: agents, baseline: none}
+    workers_idle: {path: workers_idle, render: count, unit: agents, baseline: none}
+    workers_stale: {path: workers_stale, render: count, unit: agents, baseline: none}
+    done_24h: {path: done_24h, render: count, unit: items, baseline: none}
+    done_24h_sweep: {path: done_24h_sweep, render: count, unit: items, baseline: none}
+    done_24h_request: {path: done_24h_request, render: count, unit: items, baseline: none}
+    opened_24h: {path: opened_24h, render: count, unit: issues, baseline: none}
+    closed_24h: {path: closed_24h, render: count, unit: issues, baseline: none}
+    open_delta_24h: {path: open_delta_24h, render: count, unit: issues, baseline: none}
+    position: {path: position, render: value}
+    status: {path: status, render: text}
+    claimed_by: {path: claimed_by, render: text}
+    broken_now: {path: broken_now, render: text}
+    carried_over: {path: carried_over, render: count, unit: days, baseline: none}
+    queue_open: {path: queue_open, render: count, unit: items, baseline: none}
+    queue_in_progress: {path: queue_in_progress, render: count, unit: items, baseline: none}
+    queue_done_today: {path: queue_done_today, render: count, unit: items, baseline: none}
+    queue_praxis: {path: queue_praxis, render: count, unit: items, baseline: none}
+    queue_subagent: {path: queue_subagent, render: count, unit: items, baseline: none}
+    queue_carried: {path: queue_carried, render: count, unit: items, baseline: none}
+    queue_no_issue: {path: queue_no_issue, render: count, unit: items, baseline: none}
+    queue_broken_now: {path: queue_broken_now, render: count, unit: items, baseline: none}

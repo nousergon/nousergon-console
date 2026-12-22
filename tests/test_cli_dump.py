@@ -17,8 +17,7 @@ from console.__main__ import main
 def _write_config(tmp_path, registry_path):
     cfg = tmp_path / "config.yaml"
     cfg.write_text(yaml.safe_dump({
-        "registry": {"adapter": "yaml-directory", "path": str(registry_path),
-                     "id_field": "component_id"},
+        "registry": {"adapter": "yaml-directory", "path": str(registry_path)},
     }))
     return cfg
 

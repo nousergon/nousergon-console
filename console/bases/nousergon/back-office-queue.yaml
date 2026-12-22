@@ -1,0 +1,65 @@
+name: back-office-queue
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${crucible_bucket}
+  prefix: crucible/trader/exception_scores/
+  kind: signal
+  question: Which reconciliation breaks still wait for a decision, how old is each, and what does the proposer say it is?
+  key_pattern: "^crucible/trader/exception_scores/current\\.json$"
+  records_path: queue
+  id_template: "back-office-queue:{proposal_id}"
+  state_field: status
+  state_default: undecided
+  as_of_field: generated_at
+  facets:
+    back_office: {value: queue}
+    tenant: {path: tenant}
+    review: {path: review}
+  fields:
+    start_balance: {path: tier3.start_balance, render: text, absent: "not a cash break, or not recorded for this day"}
+    fills: {path: tier3.fills, render: text, absent: "not a cash break, or not recorded for this day"}
+    interest: {path: tier3.interest, render: text, absent: "not a cash break, or not recorded for this day"}
+    dividends: {path: tier3.dividends, render: text, absent: "not a cash break, or not recorded for this day"}
+    flows: {path: tier3.flows, render: text, absent: "not a cash break, or not recorded for this day"}
+    input_sources: {path: tier3.input_sources, render: text, format: grouped, group_by: role, item: record, absent: "not a cash break, or not recorded for this day"}
+    break_history: {path: tier3.break_history, render: text, absent: "not a cash break, or not recorded for this day"}
+    expected: {path: tier3.expected, render: text, absent: "not a cash break, or not recorded for this day"}
+    broker: {path: tier3.broker, render: text, absent: "not a cash break, or not recorded for this day"}
+    approval_journal: {path: tier3.approval_journal, render: text, absent: "not a cash break, or not recorded for this day"}
+    audit_rule: {path: rule_clear.rule_id, render: text, absent: "unknown — no rule-clear rule_id published for this item"}
+    audit_sampled: {path: rule_clear.sampled, render: text, absent: "unknown — no rule-clear sampled published for this item"}
+    audit_reason: {path: rule_clear.note, render: text, absent: "unknown — no rule-clear note published for this item"}
+    audit_arithmetic: {path: rule_clear.arithmetic, render: text, absent: "unknown — no rule-clear arithmetic published for this item"}
+    audit_evidence: {path: rule_clear.evidence, render: text, absent: "unknown — no rule-clear evidence published for this item", format: grouped, group_by: role, item: record}
+    audit_demoted: {path: rule_clear.rule_demoted, render: text, absent: "unknown — no rule-clear rule_demoted published for this item"}
+    supersedes: {path: supersedes, render: text}
+    headline: {path: headline, render: text}
+    what_checked: {path: what_checked, render: text}
+    our_books: {path: our_books, render: text, absent: "unknown — expected figure not published for this item"}
+    broker_says: {path: broker_says, render: text, absent: "unknown — broker figure not published for this item"}
+    difference: {path: difference, render: text}
+    likely_cause: {path: likely_cause, render: text}
+    proposed_fix: {path: proposed_fix, render: text}
+    why: {path: why, render: text}
+    trading_day: {path: trading_day, render: text}
+    age_trading_days: {path: age_trading_days, render: count, unit: trading days}
+    overdue: {path: overdue, render: text}
+    expires: {path: expires, render: text}
+    tier: {path: tier, render: text}
+    amount: {path: amount, render: text}
+    unit: {path: unit, render: text}
+    cited_records: {path: cited_records, render: text, format: grouped, group_by: role, item: record, group_order: [expected, actual, document, manifest]}
+    status: {path: status, render: text}
+    tenant: {path: tenant, render: text}
+    class: {path: class, render: text}
+    nature: {path: nature, render: text}
+    action: {path: action, render: text}
+    rationale: {path: rationale, render: text}
+    held: {path: held, render: text}
+    note: {path: note, render: text}
+    rule_id: {path: rule_id, render: text}
+    ruleset_version: {path: ruleset_version, render: text}
+    proposal_id: {path: proposal_id, render: text}
+    exception_id: {path: exception_id, render: text}

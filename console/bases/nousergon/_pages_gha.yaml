@@ -1,0 +1,40 @@
+pages:
+  gha:
+    title: GitHub Actions per day
+    section: ops
+    question: How many GitHub Actions job-minutes does each full UTC day use against the ${gha_daily_minutes_line} line, and is the bulk batches, one-off PRs, Dependabot or main-branch background work?
+    links:
+      - title: "Source (ci/runner_mode/console/gha-daily.json)"
+        url: https://us-east-1.console.aws.amazon.com/s3/object/${research_bucket}?region=us-east-1&prefix=ci/runner_mode/console/gha-daily.json
+      - title: GitHub Actions daily job-minutes tracker (alpha-engine-config-I15203)
+        url: https://github.com/nousergon/alpha-engine-config/issues/15203
+    sections:
+      - type: chart
+        title: Job-minutes per full UTC day against the ${gha_daily_minutes_line} line
+        empty: "No data yet: ci/runner_mode/console/gha-daily.json has not been published"
+        select: {kind: signal, facets: {record: gha-day}}
+        fields: [total_minutes, cap_minutes]
+        x: day
+        sort: day
+        limit: 60
+      - type: table
+        title: Per day, newest first (one-off PR = any branch that is not main, batch, dependabot or codex)
+        empty: "No data yet: ci/runner_mode/console/gha-daily.json has not been published"
+        select: {kind: signal, facets: {record: gha-day}}
+        fields: [day, total_minutes, over_cap_by, batch_minutes, one_off_pr_minutes, main_minutes, dependabot_minutes, codex_minutes]
+        sort: -day
+        limit: 60
+      - type: table
+        title: Breakdown by event, branch class and repo
+        empty: "No data yet"
+        select: {kind: signal, facets: {record: gha-day}}
+        fields: [day, by_event, by_branch_class, by_repo]
+        sort: -day
+        limit: 14
+      - type: table
+        title: Top 15 workflows on the newest full day
+        empty: "No data yet"
+        select: {kind: signal, facets: {record: gha-workflow}}
+        fields: [rank, workflow, minutes, runs, by_event]
+        sort: rank
+        limit: 15

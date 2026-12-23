@@ -45,7 +45,7 @@ from .adapters import (
 from . import demo as demo_mode
 from .config_dir import (FragmentError, assemble as assemble_fragments, base_leaks, describe_read_error,
                          entries, entry_id, fragment_files, interpolate, load_config_yaml,
-                         with_presets)
+                         require_set, with_presets)
 from .drivers import KNOWN_DRIVERS, SOURCE_PREFIX as DRIVER_SOURCE_PREFIX, resolve_bindings
 from .drivers.context import defaults as driver_defaults, is_s3
 from .index import milestones as milestone_predicates
@@ -141,6 +141,7 @@ def _load(path: str, *, strict: bool) -> tuple[dict[str, Any], list[str]]:  # py
     _check_shapes(config)
     bases, values = config.get("bases"), config.get("values")
     config, unused = interpolate(with_presets(config))
+    config = require_set(config)
     _check_shapes(config)
     config = resolve_local_paths(config, os.path.abspath(base))
     unknown = [*unknown_keys(config, path), *unused]

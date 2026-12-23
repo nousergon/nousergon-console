@@ -229,3 +229,16 @@ def test_an_empty_repo_list_is_unset_and_never_a_window_of_quiet_days(tmp_path, 
     result = git_host.fetch({"org": "o", "repos": repos, "include_prs": True, "include_issues": False},
                             lister=lambda o, r: [], pr_lister=lambda o, r: [])
     assert result.status is AdapterStatus.FAILED
+
+
+@pytest.mark.parametrize("value", [[], "", None])
+def test_a_marked_key_set_through_a_value_that_resolves_empty_is_refused(tmp_path, monkeypatch, value):
+    """`write_token_command: ${cmd}` with an empty `cmd` reads as set before interpolation and as
+    no command after it: judged on the value serve reads, so serve and config check refuse it."""
+    _base_with(tmp_path, monkeypatch, {"_a.yaml": "home: {areas: []}\nx-a: {keep: 1, cmd: !deployment }\n",
+                                       "src.yaml": "name: src\nkind: object-store\n"})
+    d = _tree(tmp_path, {"_base.yaml": {"bases": ["b"], "values": {"cmd": value}}, "_d.yaml": {"x-a": {"cmd": "${cmd}"}}})
+    out = check_config(str(d))
+    assert len(out) == 1 and "['x-a.cmd']: a base leaves these keys to the deployment" in out[0]
+    with pytest.raises(config_dir.FragmentError, match=re.escape("['x-a.cmd']")):
+        load_config(str(d))

@@ -2,63 +2,25 @@ pages:
   merges:
     title: Merged PRs
     section: operating model
-    question: Which PRs merged across the fleet, who merged them, which red line each declared, and which ones needed the operator?
+    question: Which PRs merged across the fleet, when, in which repo and by whose PR, and how many each day?
     range: 7d
-    variables: [day, repo, red_line, human_required, merger_kind, topic]
+    variables: [day, repo]
     links:
-      - title: The five red lines (change-control-policy, Merge permission)
-        url: https://github.com/nousergon/nous-ergon-ops/blob/main/policies/change-control-policy.md
-      - title: The merged-PR ledger workflow (publisher, daily ~12:15Z)
-        url: https://github.com/nousergon/alpha-engine-config/actions/workflows/merged-ledger.yml
-      - title: "Source (ops/daily-summaries/merged-index.json)"
-        url: https://us-east-1.console.aws.amazon.com/s3/object/${research_bucket}?region=us-east-1&prefix=ops/daily-summaries/merged-index.json
-      - title: "Daily ledgers (ops/daily-summaries/merged-YYYY-MM-DD.md, every merge with what changed and why)"
-        url: https://us-east-1.console.aws.amazon.com/s3/buckets/${research_bucket}?region=us-east-1&prefix=ops/daily-summaries/merged-
+      - title: "Source: each repository's pull requests on GitHub, read when the index builds (15-minute cache)"
+        url: https://github.com/nousergon
     sections:
-      - type: text
-        title: How each merge is classified
-        body: >-
-          **Red line** is read from the PR body's `Merge:` line and nothing
-          else: RL1 access widening, RL2 trading risk limits or sizing, RL3
-          safety-guard weakening, RL4 irreversible data deletes, RL5 spend
-          increases; `other` is a `Merge:` line that names the operator but no red line; `none`
-          is `Merge: auto`; `unclassified` is a PR with no `Merge:` line.
-          **Human required** is yes for a red line or `other`, no for `auto`,
-          unknown when unclassified. **Merger kind** comes from the
-          attribution record, a non-operator merge actor, a Dependabot author
-          or the `agent-merged` label; `${operator_github_login}` is the login the operator and the
-          agents both merge under, so a merge on it with none of those is
-          `unknown`, not human. A row is DEGRADED when a human-required merge
-          is attributed to an agent or bot.
-      - type: tiles
-        title: All days indexed
-        empty: "No data yet: ops/daily-summaries/merged-index.json has not been published"
-        tiles:
-          - {label: PRs merged, field: prs_merged, select: {kind: run, facets: {record: merges-summary}}, also: [first_day, last_day]}
-          - {label: "Human required (% of classified)", field: human_required_pct, select: {kind: run, facets: {record: merges-summary}}, also: [{field: human_required_unknown, label: unclassified}]}
-          - {label: "RL1 access widening", field: rl1_access, select: {kind: run, facets: {record: merges-summary}}}
-          - {label: "RL2 trading risk", field: rl2_trading_risk, select: {kind: run, facets: {record: merges-summary}}}
-          - {label: "RL3 safety guard", field: rl3_safety_guard, select: {kind: run, facets: {record: merges-summary}}}
-          - {label: "RL4 data delete", field: rl4_data_delete, select: {kind: run, facets: {record: merges-summary}}}
-          - {label: "RL5 spend", field: rl5_red_line, select: {kind: run, facets: {record: merges-summary}}}
-          - {label: "Operator, no red line named", field: operator_other, select: {kind: run, facets: {record: merges-summary}}}
-          - {label: "Auto", field: auto, select: {kind: run, facets: {record: merges-summary}}}
-          - {label: "Unclassified", field: unclassified, select: {kind: run, facets: {record: merges-summary}}}
-          - {label: "Human-required merged by an agent or bot", field: breaches, select: {kind: run, facets: {record: merges-summary}}}
-          - {label: "Merged by an agent", field: merged_agent, select: {kind: run, facets: {record: merges-summary}}, also: [{field: merged_bot, label: bot}, {field: merged_human, label: human}, {field: merger_unknown, label: unknown}]}
       - type: table
-        title: Per day, newest first
-        empty: "No ledger day indexed yet, or none inside the range"
-        select: {kind: run, facets: {record: merged-day}}
-        fields: [day, prs_merged, human_required_pct, human_required, human_required_unknown, rl1_access, rl2_trading_risk, rl3_safety_guard, rl4_data_delete, rl5_red_line, operator_other, auto, unclassified, breaches, merged_agent, merged_bot, merged_human, merger_unknown]
+        title: PRs merged per day (UTC), newest first
+        empty: "No day inside the range"
+        select: {kind: signal, facets: {record: merged-day}}
+        fields: [day, prs_merged, unread]
         sort: -day
-        sortable: [day]
-        limit: 120
+        limit: 31
       - type: table
         title: Every merge, newest first
-        empty: "No merged PR inside the range, or merged-index.json has not been published"
-        select: {kind: run, facets: {record: merged-pr}}
-        fields: [merged_at, repo, title, topic, incident, red_line, human_required, merger_kind, merged_by, why, merge_line, pr]
+        empty: "No merged PR inside the range"
+        select: {kind: artifact, facets: {record: merged-pr}}
+        fields: [merged_at, repo, title, author, pr]
         sort: -merged_at
-        sortable: [merged_at, repo, topic, incident, red_line, human_required, merger_kind]
+        sortable: [merged_at, repo, author]
         limit: 500

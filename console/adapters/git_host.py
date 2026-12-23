@@ -33,18 +33,28 @@ config emits.
 The host API shape is known to this adapter and nothing else (§2.3). All
 topology — org, repo list, the incident label — comes from configuration.
 
-The adapter is hermetic: the network calls are two injectable functions,
+The adapter is hermetic: the network calls are injectable functions,
 ``lister`` (issues) and ``pr_lister`` (pull requests), so tests run over
-recorded fixtures with no live host (the ``groom-sweep-policy.md`` §8.1
-standard). In production both shell to the host's CLI (`gh`), which is
-configuration-resolved, not a hardcoded endpoint.
+recorded fixtures with no live host. In production both come from ONE REST
+listing per repo (`rest_listers`: the host's issues endpoint, which returns
+pull requests too), with a token from the configured ``token_command`` and the
+same in-process response cache as the named-ref reader. That listing is what
+replaced the merged-PR ledger a separate job used to publish to S3: the page
+reads the host, so there is no copy to go stale.
+
+**Merged PRs per day.** With ``include_prs``, each UTC day inside
+``window_days`` is one Signal (`record: merged-day`) carrying the count of
+PRs merged that day across every configured repo. A repo that could not be
+read makes every day's count unknown (``None``) and names the repo and the
+reason, and the repo itself is a row whose value is ``unreadable``: a missing
+repo never shows as a quiet day.
 
 **Structural leaf for `consumed-by` (§3.3/§6, `nousergon-console#52`).** A
 Decision, Incident or a merged-PR Artifact is a terminal record — it is read
 by a human making a ruling or auditing what shipped, not consumed by another
 fleet component with a declarable id. The host API this adapter reads
-(`gh issue list` / `gh pr list`) carries only number, title, tracker state,
-labels and timestamps: no field names a consuming component, and §2.3 forbids
+(its issues listing) carries only number, title, tracker state, labels,
+author and timestamps: no field names a consuming component, and §2.3 forbids
 minting one by reaching into another adapter's output. Unlike
 `checks_envelope`/`yaml_directory`/`object_store`/`state_machine`, there is no
 config or source field here to declare a consumer from — this is not an
@@ -53,6 +63,7 @@ oversight, it is the adapter genuinely having nothing to declare.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 import threading
 import dataclasses
 import json
@@ -62,7 +73,7 @@ import subprocess
 import time
 from typing import Any, Callable, Iterable, Mapping, Protocol, TypedDict, cast
 
-from ..model.entity import Entity, Provenance
+from ..model.entity import LABEL_DETAIL, Entity, Provenance
 from ..index.build import now_iso
 from ..model.envelope import AdapterResult, AdapterStatus, ClaimClass
 from ..model.kinds import Kind, State
@@ -72,23 +83,11 @@ from ..model.kinds import Kind, State
 CLAIM_CLASS = ClaimClass.OBSERVATION
 
 name = "repos"
-produces = ("decision", "incident", "artifact")
+produces = ("decision", "incident", "artifact", "signal")
 
-#: A lister takes (org, repo) and returns the raw issue/PR dicts for one repo.
-#: Injectable for hermetic tests; the default hits the host via `gh`.
+#: A lister takes (org, repo) and returns the issue (or PR) rows of one repo.
+#: Injectable for hermetic tests; the default is `rest_listers`.
 Lister = Callable[[str, str], list[dict[str, Any]]]
-
-
-def _gh_lister(org: str, repo: str) -> list[dict[str, Any]]:
-    out = subprocess.run(
-        [
-            "gh", "issue", "list", "--repo", f"{org}/{repo}",
-            "--state", "all", "--limit", "200",
-            "--json", "number,title,state,labels,updatedAt,url",
-        ],
-        capture_output=True, text=True, check=True,
-    )
-    return json.loads(out.stdout or "[]")
 
 
 def _gh_workflow_lister(org: str, repo: str) -> list[dict[str, Any]]:
@@ -124,20 +123,8 @@ def _gh_workflow_lister(org: str, repo: str) -> list[dict[str, Any]]:
     return workflows
 
 
-def _gh_pr_lister(org: str, repo: str) -> list[dict[str, Any]]:
-    out = subprocess.run(
-        [
-            "gh", "pr", "list", "--repo", f"{org}/{repo}",
-            "--state", "all", "--limit", "200",
-            "--json", "number,title,state,labels,updatedAt,url,mergedAt",
-        ],
-        capture_output=True, text=True, check=True,
-    )
-    return json.loads(out.stdout or "[]")
-
-
 #: Reads named issues directly (``issue_refs``), one dict per readable issue
-#: shaped like `_gh_lister`'s rows plus ``closedAt`` and ``blockedBy`` (the
+#: shaped like the tracker listing's rows plus ``closedAt`` and ``blockedBy`` (the
 #: refs of OPEN issues the host records as blocking it). Takes
 #: (org, repo, numbers, cache) and may omit a number it could not read: the
 #: reader of a missing ref renders it as unreadable, never as closed.
@@ -420,7 +407,7 @@ class SubIssue(TypedDict):
 def _objects(value: object) -> list[JsonObject]:
     """The JSON objects in a JSON array; raises when it is not an array."""
     if not isinstance(value, list):
-        raise RuntimeError(f"sub_issues answered {type(value).__name__}, not a list")
+        raise RuntimeError(f"the host answered {type(value).__name__}, not a list")
     return [cast(JsonObject, r) for r in cast(list[object], value) if isinstance(r, dict)]
 
 
@@ -623,40 +610,197 @@ def fetch_refs(
                          unavailable=tuple(reasons + unavailable))
 
 
+#: Listing pages read per repo (100 rows each). A backstop against a runaway
+#: read, set far above a normal window; reaching it is named in
+#: ``unavailable`` and makes the day counts unknown, never short.
+LIST_PAGES = 30
+
+#: Days of merges the default listing covers, newest first.
+DEFAULT_WINDOW_DAYS = 30
+
+
+def _list_tracker(get_json: Callable[[str], object], org: str, repo: str,
+                  since: str) -> tuple[list[JsonObject], bool]:
+    """Every issue and PR of one repo updated since ``since``, newest first,
+    and whether `LIST_PAGES` stopped the read first. A PR merged inside the
+    window was updated at or after its merge, so stopping at the first page
+    whose oldest row predates the window never drops one."""
+    rows: list[JsonObject] = []
+    for page in range(1, LIST_PAGES + 1):
+        batch = _objects(get_json(f"repos/{org}/{repo}/issues?state=all&sort=updated"
+                                  f"&direction=desc&per_page=100&page={page}") or [])
+        rows.extend(batch)
+        if len(batch) < 100 or str(batch[-1].get("updated_at") or "") < since:
+            return rows, False
+    return rows, True
+
+
+def tracker_row(raw: Mapping[str, object]) -> dict[str, object]:
+    """One host issue-listing row in the shape `fetch` reads; a pull request
+    carries ``mergedAt`` (None when unmerged), an issue does not."""
+    raw_labels = raw.get("labels")
+    labels = [{"name": str(cast(JsonObject, lab).get("name", ""))}
+              for lab in (cast(list[object], raw_labels) if isinstance(raw_labels, list) else [])
+              if isinstance(lab, dict)]
+    user = raw.get("user")
+    row: dict[str, object] = {
+        "number": raw.get("number"),
+        "title": str(raw.get("title") or ""),
+        "state": str(raw.get("state") or "").upper(),
+        "labels": labels,
+        "updatedAt": raw.get("updated_at"),
+        "url": raw.get("html_url"),
+        "author": str(cast(JsonObject, user).get("login") or "") if isinstance(user, dict) else "",
+    }
+    pull = raw.get("pull_request")
+    if isinstance(pull, dict):
+        row["mergedAt"] = cast(JsonObject, pull).get("merged_at")
+    return row
+
+
+def rest_listers(token_command: list[str], api_url: str, cache: str, since: str,
+                 urlopen: Callable[..., object] | None = None,
+                 ) -> tuple[Lister, Lister, list[str]]:
+    """(issue lister, PR lister, notes) over ONE REST listing per repo.
+
+    The two listers share the read, so a repo costs the host one paged
+    listing per cache window whichever resources are enabled. ``notes`` names
+    each repo whose listing stopped at `LIST_PAGES`. A failed read is
+    remembered for this fetch and raised to both listers: one reason, not two
+    reads."""
+    read: dict[str, list[dict[str, object]] | Exception] = {}
+    notes: list[str] = []
+
+    def rows(org: str, repo: str) -> list[dict[str, object]]:
+        if repo not in read:
+            try:
+                if not token_command:
+                    raise RefReadError("no `token_command` is configured to mint a read token")
+                get_json = _rest_getter(token_command, api_url, urlopen, org, repo,
+                                        _cache_seconds(cache))
+                raw, truncated = _list_tracker(get_json, org, repo, since)
+                if truncated:
+                    notes.append(f"{repo} (listing stopped at {LIST_PAGES} pages inside the window)")
+                read[repo] = [tracker_row(r) for r in raw]
+            except Exception as exc:  # noqa: BLE001 - re-raised below, to each lister
+                read[repo] = exc
+        got = read[repo]
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+    def issues(org: str, repo: str) -> list[dict[str, object]]:
+        return [r for r in rows(org, repo) if "mergedAt" not in r]
+
+    def pulls(org: str, repo: str) -> list[dict[str, object]]:
+        return [r for r in rows(org, repo) if "mergedAt" in r]
+
+    return issues, pulls, notes
+
+
+def _unread_prs(org: str, repo: str, reason: str) -> Entity:
+    """The row a repo whose PRs could not be read shows in the merged list:
+    ``unreadable`` with the reason, so its absence is never read as no merges."""
+    return Entity(
+        kind=Kind.ARTIFACT,
+        id=f"{org}/{repo}#unread",
+        state="unreadable",
+        provenance=Provenance(source=f"{org}/{repo}", as_of=None, evidence=None),
+        facets={"repo": f"{org}/{repo}", "record": "merged-pr"},
+        detail={
+            LABEL_DETAIL: f"{repo}: merged PRs not read",
+            "fields": {
+                "repo": {"value": repo, "render": "text"},
+                "title": {"value": f"not read: {reason}", "render": "text"},
+            },
+        },
+    )
+
+
+def _merged_days(org: str, merged: list[str], since: datetime, now: datetime,
+                 unread: list[str]) -> list[Entity]:
+    """One Signal per UTC day after ``since``'s day through today: the PRs
+    merged that day across the configured repos, or unknown (``None``) with
+    the unread repos named when any repo was not fully read."""
+    counts: dict[str, int] = {}
+    for at in merged:
+        day = str(at)[:10]
+        counts[day] = counts.get(day, 0) + 1
+    out: list[Entity] = []
+    day = since.date() + timedelta(days=1)
+    while day <= now.date():
+        iso = day.isoformat()
+        known = not unread
+        out.append(Entity(
+            kind=Kind.SIGNAL,
+            id=f"merged-prs:{org}@{iso}",
+            state="complete" if known else "incomplete",
+            provenance=Provenance(source=f"git-host:{org}", as_of=f"{iso}T00:00:00Z",
+                                  evidence=None),
+            facets={"record": "merged-day", "day": iso},
+            detail={
+                LABEL_DETAIL: f"PRs merged {iso}",
+                "fields": {
+                    "day": {"value": iso, "render": "text"},
+                    "prs_merged": {"value": counts.get(iso, 0) if known else None,
+                                   "render": "count", "unit": "PRs", "baseline": None},
+                    "unread": {"value": "; ".join(unread), "render": "text"},
+                },
+            },
+        ))
+        day += timedelta(days=1)
+    return out
+
+
 def fetch(
     config: dict[str, Any],
     lister: Lister | None = None,
     pr_lister: Lister | None = None,
     workflow_lister: Lister | None = None,
+    now: datetime | None = None,
 ) -> AdapterResult:
     org = config.get("org")
-    repos: Iterable[str] = config.get("repos") or []
+    repos: object = config.get("repos") or []
     incident_label = config.get("incident_label", "incident")
+    include_issues = config.get("include_issues", True) is not False
     include_prs = bool(config.get("include_prs"))
     include_workflow_runs = bool(config.get("include_workflow_runs"))
-    if not org:
+    source_name = config.get("_name", name)
+    if not org or not isinstance(repos, list):
         return AdapterResult(
             claim_class=CLAIM_CLASS,
             fetched_at=now_iso(),
-            name=config.get("_name", name),
+            name=source_name,
             status=AdapterStatus.FAILED,
-            unavailable=("all",),
+            unavailable=("all",) if not org else ("reason: `repos` must be a list of repository names",),
         )
-    lister = lister or _gh_lister
-    pr_lister = pr_lister or _gh_pr_lister
+    now = now or datetime.now(timezone.utc)
+    since = now - timedelta(days=float(config.get("window_days") or DEFAULT_WINDOW_DAYS))
+    notes: list[str] = []
+    if lister is None or pr_lister is None:
+        rest_issues, rest_prs, notes = rest_listers(
+            _token_command(config), str(config.get("api_url") or "https://api.github.com"),
+            str(config.get("cache") or "15m"), since.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        lister = lister or rest_issues
+        pr_lister = pr_lister or rest_prs
     workflow_lister = workflow_lister or _gh_workflow_lister
 
     entities: list[Entity] = []
     unavailable: list[str] = []
-    failed = False
-    for repo in repos:
-        try:
-            items = lister(org, repo)
-        except Exception:  # host unreachable for this repo → FAILED, not empty
-            failed = True
-            continue
-        for item in items:
-            entities.append(_to_entity(org, repo, item, incident_label))
+    unread: list[str] = []
+    merged: list[str] = []
+    reads = 0
+    for repo in cast(list[object], repos):
+        repo = str(repo)
+        if include_issues:
+            try:
+                items = lister(org, repo)
+                reads += 1
+            except Exception as exc:  # noqa: BLE001 - host unreachable: FAILED with the reason, not empty
+                unavailable.append(f"{repo} issues ({_describe(exc)})")
+                items = []
+            for item in items:
+                entities.append(_to_entity(org, repo, item, incident_label))
 
         # Each optional resource is its own guarded block, NOT a `continue`.
         # A `continue` here reads as "skip PRs" and actually means "skip
@@ -667,30 +811,41 @@ def fetch(
         if include_prs:
             try:
                 prs = pr_lister(org, repo)
-            except Exception:  # never drops the issue claims already read
-                failed = True
+                reads += 1
+            except Exception as exc:  # noqa: BLE001 - never drops the issue claims already read
+                reason = _describe(exc)
+                unavailable.append(f"{repo} pull requests ({reason})")
+                unread.append(repo)
+                entities.append(_unread_prs(org, repo, reason))
                 prs = []
             for pr in prs:
                 entity = _pr_to_entity(org, repo, pr)
                 if entity is not None:
                     entities.append(entity)
+                    if pr.get("mergedAt"):
+                        merged.append(str(pr["mergedAt"]))
 
         if include_workflow_runs:
             try:
                 workflows = workflow_lister(org, repo)
-            except Exception:  # never drops the issue/PR claims already read
-                failed = True
+                reads += 1
+            except Exception as exc:  # noqa: BLE001 - never drops the issue/PR claims already read
+                unavailable.append(f"{repo} workflows ({_describe(exc)})")
                 workflows = []
             for wf in workflows:
                 entity = _workflow_to_entity(repo, wf)
                 if entity is not None:
                     entities.append(entity)
 
+    unavailable.extend(notes)
+    if include_prs:
+        entities.extend(_merged_days(str(org), merged, since, now,
+                                     unread + [n.split(" ", 1)[0] for n in notes]))
     return AdapterResult(
         claim_class=CLAIM_CLASS,
         fetched_at=now_iso(),
-        name=config.get("_name", name),
-        status=AdapterStatus.FAILED if failed and not entities else AdapterStatus.OK,
+        name=source_name,
+        status=AdapterStatus.FAILED if unavailable and not reads else AdapterStatus.OK,
         entities=tuple(entities),
         unavailable=tuple(unavailable),
     )
@@ -763,10 +918,18 @@ def _pr_to_entity(org: str, repo: str, item: dict[str, Any]) -> Entity | None:
                 as_of=str(merged_at),
                 evidence=item.get("url"),
             ),
-            facets={"repo": f"{org}/{repo}"},
+            facets={"repo": f"{org}/{repo}", "record": "merged-pr",
+                    "day": str(merged_at)[:10]},
             detail={
-                "title": item.get("title", ""),
-                "merged_at": merged_at,
+                LABEL_DETAIL: f"{repo}#{number}",
+                # Declared so a page table renders them (`index/pages.py`).
+                "fields": {
+                    "merged_at": {"value": str(merged_at), "render": "text"},
+                    "repo": {"value": repo, "render": "text"},
+                    "title": {"value": str(item.get("title") or ""), "render": "text"},
+                    "author": {"value": str(item.get("author") or ""), "render": "text"},
+                    "pr": {"value": item.get("url"), "render": "link"},
+                },
             },
         )
     if tracker_state == "open":

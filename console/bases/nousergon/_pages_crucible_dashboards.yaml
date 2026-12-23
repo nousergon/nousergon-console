@@ -265,22 +265,16 @@ pages:
     product: crucible
     title: How it's built
     section: overview
-    question: How much ships each day, how much of it changes something live, and what only a person may decide?
+    question: How much ships each day, and what only a person may decide?
     links:
       - title: "Back: this week's experiment"
         url: /page/crucible-this-week
     sections:
-      - type: tiles
-        title: The latest day
-        empty: The merged-PR ledger has not been published yet.
-        tiles:
-          - {label: PRs merged, field: prs_merged, select: {kind: run, facets: {record: merged-counts}}}
-          - {label: Changed something live, field: changed_something_live, select: {kind: run, facets: {record: merged-counts}}}
       - type: table
-        title: PRs merged per day
-        empty: The merged-PR ledger has not been published yet.
-        select: {kind: run, facets: {record: merged-counts}}
-        fields: [day, prs_merged, changed_something_live]
+        title: PRs merged per day (UTC)
+        empty: No day has been read from GitHub yet.
+        select: {kind: signal, facets: {record: merged-day}}
+        fields: [day, prs_merged]
         sort: -day
         limit: 14
       - type: text

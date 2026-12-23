@@ -1,6 +1,9 @@
 """git-host adapter tests — recorded fixtures, no live host."""
 from __future__ import annotations
 
+import json
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from console.adapters import git_host
@@ -315,3 +318,99 @@ def test_a_minted_token_is_never_truncated(monkeypatch):
         lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=f"\n{long_token}\nextra\n", stderr=""),
     )
     assert git_host._mint_token(["helper"], "org", "repo") == long_token
+
+
+# ------------------------------------------------------- merged PRs over REST
+# The /page/merges feed reads the host directly (it replaced a merged-PR
+# ledger a separate job published to S3): one issues listing per repo, which
+# carries pull requests too, read with the configured read token.
+
+class _Resp:
+    def __init__(self, body):
+        self._body = json.dumps(body).encode()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return None
+
+    def read(self):
+        return self._body
+
+
+NOW = datetime(2026, 12, 23, 18, 0, tzinfo=timezone.utc)
+
+
+def _listing_host(pages, calls):
+    def urlopen(req, timeout=None):
+        calls.append(req.full_url)
+        page = int(req.full_url.rsplit("page=", 1)[1])
+        return _Resp(pages[page - 1] if page <= len(pages) else [])
+    return urlopen
+
+
+def _issue(n, updated, **extra):
+    return {"number": n, "title": f"t{n}", "state": "closed", "labels": [{"name": "P1"}],
+            "updated_at": updated, "html_url": f"https://h/{n}", "user": {"login": "ne-groomer[bot]"},
+            **extra}
+
+
+def test_one_rest_listing_maps_issues_merged_prs_and_merges_per_day(monkeypatch):
+    """The production path: the listing query, the issue/PR split, the merged
+    PR's declared fields and the per-day count all come from one paged read."""
+    import subprocess
+    monkeypatch.setattr(git_host, "_REST_CACHE", {})
+    monkeypatch.setattr(git_host.subprocess, "run",
+                        lambda argv, **k: subprocess.CompletedProcess(argv, 0, stdout="tok\n", stderr=""))
+    merged = {"merged_at": "2026-12-22T10:00:00Z"}
+    page1 = [_issue(9, "2026-12-23T01:00:00Z", pull_request=merged),
+             _issue(8, "2026-12-22T11:00:00Z", pull_request={"merged_at": None}, state="open"),
+             _issue(7, "2026-12-21T00:00:00Z")]
+    page1 += [_issue(100 + i, "2026-12-20T00:00:00Z") for i in range(97)]
+    page2 = [_issue(1, "2026-10-01T00:00:00Z", pull_request={"merged_at": "2026-10-01T00:00:00Z"})]
+    calls = []
+    since = (NOW - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    issues, pulls, notes = git_host.rest_listers(["helper", "{repo}"], "https://api.test", "15m", since,
+                                                 urlopen=_listing_host([page1, page2, [_issue(0, "x")]], calls))
+    result = git_host.fetch({"org": "o", "repos": ["r"], "include_issues": False, "include_prs": True,
+                             "window_days": 7}, lister=issues, pr_lister=pulls, now=NOW)
+    assert calls[0] == ("https://api.test/repos/o/r/issues?state=all&sort=updated"
+                        "&direction=desc&per_page=100&page=1")
+    assert len(calls) == 2 and notes == []  # page 2's oldest row predates the window: stop
+    assert [r["number"] for r in issues("o", "r")][:1] == [7]  # PRs are not issues
+    pr = next(e for e in result.entities if e.id == "o/r#9")
+    assert pr.facets["record"] == "merged-pr" and pr.facets["day"] == "2026-12-22"
+    fields = pr.detail["fields"]
+    assert fields["author"]["value"] == "ne-groomer[bot]" and fields["pr"]["value"] == "https://h/9"
+    days = {e.facets["day"]: e for e in result.entities if e.facets.get("record") == "merged-day"}
+    assert sorted(days) == [f"2026-12-{d}" for d in range(17, 24)]
+    assert days["2026-12-22"].detail["fields"]["prs_merged"]["value"] == 1
+    assert days["2026-12-21"].detail["fields"]["prs_merged"]["value"] == 0
+    assert result.status is AdapterStatus.OK
+
+
+def test_an_unreadable_repo_is_unknown_with_its_reason_never_a_quiet_day():
+    """A repo that cannot be read must not read as 'no merges': it is its own
+    `unreadable` row with the reason, and every day's count is unknown."""
+    def denied(org, repo):
+        raise RuntimeError("HTTP 403: Forbidden")
+
+    result = git_host.fetch({"org": "o", "repos": ["r"], "include_issues": False,
+                             "include_prs": True, "window_days": 2},
+                            lister=denied, pr_lister=denied, now=NOW)
+    assert result.status is AdapterStatus.FAILED
+    assert result.unavailable == ("r pull requests (RuntimeError: HTTP 403: Forbidden)",)
+    unread = next(e for e in result.entities if e.id == "o/r#unread")
+    assert unread.state == "unreadable"
+    assert "HTTP 403" in unread.detail["fields"]["title"]["value"]
+    days = [e for e in result.entities if e.facets.get("record") == "merged-day"]
+    assert days and all(e.detail["fields"]["prs_merged"]["value"] is None for e in days)
+    assert all(e.detail["fields"]["unread"]["value"] == "r" for e in days)
+
+
+def test_no_token_command_is_a_named_reason_not_an_empty_feed(monkeypatch):
+    monkeypatch.setattr(git_host, "_REST_CACHE", {})
+    result = git_host.fetch({"org": "o", "repos": ["r"]}, now=NOW)
+    assert result.status is AdapterStatus.FAILED
+    assert "token_command" in result.unavailable[0]

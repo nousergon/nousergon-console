@@ -5,6 +5,14 @@ home:
       link: /page/crucible-trading
       select:
         - {facets: {pane: crucible-v2}}
+    # Before `data`: a merged PR is an Artifact, and a row belongs to the
+    # first area that selects it.
+    - id: merges
+      title: Merged PRs
+      link: /page/merges
+      select:
+        - {facets: {record: merged-pr}}
+        - {facets: {record: merged-day}}
     - id: data
       title: Data
       link: /page/data-collection
@@ -38,11 +46,6 @@ home:
       link: /page/features
       select:
         - {facets: {pane: features}}
-    - id: merges
-      title: Merged PRs
-      link: /page/merges
-      select:
-        - {facets: {pane: merges}}
     - id: reading-list
       title: Reading list
       link: /page/reading-list

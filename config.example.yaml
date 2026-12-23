@@ -193,11 +193,23 @@ adapters:
       # an incident label becomes an Incident.
       repos: []
       incident_label: incident
+      # Issues and PRs come from ONE REST listing per repo (the issues
+      # endpoint returns PRs too), read with a token the command below prints
+      # for `{repo}` (e.g. ["gh", "auth", "token"] locally). Without it every
+      # read fails with that reason. Responses are cached for `cache`.
+      token_command: ["your-token-helper", "--token", "{repo}", "issues"]
+      cache: 15m
+      # The listing reads back this many days of updates, newest first.
+      window_days: 30
+      # false lists PRs only (a merged-PR feed that adds no issue Decisions).
+      include_issues: true
       # Optional. When true, also lists pull requests: an OPEN pr joins the
       # decision queue at `<repo>-PR<N>` (its own namespace — never collides
       # with an issue of the same number); a MERGED pr becomes an Artifact at
       # `<org>/<repo>#<N>` ("which PRs merged, human or agent"). A closed,
-      # unmerged pr answers neither question and is not emitted.
+      # unmerged pr answers neither question and is not emitted. Each UTC day
+      # in `window_days` is also a Signal (`record: merged-day`) counting that
+      # day's merges; a repo that could not be read makes the counts unknown.
       include_prs: false
       # Emits one Component per workflow the repo declares, at the id the
       # fleet's own discoverer derives (<repo>-<workflow-file-stem>), so a

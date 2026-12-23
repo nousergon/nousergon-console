@@ -127,3 +127,46 @@ def test_an_unreadable_tick_store_is_unknown_not_ok(tmp_path: pathlib.Path, s3: 
     assert index["summary"]["marked_done"] == "unknown"
     assert records[-1]["status"] == "error"
     assert [f["key"] for f in records[-1]["findings"]] == ["ticks"]
+
+
+def _two_sources(tmp_path: pathlib.Path, week: str) -> int:
+    cfg = {**copy.deepcopy(CASE["config"]), "list": IDENTITY,
+           "sources": [{"id": "blog", "type": "feed", "name": "Blog", "url": "https://feeds.example/rss"},
+                       {"id": "flaky", "type": "feed", "name": "Flaky", "url": "https://flaky.example/rss"}]}
+    (tmp_path / "list.yaml").write_text(yaml.safe_dump(cfg))
+    return main(["reading-list", "--config", str(tmp_path / "list.yaml"), "--week", week, "--publish",
+                 "--cadence-minutes", "10080", "--grace-minutes", "1440"])
+
+
+def test_a_source_that_failed_one_week_is_collected_from_where_it_stopped_on_its_next_good_run(
+        tmp_path: pathlib.Path, s3: FakeS3, records: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed source must not lose the failed week's items: the next run reaches back for it."""
+    starts: list[tuple[str, str]] = []
+    real = collect._collect_one  # pyright: ignore[reportPrivateUsage]
+    down = {"flaky"}
+
+    def one(src: dict[str, Any], fetch: Any, since: Any, until: Any) -> Any:
+        starts.append((src["id"], since.isoformat()))
+        if src["id"] in down:
+            raise collect.SourceError("down")
+        return real(src, fetch, since, until)
+
+    monkeypatch.setattr(collect, "_collect_one", one)
+    monkeypatch.setattr(collect, "http_get", lambda url: FEED if url.endswith("/rss") else b'{"hits": []}')
+    assert _two_sources(tmp_path, "2026-12-20") == 0
+    state = json.loads(s3.objects[f"{PREFIX}state.json"])
+    assert state["source_pending"] == {"flaky": "2026-12-13"} and records[-1]["status"] == "ok"
+    down.clear()
+    starts.clear()
+    assert _two_sources(tmp_path, "2026-12-27") == 0
+    assert dict(starts) == {"blog": "2026-12-20", "flaky": "2026-12-13"}
+    assert json.loads(s3.objects[f"{PREFIX}state.json"])["source_pending"] == {}
+
+
+def test_a_source_down_longer_than_the_backfill_window_is_attention_not_ok(
+        tmp_path: pathlib.Path, s3: FakeS3, records: list[dict[str, Any]]) -> None:
+    """Items older than the window are past recovery: the record must ask a person to look."""
+    state = {**CASE["state"], "source_pending": {"flaky": "2026-10-01"}}
+    s3.objects[f"{PREFIX}state.json"] = json.dumps(state).encode()
+    assert _two_sources(tmp_path, "2026-12-20") == 3
+    assert records[-1]["status"] == "attention" and "flaky" in json.dumps(records[-1])

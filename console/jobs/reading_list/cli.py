@@ -20,6 +20,7 @@ import json
 import logging
 import pathlib
 import sys
+from collections.abc import Mapping
 from typing import cast
 
 from nousergon_lib.yaml_strict import UnreadableError, load_private
@@ -94,10 +95,29 @@ def collect_and_build(cfg: Record, state: Record, week_end: dt.date, now: dt.dat
 
     Nothing may be written then: a published week would make the retry a no-op."""
     since = week_end - dt.timedelta(days=pick.lookback_days(cfg, state))
-    live, status = collect.collect_all(cfg, collect.http_get, since, week_end)
+    floor = week_end - dt.timedelta(days=pick.backfill_days(cfg))
+    pending = cast(dict[str, str], state.get("source_pending", {}))
+    reach = {sid: max(floor, dt.date.fromisoformat(day)) for sid, day in pending.items()}
+    live, status = collect.collect_all(cfg, collect.http_get, since, week_end, reach)
     if not any(s["ok"] for s in status):
         return None
-    return {**build_week(cfg, state, week_end, live, status, now, done), "status": status}
+    lost = sorted(sid for sid, day in pending.items() if dt.date.fromisoformat(day) < floor)
+    state["source_pending"] = catch_up(pending, status)
+    return {**build_week(cfg, state, week_end, live, status, now, done), "status": status, "lost": lost}
+
+
+def catch_up(pending: Mapping[str, str], status: list[Record]) -> dict[str, str]:
+    """Each failed source keeps the first day it has not yet delivered; a good run clears it.
+
+    The next run collects that source from that day, so a failed week costs a
+    delay, not the week's items (bounded by ``backfill_days``)."""
+    out = dict(pending)
+    for row in status:
+        if row["ok"]:
+            out.pop(str(row["source"]), None)
+        else:
+            out.setdefault(str(row["source"]), str(row["since"]))
+    return out
 
 
 def run(args: argparse.Namespace) -> int:

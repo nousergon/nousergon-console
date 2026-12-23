@@ -117,8 +117,8 @@ def run(cfg: Record, args: argparse.Namespace, week_end: dt.date, now: dt.dateti
     errors = identity_errors(cfg)
     if args.state or args.ticks or args.out:
         errors.append("--publish reads state and ticks from the store and writes there; drop --state, --ticks and --out")
-    if not (args.cadence_minutes and args.grace_minutes):
-        errors.append("--publish needs --cadence-minutes and --grace-minutes")
+    if not (args.cadence_minutes and args.grace_minutes and args.cadence_minutes > 0 and args.grace_minutes > 0):
+        errors.append("--publish needs --cadence-minutes and --grace-minutes, each above 0")
     if errors:
         print("reading-list --publish refused: " + "; ".join(errors), file=sys.stderr)
         return 2
@@ -134,7 +134,7 @@ def run(cfg: Record, args: argparse.Namespace, week_end: dt.date, now: dt.dateti
     name, prefix, week = sp["name"], sp["prefix"], week_end.isoformat()
     max_age = dt.timedelta(minutes=args.cadence_minutes + args.grace_minutes)
 
-    def measured(key: str, state: Literal["ok", "unknown"], detail: str) -> Measurement:
+    def measured(key: str, state: Literal["ok", "attention", "unknown"], detail: str) -> Measurement:
         return Measurement(key=key, state=state, detail=detail, observed_at=dt.datetime.now(dt.UTC),
                            max_age=max_age, final_at=now)
 
@@ -160,9 +160,13 @@ def run(cfg: Record, args: argparse.Namespace, week_end: dt.date, now: dt.dateti
         put(bucket, f"{prefix}index.json", wire_dumps(out["index"]).encode(), "application/json")
         put(bucket, f"{prefix}state.json", wire_dumps(state).encode(), "application/json")  # last
         _log(name, "publish", run_id, outcome="published", picks=len(out["picks"]), sources_failed=len(failed))
+        lost = cast(list[str], out["lost"])
         detail = (f"week of {week}: {len(out['picks'])} picks from {len(status) - len(failed)} of {len(status)}"
-                  " sources" + (f"; failed: {', '.join(failed)}" if failed else ""))
-        return [ticks_m, measured("published", "ok", detail)]
+                  " sources" + (f"; failed, collected from where they stopped on their next good run: "
+                                f"{', '.join(failed)}" if failed else "")
+                  + (f"; down longer than the backfill window, items older than it are lost: {', '.join(lost)}"
+                     if lost else ""))
+        return [ticks_m, measured("published", "attention" if lost else "ok", detail)]
 
     return run_check(name, measure, label=sp["title"], expected=EXPECTED, bucket=bucket,
                      cadence_minutes=args.cadence_minutes, grace_minutes=args.grace_minutes, publish=True)

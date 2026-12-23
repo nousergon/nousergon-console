@@ -79,6 +79,26 @@ URL prefix (text or regex spelling) is exempt: it is the public org path,
 which a namespace value can share. The scheme fixes the host, and a longer
 value or any other occurrence is still a leak.
 
+**Deployment-owned keys.** A deployment fact that is not one private
+string (a list of repositories, a credential command) has no place in a
+public base, and a value cannot carry it: `config check` matches each item
+of a list value against the base's text, and common words recur there. So a
+base leaves such a key to the deployment by writing it as `!deployment`
+(Helm's `required`, spelled as a YAML tag the way Compose spells `!reset`).
+The deployment then sets it by declaring the same top-level key, or an
+adapter of the same name and kind, holding only the keys the base marks;
+every other key stays the base's, and setting one is refused by key path,
+so the one-owner rule above still holds. A marked key the deployment does
+not set, or sets to null or an empty string, list or mapping, is refused by
+key path, by `serve` and `config check` alike. That is judged after `${name}`
+interpolation (`require_set`), on the value serve reads, so a `${name}`
+whose value is empty is refused too. Only a key of a mapping
+reached through top-level keys and adapter names can be set: a mark inside a
+list item or under a merged key (`pages`) has no way to be set, so it is
+always refused as unset, never read as empty. What a
+deployment sets this way is its own config, not a value: nothing of it is in
+the base for `config check` to find.
+
 **Duplicate keys.** Every YAML document the console reads (each fragment, a
 single `config.yaml`, registry rows and registry documents) is read by one
 loader, which refuses a mapping holding two keys that are one key. PyYAML's
@@ -228,6 +248,35 @@ class _ConfigLoader(_UniqueKeyLoader):
                             key_node.start_mark)
 
 
+class Unset:
+    """A key a base leaves to the deployment (`!deployment`), until the deployment sets it."""
+
+    def __repr__(self) -> str:
+        return DEPLOYMENT_TAG
+
+
+#: The tag a base writes for a key the deployment sets, and the one value it loads as.
+DEPLOYMENT_TAG = "!deployment"
+UNSET = Unset()
+
+
+class Filled:
+    """What the deployment set for a `!deployment` key, held until `require_set`
+    judges its value after `${name}` interpolation, the value serve reads."""
+
+    def __init__(self, value: object) -> None:
+        self.value = value
+
+
+def _construct_unset(loader: yaml.SafeLoader, node: yaml.Node) -> Unset:
+    if not isinstance(node, yaml.ScalarNode) or loader.construct_scalar(node):
+        raise ConstructorError(None, None, "found a `!deployment` key that holds a value", node.start_mark)
+    return UNSET
+
+
+_ConfigLoader.add_constructor(DEPLOYMENT_TAG, _construct_unset)
+
+
 def load_yaml_text(text: str, name: str) -> object:
     """The YAML document `text`, read from `name` (a path or an `s3://` URI,
     which an error's mark names); raises `yaml.YAMLError` (naming the source
@@ -289,8 +338,104 @@ class _Combined:
             self.owners.update({(key, i): label for i in found})
         self.base.update(doc)
 
+    def add_deployment(self, doc: dict[str, object], adapters: list[object]) -> None:
+        """The deployment's keys and adapters. One a preset or base also
+        declares sets that one's `!deployment` keys (`_fill`); where that one
+        marks none, it is refused as a repeat, like any other."""
+        own = dict(doc)
+        for key in sorted(set(own) & set(self.base) - MERGED_KEYS):
+            if _marks(self.base[key]):
+                self.base[key] = _fill(self.base[key], own.pop(key), key)
+        self.add_base("the deployment", own)
+        named = {entry_id(cast("dict[str, object]", a).get("name")): i
+                 for i, a in enumerate(self.adapters) if isinstance(a, dict)}
+        for adapter in adapters:
+            given = dict(cast("dict[str, object]", adapter)) if isinstance(adapter, dict) else {}
+            i = named.get(entry_id(given.get("name")))
+            base = cast("dict[str, object]", self.adapters[i]) if i is not None else {}
+            if i is None or not _marks(base):
+                self.adapters.append(cast("object", adapter))
+                continue
+            where = f"adapters[{entry_id(given.pop('name'))}]"
+            if given.pop("kind", None) != base.get("kind"):
+                raise refused(FragmentError, f"{where}.kind", "differs from the base adapter it sets keys of")
+            self.adapters[i] = _fill(base, given, where)
+
     def config(self) -> dict[str, object]:
         return {**self.base, "adapters": self.adapters}
+
+
+def _marks(node: object) -> bool:
+    """Whether `node` holds a key the base leaves to the deployment."""
+    if isinstance(node, Unset):
+        return True
+    if isinstance(node, dict):
+        return any(_marks(v) for v in cast("dict[object, object]", node).values())
+    if isinstance(node, list):
+        return any(_marks(v) for v in cast("list[object]", node))
+    return False
+
+
+def _fill(base: object, given: object, where: str) -> object:
+    """`base` with each `!deployment` key set from `given`, which may set no other key."""
+    if isinstance(base, Unset):
+        return Filled(given)
+    if not (isinstance(base, dict) and isinstance(given, dict)):
+        raise refused(FragmentError, where, "is the base's; a deployment sets only the keys it marks !deployment")
+    out = dict(cast("dict[object, object]", base))
+    for key, value in cast("dict[object, object]", given).items():
+        if key not in out:
+            raise refused(FragmentError, f"{where}.{key}", "is not a key the base declares for the deployment")
+        out[key] = _fill(out[key], value, f"{where}.{key}")
+    return out
+
+
+def _empty(value: object) -> bool:
+    """Helm's `required`: null, a blank string, or a list or mapping holding
+    nothing but such values, is not set."""
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return not value.strip()
+    if isinstance(value, list):
+        return all(_empty(v) for v in cast("list[object]", value))
+    if isinstance(value, dict):
+        return all(_empty(v) for v in cast("dict[object, object]", value).values())
+    return False
+
+
+def _unset_paths(node: object, where: str) -> Iterator[str]:
+    if isinstance(node, Unset) or (isinstance(node, Filled) and _empty(node.value)):
+        yield where
+    elif isinstance(node, Filled):
+        yield from _unset_paths(node.value, where)
+    elif isinstance(node, dict):
+        for key, value in cast("dict[object, object]", node).items():
+            yield from _unset_paths(value, f"{where}.{key}" if where else str(key))
+    elif isinstance(node, list):
+        for i, value in enumerate(cast("list[object]", node)):
+            named = cast("dict[str, object]", value).get("name", i) if isinstance(value, dict) else i
+            yield from _unset_paths(cast("object", value), f"{where}[{entry_id(named)}]")
+
+
+def _unwrap(node: object) -> object:
+    if isinstance(node, Filled):
+        return node.value
+    if isinstance(node, dict):
+        return {k: _unwrap(v) for k, v in cast("dict[object, object]", node).items()}
+    if isinstance(node, list):
+        return [_unwrap(v) for v in cast("list[object]", node)]
+    return node
+
+
+def require_set(config: dict[str, object]) -> dict[str, object]:
+    """`config` (already interpolated), once every key a base leaves to the
+    deployment holds a value that is not null or empty, as serve reads it.
+    Raises `FragmentError` naming each one that does not."""
+    unset = list(_unset_paths(config, ""))
+    if unset:
+        raise refused(FragmentError, f"{unset}", "a base leaves these keys to the deployment (!deployment); set each")
+    return cast("dict[str, object]", _unwrap(config))
 
 
 def assemble(directory: str) -> dict[str, object]:
@@ -329,8 +474,10 @@ def _names(raw: object, key: str) -> list[str]:
 
 def with_presets(config: dict[str, object]) -> dict[str, object]:
     """`config` with each named preset's, then each named base's, fragments
-    ahead of its own. Raises `FragmentError` on an unknown or repeated name,
-    or a declaration two of them make."""
+    ahead of its own, which set the keys they leave to it (`!deployment`):
+    each set one is held as `Filled`, for `require_set` to judge after
+    interpolation. Raises `FragmentError` on an unknown or repeated name, a
+    declaration two of them make, or a key the deployment may not set."""
     config = dict(config)
     # The packaged fragment sets, in load order: key, what one is called, directory.
     named = [("presets", "preset", PRESETS_DIR, config.pop("presets", None)),
@@ -353,8 +500,8 @@ def with_presets(config: dict[str, object]) -> dict[str, object]:
                 raise refused(FragmentError, f"{what} {name} {held}", "only the deployment declares these")
             combined.adapters.extend(cast("list[object]", part.pop("adapters")))
             combined.add_base(f"{what} {name}", part)
-    combined.add_base("the deployment", {k: v for k, v in config.items() if k != "adapters"})
-    combined.adapters.extend(cast("list[object]", config.get("adapters") or []))
+    combined.add_deployment({k: v for k, v in config.items() if k != "adapters"},
+                            cast("list[object]", config.get("adapters") or []))
     return combined.config()
 
 
@@ -397,6 +544,8 @@ def interpolate(config: dict[str, object]) -> tuple[dict[str, object], list[str]
         return substitute
 
     def walk(node: object, where: str) -> object:
+        if isinstance(node, Filled):
+            return Filled(walk(node.value, where))
         if isinstance(node, dict):
             return {k: walk(v, f"{where}.{k}" if where else str(k))
                     for k, v in cast("dict[object, object]", node).items()}
@@ -441,7 +590,8 @@ def base_leaks(bases: list[str], values: Mapping[str, object]) -> list[str]:
                 path = os.path.join(directory, fname)
                 with open(path) as fh:
                     raw = fh.read()
-                texts = [t.casefold() for t in (raw, *_strings(list(yaml.safe_load_all(raw))))]
+                docs = list(yaml.load_all(raw, Loader=_ConfigLoader))  # noqa: S506 - a SafeLoader
+                texts = [t.casefold() for t in (raw, *_strings(docs))]
                 rel = os.path.relpath(path, BASES_DIR)
                 found += sorted({f"bases/{rel}: restates the value of values.{name}"
                                  for name, lit in literals if any(_restates(t, lit) for t in texts)})

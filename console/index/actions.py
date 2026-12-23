@@ -423,7 +423,12 @@ def _command(raw: Any, key: str) -> tuple[str, ...]:
         raw = raw.split()
     if not isinstance(raw, list) or not all(isinstance(a, (str, int)) for a in raw):
         raise refused(ActionsConfigError, f"actions.{key}", "must be a list of strings")
-    return tuple(str(a) for a in raw)
+    argv = tuple(str(a) for a in raw)
+    if not argv or not all(a.strip() for a in argv):
+        # Declared but blank: refused here, never read as "no command", so a
+        # deployment cannot turn the writer off by an empty value.
+        raise refused(ActionsConfigError, f"actions.{key}", "is declared but names no command")
+    return argv
 
 
 def parse(raw: Any) -> Declaration | None:

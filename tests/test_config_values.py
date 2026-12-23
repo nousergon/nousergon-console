@@ -13,6 +13,8 @@ import pytest
 import yaml
 
 from console import config_dir
+from console.adapters import git_host
+from console.model.envelope import AdapterStatus
 from console.__main__ import main
 from console.config import check_config, load_config
 from tests.test_config_dir import PAGE, SRC, _tree
@@ -92,8 +94,56 @@ def test_the_nousergon_base_builds_given_a_value_for_each_name_it_references(tmp
         assert not re.search(r"(?<!\d)\d{12}(?!\d)", text), path.name
         names.update(re.findall(r"(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)\}", text))
     values = {n: (["/p/"] if n.endswith("_prefixes") else f"v-{n}".replace("_", "-")) for n in sorted(names)}
-    d = _tree(tmp_path, {"_base.yaml": {"presets": ["aws"], "bases": ["nousergon"], "values": values}})
+    d = _tree(tmp_path, {"_base.yaml": {"presets": ["aws"], "bases": ["nousergon"], "values": values},
+                         **DEPLOYMENT_KEYS})
     assert check_config(str(d)) == []
+
+
+#: What a deployment of the `nousergon` base sets of the keys it leaves to it (`!deployment`).
+#: Repository names and command words that recur across the base: no `values:` list could pass.
+_TOKEN = ["helper", "--config", "app.yaml", "--mode", "issues-read", "token", "{repo}"]
+DEPLOYMENT_KEYS = {
+    "_actions.yaml": {"actions": {"token_command": _TOKEN, "write_token_command": [*_TOKEN[:4], "w", "token", "{repo}"]}},
+    "merged-prs.yaml": {"name": "merged-prs", "kind": "git-host",
+                        "config": {"repos": ["crucible", "nousergon-lib"], "token_command": _TOKEN}}}
+
+
+@pytest.mark.parametrize("drop, says", [
+    ("merged-prs.yaml", "adapters[merged-prs].config.repos"),
+    ("_actions.yaml", "actions.token_command"),
+])
+def test_a_key_the_base_leaves_to_the_deployment_is_named_when_unset(tmp_path, drop, says):
+    """A base that leaves a deployment fact out must not build as if it had one."""
+    files = {k: v for k, v in DEPLOYMENT_KEYS.items() if k != drop}
+    names = {n: "x" for p in (Path(config_dir.BASES_DIR) / "nousergon").glob("*.yaml")
+             for n in re.findall(r"(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)\}", p.read_text())}
+    d = _tree(tmp_path, {"_base.yaml": {"bases": ["nousergon"], "values": names}, **files})
+    out = check_config(str(d))
+    assert len(out) == 1 and says in out[0] and "leaves these keys to the deployment" in out[0]
+
+
+def test_a_deployment_sets_only_the_keys_a_base_leaves_to_it(tmp_path, monkeypatch):
+    """The deployment fills `!deployment` keys; every other key of that block stays the base's."""
+    _base_with(tmp_path, monkeypatch, {
+        "_a.yaml": "home: {areas: []}\nx-a: {keep: 1, cmd: !deployment }\n",
+        "src.yaml": "name: src\nkind: object-store\nconfig: {bucket: b, list: !deployment }\n"})
+    filled = {"_d.yaml": {"x-a": {"cmd": ["c", "{repo}"]}},
+              "src.yaml": {"name": "src", "kind": "object-store", "config": {"list": ["a"]}}}
+    (tmp_path / "ok").mkdir()
+    config = load_config(str(_tree(tmp_path / "ok", {"_base.yaml": {"bases": ["b"]}, **filled})))
+    assert config["x-a"] == {"keep": 1, "cmd": ["c", "{repo}"]}
+    assert config["adapters"] == [{"name": "src", "kind": "object-store", "config": {"bucket": "b", "list": ["a"]}}]
+    for i, (name, doc, says) in enumerate([
+            ("_d.yaml", {"x-a": {"keep": 2, "cmd": []}}, "x-a.keep: is the base's"),
+            ("_d.yaml", {"x-a": {"cmd": [], "more": 1}}, "x-a.more: is not a key the base declares"),
+            ("src.yaml", {"name": "src", "kind": "git-host", "config": {"list": []}}, "adapters[src].kind: differs")]):
+        (tmp_path / str(i)).mkdir()
+        d = _tree(tmp_path / str(i), {"_base.yaml": {"bases": ["b"]}, **{**filled, name: doc}})
+        assert says in check_config(str(d))[0]
+    single = tmp_path / "config.yaml"  # one file need not give an adapter's kind
+    single.write_text(yaml.safe_dump({"bases": ["b"], "x-a": {"cmd": ["c"]},
+                                      "adapters": [{"name": "src", "config": {"list": ["a"]}}]}))
+    assert "adapters[src].kind: differs" in check_config(str(single))[0]
 
 
 def _base_with(tmp_path, monkeypatch, files: dict[str, str]):
@@ -164,3 +214,39 @@ def test_a_longer_value_inside_the_org_url_is_still_a_leak(tmp_path, monkeypatch
         "src.yaml": "name: src\nkind: object-store\nconfig: {p: '${ns}'}\n"})
     d = _tree(tmp_path, {"_base.yaml": {"bases": ["b"], "values": {"ns": "/nousergon/zz-deep/"}}})
     assert "bases/b/_a.yaml: restates the value of values.ns" in "\n".join(check_config(str(d)))
+
+
+@pytest.mark.parametrize("repos", [None, [], ""])
+def test_an_empty_repo_list_is_unset_and_never_a_window_of_quiet_days(tmp_path, repos):
+    """A null or empty `repos` would read no repository and count every day as 0 merges: config
+    check names it unset, and the merged-PR adapter fails closed if one ever reaches it."""
+    names = {n: "x" for p in (Path(config_dir.BASES_DIR) / "nousergon").glob("*.yaml")
+             for n in re.findall(r"(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)\}", p.read_text())}
+    merged = DEPLOYMENT_KEYS["merged-prs.yaml"]
+    files = {**DEPLOYMENT_KEYS, "merged-prs.yaml": {**merged, "config": {**merged["config"], "repos": repos}}}
+    out = check_config(str(_tree(tmp_path, {"_base.yaml": {"bases": ["nousergon"], "values": names}, **files})))
+    assert len(out) == 1 and "adapters[merged-prs].config.repos" in out[0]
+    result = git_host.fetch({"org": "o", "repos": repos, "include_prs": True, "include_issues": False},
+                            lister=lambda o, r: [], pr_lister=lambda o, r: [])
+    assert result.status is AdapterStatus.FAILED
+
+
+@pytest.mark.parametrize("value", [[], "", None, "   ", ["  "]])
+def test_a_marked_key_set_through_a_value_that_resolves_empty_is_refused(tmp_path, monkeypatch, value):
+    """`write_token_command: ${cmd}` with an empty `cmd` reads as set before interpolation and as
+    no command after it: judged on the value serve reads, so serve and config check refuse it."""
+    _base_with(tmp_path, monkeypatch, {"_a.yaml": "home: {areas: []}\nx-a: {keep: 1, cmd: !deployment }\n",
+                                       "src.yaml": "name: src\nkind: object-store\n"})
+    d = _tree(tmp_path, {"_base.yaml": {"bases": ["b"], "values": {"cmd": value}}, "_d.yaml": {"x-a": {"cmd": "${cmd}"}}})
+    out = check_config(str(d))
+    assert len(out) == 1 and "['x-a.cmd']: a base leaves these keys to the deployment" in out[0]
+    with pytest.raises(config_dir.FragmentError, match=re.escape("['x-a.cmd']")):
+        load_config(str(d))
+
+
+@pytest.mark.parametrize("raw", ["   ", [], ["  "]])
+def test_a_declared_but_blank_writer_command_is_refused_not_read_as_no_writer(raw):
+    """A blank `write_token_command` must fail the config, never parse to "no writer" (ticks then 403)."""
+    from console.index import actions
+    with pytest.raises(actions.ActionsConfigError, match="names no command"):
+        actions._command(raw, "write_token_command")

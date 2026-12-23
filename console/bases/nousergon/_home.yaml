@@ -36,11 +36,6 @@ home:
       select:
         - {facets: {pane: incidents}}
         - {facets: {pane: retros}}
-    - id: ci-red-days
-      title: CI red days
-      link: /page/ci-red-days
-      select:
-        - {facets: {pane: ci-red-days}}
     - id: reading-list
       title: Reading list
       link: /page/reading-list
@@ -82,7 +77,6 @@ home:
       tiles:
         - {label: SEV1 incidents open, field: open_sev1, select: {kind: signal, facets: {record: incidents-summary}}}
         - {label: Incidents past their age limit, field: past_limit_total, select: {kind: signal, facets: {record: incidents-summary}}}
-        - {label: Repos red more than 1 day, field: repos_over_1_day, select: {kind: signal, facets: {record: ci-red-days-summary}}}
     - title: Cost this month
       link: /page/costs
       tiles:

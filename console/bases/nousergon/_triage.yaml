@@ -1,3 +1,0 @@
-triage:
-  bucket: ${research_bucket}
-  key: ops/daily-summaries/console-triage.json

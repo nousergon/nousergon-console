@@ -178,10 +178,3 @@ pages:
           - {field: exit, label: Exit}
         sort: -issues
         limit: 10
-      - type: table
-        title: Log, the threads' recent reports (newest first)
-        empty: "No feed yet: ops/console/thread-feed/index.json has not been published"
-        select: {kind: run, facets: {record: thread-feed-report}}
-        fields: [title, status, update, ask, link, age]
-        sort: -at
-        limit: 60

@@ -73,7 +73,10 @@ registry:
   # registry loader: a stray file, or an id or alias declared twice across the
   # folders, fails this source with one line per problem and serves no rows.
   # `bindings.d` holds a row with a console `metrics` binding, which the
-  # shared schema does not check (see its header).
+  # shared schema does not check (see its header). A folder may also be the
+  # registry its owner publishes, `s3://example-bucket/ops/registry/`: every
+  # object under that prefix is read as a file of the folder, and a listing
+  # or object the console cannot read fails this source like a missing folder.
   path: [./example/registry.d, ./example/bindings.d]
   # A row's `alias_ids` (a list or a single string) is the SAME substrate
   # process publishing under a second name, not a second component — each one
@@ -120,7 +123,7 @@ adapters:
     produces: [artifact]
     config:
       keys_from:
-        path: ./example/ARTIFACT_REGISTRY.yaml
+        path: ./example/ARTIFACT_REGISTRY.yaml   # or s3://example-bucket/ARTIFACT_REGISTRY.yaml
         entries_field: artifacts     # where the rows live in that document
         id_field: s3_key_template    # the id BOTH halves key their claims by
         bucket_from: defaults.s3_bucket   # or declare `bucket:` here instead
@@ -808,7 +811,7 @@ adapters:
     enabled: false
     produces: [artifact]
     config:
-      path: ./example/artifact-registry.yaml   # one YAML doc: a list or an id-keyed mapping
+      path: ./example/artifact-registry.yaml   # one YAML doc: a list or an id-keyed mapping; a local path or s3://bucket/key
       kind: artifact
       id_field: key                            # each entry's S3 key, matching object-store's own id
       # What a row carries when NOTHING observed it. It may not be an

@@ -101,6 +101,7 @@ deployment's own `x-` keys can hold them.
 from __future__ import annotations
 
 import copy
+import io
 import os
 import re
 from collections.abc import Callable, Hashable, Iterator, Mapping
@@ -227,15 +228,17 @@ class _ConfigLoader(_UniqueKeyLoader):
                             key_node.start_mark)
 
 
-def load_yaml(path: str) -> object:
-    """The YAML document at `path`; raises `yaml.YAMLError` (naming the file
+def load_yaml_text(text: str, name: str) -> object:
+    """The YAML document `text`, read from `name` (a path or an `s3://` URI,
+    which an error's mark names); raises `yaml.YAMLError` (naming the source
     and line) on two keys that are one key."""
-    with open(path) as fh:
-        return cast("object", yaml.load(fh, Loader=_UniqueKeyLoader))  # noqa: S506 - a SafeLoader
+    stream = io.StringIO(text)
+    stream.name = name  # read by yaml.Reader for its marks
+    return cast("object", yaml.load(stream, Loader=_UniqueKeyLoader))  # noqa: S506 - a SafeLoader
 
 
 def load_config_yaml(path: str) -> object:
-    """A config file at `path`: as `load_yaml`, and a `<<` merge key raises
+    """A config file at `path`: as `load_yaml_text`, and a `<<` merge key raises
     `yaml.YAMLError` too."""
     with open(path) as fh:
         return cast("object", yaml.load(fh, Loader=_ConfigLoader))  # noqa: S506 - a SafeLoader

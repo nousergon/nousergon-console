@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <link rel="self" href="http://www.youtube.com/feeds/videos.xml?channel_id=UCexampleexampleexample0"/>
+ <id>yt:channel:exampleexampleexample0</id>
+ <yt:channelId>exampleexampleexample0</yt:channelId>
+ <title>Example Channel</title>
+ <link rel="alternate" href="https://www.youtube.com/channel/UCexampleexampleexample0"/>
+ <author>
+  <name>Example Channel</name>
+  <uri>https://www.youtube.com/channel/UCexampleexampleexample0</uri>
+ </author>
+ <published>2019-01-01T00:00:00+00:00</published>
+ <entry>
+  <id>yt:video:AbCdEfGhIj0</id>
+  <yt:videoId>AbCdEfGhIj0</yt:videoId>
+  <yt:channelId>UCexampleexampleexample0</yt:channelId>
+  <title>Building a tokenizer from scratch</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=AbCdEfGhIj0"/>
+  <author>
+   <name>Example Channel</name>
+   <uri>https://www.youtube.com/channel/UCexampleexampleexample0</uri>
+  </author>
+  <published>2026-12-14T17:00:06+00:00</published>
+  <updated>2026-12-15T02:11:40+00:00</updated>
+  <media:group>
+   <media:title>Building a tokenizer from scratch</media:title>
+   <media:content url="https://www.youtube.com/v/AbCdEfGhIj0?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i1.ytimg.com/vi/AbCdEfGhIj0/hqdefault.jpg" width="480" height="360"/>
+   <media:description>Byte-pair encoding, &amp; why it matters.</media:description>
+   <media:community>
+    <media:starRating count="9120" average="5.00" min="1" max="5"/>
+    <media:statistics views="250311"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:ShOrTsClip1</id>
+  <yt:videoId>ShOrTsClip1</yt:videoId>
+  <title>One-minute attention</title>
+  <link rel="alternate" href="https://www.youtube.com/shorts/ShOrTsClip1"/>
+  <published>2026-12-15T17:00:00+00:00</published>
+  <media:group><media:statistics views="9000"/></media:group>
+ </entry>
+</feed>

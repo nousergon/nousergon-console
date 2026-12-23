@@ -13,6 +13,8 @@ import pytest
 import yaml
 
 from console import config_dir
+from console.adapters import git_host
+from console.model.envelope import AdapterStatus
 from console.__main__ import main
 from console.config import check_config, load_config
 from tests.test_config_dir import PAGE, SRC, _tree
@@ -138,6 +140,10 @@ def test_a_deployment_sets_only_the_keys_a_base_leaves_to_it(tmp_path, monkeypat
         (tmp_path / str(i)).mkdir()
         d = _tree(tmp_path / str(i), {"_base.yaml": {"bases": ["b"]}, **{**filled, name: doc}})
         assert says in check_config(str(d))[0]
+    single = tmp_path / "config.yaml"  # one file need not give an adapter's kind
+    single.write_text(yaml.safe_dump({"bases": ["b"], "x-a": {"cmd": ["c"]},
+                                      "adapters": [{"name": "src", "config": {"list": ["a"]}}]}))
+    assert "adapters[src].kind: differs" in check_config(str(single))[0]
 
 
 def _base_with(tmp_path, monkeypatch, files: dict[str, str]):
@@ -208,3 +214,18 @@ def test_a_longer_value_inside_the_org_url_is_still_a_leak(tmp_path, monkeypatch
         "src.yaml": "name: src\nkind: object-store\nconfig: {p: '${ns}'}\n"})
     d = _tree(tmp_path, {"_base.yaml": {"bases": ["b"], "values": {"ns": "/nousergon/zz-deep/"}}})
     assert "bases/b/_a.yaml: restates the value of values.ns" in "\n".join(check_config(str(d)))
+
+
+@pytest.mark.parametrize("repos", [None, [], ""])
+def test_an_empty_repo_list_is_unset_and_never_a_window_of_quiet_days(tmp_path, repos):
+    """A null or empty `repos` would read no repository and count every day as 0 merges: config
+    check names it unset, and the merged-PR adapter fails closed if one ever reaches it."""
+    names = {n: "x" for p in (Path(config_dir.BASES_DIR) / "nousergon").glob("*.yaml")
+             for n in re.findall(r"(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)\}", p.read_text())}
+    merged = DEPLOYMENT_KEYS["merged-prs.yaml"]
+    files = {**DEPLOYMENT_KEYS, "merged-prs.yaml": {**merged, "config": {**merged["config"], "repos": repos}}}
+    out = check_config(str(_tree(tmp_path, {"_base.yaml": {"bases": ["nousergon"], "values": names}, **files})))
+    assert len(out) == 1 and "adapters[merged-prs].config.repos" in out[0]
+    result = git_host.fetch({"org": "o", "repos": repos, "include_prs": True, "include_issues": False},
+                            lister=lambda o, r: [], pr_lister=lambda o, r: [])
+    assert result.status is AdapterStatus.FAILED

@@ -89,7 +89,11 @@ The deployment then sets it by declaring the same top-level key, or an
 adapter of the same name and kind, holding only the keys the base marks;
 every other key stays the base's, and setting one is refused by key path,
 so the one-owner rule above still holds. A marked key the deployment does
-not set is refused by key path, by `serve` and `config check` alike. What a
+not set, or sets to null or an empty string, list or mapping, is refused by
+key path, by `serve` and `config check` alike. Only a key of a mapping
+reached through top-level keys and adapter names can be set: a mark inside a
+list item or under a merged key (`pages`) has no way to be set, so it is
+always refused as unset, never read as empty. What a
 deployment sets this way is its own config, not a value: nothing of it is in
 the base for `config check` to find.
 
@@ -343,7 +347,7 @@ class _Combined:
                 self.adapters.append(cast("object", adapter))
                 continue
             where = f"adapters[{entry_id(given.pop('name'))}]"
-            if given.pop("kind") != base.get("kind"):
+            if given.pop("kind", None) != base.get("kind"):
                 raise refused(FragmentError, f"{where}.kind", "differs from the base adapter it sets keys of")
             self.adapters[i] = _fill(base, given, where)
 
@@ -365,7 +369,9 @@ def _marks(node: object) -> bool:
 def _fill(base: object, given: object, where: str) -> object:
     """`base` with each `!deployment` key set from `given`, which may set no other key."""
     if isinstance(base, Unset):
-        return given
+        # Helm's `required`: null or empty is not set, so the key stays unset for `require_set`.
+        empty = given is None or (isinstance(given, (str, list, dict)) and not cast("object", given))
+        return base if empty else cast("object", given)
     if not (isinstance(base, dict) and isinstance(given, dict)):
         raise refused(FragmentError, where, "is the base's; a deployment sets only the keys it marks !deployment")
     out = dict(cast("dict[object, object]", base))

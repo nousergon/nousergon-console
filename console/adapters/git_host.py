@@ -899,13 +899,14 @@ def fetch(
     include_open_prs = config.get("include_open_prs", True) is not False
     include_workflow_runs = bool(config.get("include_workflow_runs"))
     source_name = config.get("_name", name)
-    if not org or not isinstance(repos, list):
+    # No repository is no reading at all: FAILED, never a window of quiet days.
+    if not org or not isinstance(repos, list) or not repos:
         return AdapterResult(
             claim_class=CLAIM_CLASS,
             fetched_at=now_iso(),
             name=source_name,
             status=AdapterStatus.FAILED,
-            unavailable=("all",) if not org else ("reason: `repos` must be a list of repository names",),
+            unavailable=("all",) if not org else ("reason: `repos` must be a non-empty list of repository names",),
         )
     now = now or datetime.now(timezone.utc)
     # The window starts at a UTC midnight: its first day is whole, and the

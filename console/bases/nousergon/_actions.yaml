@@ -1,6 +1,8 @@
 actions:
   org: nousergon
-  repo: alpha-engine-config
+  # The repository whose issues are the asks: a deployment fact, set in the deployment's own
+  # `actions:`.
+  repo: !deployment
   labels: ["gate:decision", "gate:operator"]
   done_label: operator-done
   agent_label: needs-agent

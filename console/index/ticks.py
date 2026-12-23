@@ -129,11 +129,10 @@ def _s3_get(bucket: str, key: str) -> bytes | None:
         raise
 
 
-def _s3_put(bucket: str, key: str, body: bytes) -> None:
+def _s3_put(bucket: str, key: str, body: bytes, content_type: str = "application/json") -> None:
     from ..aws import client as _client
 
-    _client("s3").put_object(Bucket=bucket, Key=key, Body=body,
-                             ContentType="application/json")
+    _client("s3").put_object(Bucket=bucket, Key=key, Body=body, ContentType=content_type)
 
 
 def parse_marks(body: bytes | None, where: str) -> dict[str, dict[str, Any]]:  # pyright: ignore[reportExplicitAny] -- raw JSON marks

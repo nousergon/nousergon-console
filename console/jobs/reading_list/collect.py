@@ -27,7 +27,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET  # noqa: S405 -- curated feeds only, see parse_feed
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any, cast
 
 from nousergon_lib import github_http
@@ -341,10 +341,13 @@ def failure_reason(exc: Exception) -> str:
     return type(exc).__name__
 
 
-def collect_all(cfg: Record, fetch: Fetch, since: dt.date, until: dt.date) -> tuple[list[Record], list[Record]]:
+def collect_all(cfg: Record, fetch: Fetch, since: dt.date, until: dt.date,
+                since_by_source: Mapping[str, dt.date] | None = None) -> tuple[list[Record], list[Record]]:
     """Every live source, each fail-soft. Returns (items, per-source status).
 
-    A status row is ``{source, name, ok, items, error, lookup_errors}``.
+    ``since_by_source`` reaches a source further back than ``since``: the day after
+    its last good run, so a week it failed is collected on its next good run.
+    A status row is ``{source, name, ok, items, error, lookup_errors, since}``.
     """
     items: list[Record] = []
     status: list[Record] = []
@@ -352,15 +355,16 @@ def collect_all(cfg: Record, fetch: Fetch, since: dt.date, until: dt.date) -> tu
     hn_lookups = 0
     for src in cfg.get("sources", []):
         sid, name = src["id"], src.get("name", src["id"])
+        start = min(since, (since_by_source or {}).get(sid, since))
         try:
-            got, rows = _collect_one(src, fetch, since, until)
+            got, rows = _collect_one(src, fetch, start, until)
             if rows == 0:
-                raise SourceError(f"answered with no entries for {since}..{until}")
+                raise SourceError(f"answered with no entries for {start}..{until}")
         except Exception as exc:  # noqa: BLE001 -- one dead feed never blocks the week
             error = failure_reason(exc)
             _LOG.warning("reading_list collect source=%s outcome=failed error=%s", sid, error)
             status.append({"source": sid, "name": name, "ok": False, "items": 0, "error": error,
-                           "lookup_errors": 0})
+                           "lookup_errors": 0, "since": start.isoformat()})
             continue
         lookup_errors = 0
         for it in got:
@@ -382,5 +386,5 @@ def collect_all(cfg: Record, fetch: Fetch, since: dt.date, until: dt.date) -> tu
         _LOG.info("reading_list collect source=%s outcome=ok items=%d rows=%d lookup_errors=%d",
                   sid, len(got), rows, lookup_errors)
         status.append({"source": sid, "name": name, "ok": True, "items": len(got), "error": "",
-                       "lookup_errors": lookup_errors})
+                       "lookup_errors": lookup_errors, "since": start.isoformat()})
     return items, status

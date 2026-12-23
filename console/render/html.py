@@ -3020,12 +3020,11 @@ def _waiting_section(found: "Listing") -> str:
         waits = str(r.get("reason", "")) or "ready to merge"
         rows += (f'<tr><td>{link}</td>'
                  f'<td>{esc(str(r.get("title", "")))}</td><td>{esc(str(r.get("age_days", "")))}d</td>'
-                 f'<td>{esc(str(r.get("ci", "")))}</td>'
                  f'<td>{esc(str(r.get("mergeable", "")))}</td><td>{esc(waits)}</td></tr>')
     return (out + '<p class="muted">Each was refused by the merge bot as one only you may merge, or was '
             'labelled by hand. Merging or closing it takes it off this list.</p>'
             '<table class="actions"><thead><tr><th>PR</th><th>title</th><th>age</th>'
-            '<th>CI</th><th>mergeable</th><th>waiting on</th></tr></thead><tbody>'
+            '<th>mergeable</th><th>waiting on</th></tr></thead><tbody>'
             + rows + '</tbody></table></section>')
 
 

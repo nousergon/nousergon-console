@@ -1121,10 +1121,10 @@ def test_a_well_formed_options_block_ignores_a_stray_loose_marker_in_its_text():
     assert act.recommended(body) == "B"
 
 
-_SHA = "a" * 40
 
 
-def _pr_host(prs, ci="success", fail_repo=None):
+
+def _pr_host(prs, fail_repo=None):
     """A tracker with labelled pull requests in repo `ops` (and `lib`), as (number, draft, state, url)."""
     def host(method, url, token, b):
         if fail_repo and f"/repos/acme/{fail_repo}/" in url:
@@ -1137,11 +1137,7 @@ def _pr_host(prs, ci="success", fail_repo=None):
             n = int(url.rsplit("/", 1)[1])
             _, draft, state, link = next(p for p in prs if p[0] == n)
             return {"number": n, "title": f"PR {n}", "html_url": link, "draft": draft,
-                    "mergeable_state": state, "created_at": "2026-11-02T12:00:00Z", "head": {"sha": _SHA}}
-        if "/check-runs" in url:
-            return {"total_count": 1, "check_runs": [{"status": "completed", "conclusion": ci}]}
-        if url.endswith("/status?per_page=100"):
-            return {"state": "pending", "statuses": []}
+                    "mergeable_state": state, "created_at": "2026-11-02T12:00:00Z"}
         return []
     return host
 
@@ -1158,7 +1154,7 @@ def test_a_labelled_pull_request_with_green_checks_is_listed_as_ready_to_merge()
     found = _prs_found([(7, False, "clean", "https://github.com/acme/ops/pull/7")])
     assert found.waiting_error is None and [r["number"] for r in found.waiting] == [7]
     row = found.waiting[0]
-    assert (row["ci"], row["reason"], row["age_days"]) == ("green", "", 2)
+    assert (row["mergeable"], row["reason"], row["age_days"]) == ("clean", "", 2)
     html = _waiting_section(found)
     assert '<a href="https://github.com/acme/ops/pull/7">ops#7</a>' in html and "ready to merge" in html
 
@@ -1169,24 +1165,15 @@ def test_a_pull_request_that_cannot_merge_yet_says_what_it_waits_on_and_sorts_af
                         (7, False, "clean", "https://github.com/acme/ops/pull/7")])
     assert [(r["number"], r["reason"]) for r in found.waiting] == [
         (7, ""), (8, "draft"), (9, "a merge conflict")]
-    failing = _prs_found([(7, False, "clean", "https://github.com/acme/ops/pull/7")], ci="failure")
-    assert failing.waiting[0]["reason"] == "checks failing"
 
 
 @pytest.mark.parametrize("state, reason", [
-    ("unknown", "mergeability unknown"), (None, "mergeability unknown"),
-    ("behind", "behind its base branch"), ("blocked", "")])
+    ("unknown", "mergeability unknown"), (None, "mergeability unknown"), ("odd", "mergeability odd"),
+    ("behind", "an update from its base branch"), ("blocked", "a required review or check"),
+    ("unstable", "a failing check that is not required"), ("has_hooks", "")])
 def test_a_pull_request_whose_mergeability_is_not_known_is_never_shown_as_ready(state, reason):
     found = _prs_found([(7, False, state, "https://github.com/acme/ops/pull/7")])
     assert found.waiting[0]["reason"] == reason
-
-
-def test_checks_that_are_not_all_read_or_a_failing_commit_status_are_never_green():
-    assert actions._ci({"total_count": 101, "check_runs": [{"status": "completed", "conclusion": "success"}]},
-                       {"state": "success", "statuses": []}) == "unread"
-    assert actions._ci({"total_count": 1, "check_runs": [{"status": "completed", "conclusion": "success"}]},
-                       {"state": "failure", "statuses": [{"state": "failure"}]}) == "failing"
-    assert actions._ci({"total_count": 0, "check_runs": []}, None) == "unread"
 
 
 def test_a_repository_that_cannot_be_read_is_named_and_never_silently_dropped():

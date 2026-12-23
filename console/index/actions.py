@@ -1349,37 +1349,19 @@ def read(decl: Declaration, now: str, request: Request | None = None,
 #: closing it takes it off, whoever does that.
 ASK_LABEL = "gate:operator"
 #: Every field a pull-request row carries.
-WAITING_FIELDS = ("repo", "number", "url", "title", "age_days", "red_line", "ci", "mergeable", "reason")
-#: Check-run conclusions that do not hold a merge.
-_PASSING = frozenset({"success", "skipped", "neutral"})
-#: Mergeable states in which nothing but the operator's own merge (or review) is left. GitHub works
-#: mergeability out lazily, so anything else, `unknown` and a missing state included, is not ready.
-_READY_STATES = frozenset({"clean", "blocked", "has_hooks"})
+WAITING_FIELDS = ("repo", "number", "url", "title", "age_days", "red_line", "mergeable", "reason")
+#: What GitHub's `mergeable_state` says a labelled pull request still waits on. GitHub computes it
+#: from the branch's required checks and reviews, so the page needs no check or status permission.
+#: Only `clean` (and `has_hooks`) is ready; GitHub works mergeability out lazily, so `unknown`, a
+#: missing state or any state not named here is never ready.
+_WAITS_ON = {"clean": "", "has_hooks": "",
+             "blocked": "a required review or check",
+             "unstable": "a failing check that is not required",
+             "behind": "an update from its base branch",
+             "dirty": "a merge conflict"}
 
 
-def _ci(runs: object, status: object) -> str:
-    """green, pending, failing, none or unread, from a commit's check runs (one page) and its
-    combined commit status. A page that does not hold every run is unread, never green."""
-    listed: object = cast("Mapping[str, object]", runs).get("check_runs") if isinstance(runs, Mapping) else None
-    if not isinstance(listed, list) or not isinstance(status, Mapping):
-        return "unread"
-    checks = [cast("Mapping[str, object]", r) for r in cast("list[object]", listed) if isinstance(r, Mapping)]
-    total = cast("Mapping[str, object]", runs).get("total_count")
-    if total != len(checks):
-        return "unread"
-    combined = cast("Mapping[str, object]", status)
-    contexts = combined.get("statuses")
-    if not checks and not contexts:
-        return "none"
-    state = combined.get("state")
-    if any(r.get("status") != "completed" for r in checks) or (contexts and state == "pending"):
-        return "pending"
-    if all(r.get("conclusion") in _PASSING for r in checks) and (not contexts or state == "success"):
-        return "green"
-    return "failing"
-
-
-def _pr_row(decl: Declaration, repo: str, pull: Mapping[str, object], ci: str, now: datetime) -> dict[str, object]:
+def _pr_row(decl: Declaration, repo: str, pull: Mapping[str, object], now: datetime) -> dict[str, object]:
     created = str(pull.get("created_at") or "")
     try:
         age = (now - datetime.fromisoformat(created.replace("Z", "+00:00"))).days
@@ -1387,13 +1369,10 @@ def _pr_row(decl: Declaration, repo: str, pull: Mapping[str, object], ci: str, n
         age = ""
     mergeable = str(pull.get("mergeable_state") or "unknown")
     reason = ("draft" if pull.get("draft") else
-              "a merge conflict" if mergeable == "dirty" else
-              "behind its base branch" if mergeable == "behind" else
-              f"checks {ci}" if ci != "green" else
-              f"mergeability {mergeable}" if mergeable not in _READY_STATES else "")
+              _WAITS_ON.get(mergeable, f"mergeability {mergeable}"))
     return {"repo": f"{decl.org}/{repo}", "number": pull.get("number"), "url": str(pull.get("html_url") or ""),
             "title": str(pull.get("title") or ""), "age_days": age,
-            "red_line": "needs you", "ci": ci, "mergeable": mergeable, "reason": reason}
+            "red_line": "needs you", "mergeable": mergeable, "reason": reason}
 
 
 def _waiting(decl: Declaration, call: Request, base: str,
@@ -1419,12 +1398,7 @@ def _waiting(decl: Declaration, call: Request, base: str,
                     continue
                 pull = cast("Mapping[str, object]", call(
                     "GET", f"{base}/repos/{decl.org}/{repo}/pulls/{item['number']}", tok, None) or {})
-                sha = str(cast("Mapping[str, object]", pull.get("head") or {}).get("sha") or "")
-                commit = f"{base}/repos/{decl.org}/{repo}/commits/{sha}"
-                known = re.fullmatch(r"[0-9a-f]{40}", sha) is not None
-                runs = call("GET", f"{commit}/check-runs?per_page=100", tok, None) if known else None
-                status = call("GET", f"{commit}/status?per_page=100", tok, None) if known else None
-                rows.append(_pr_row(decl, repo, pull, _ci(runs, status), at))
+                rows.append(_pr_row(decl, repo, pull, at))
         except Exception as exc:  # noqa: BLE001 - named per repository, never dropped
             errors.append(f"{decl.org}/{repo}: {str(exc)[:200] or type(exc).__name__}")
     if len(errors) == len(decl.pr_repos):

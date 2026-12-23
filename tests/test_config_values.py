@@ -103,7 +103,7 @@ def test_the_nousergon_base_builds_given_a_value_for_each_name_it_references(tmp
 #: Repository names and command words that recur across the base: no `values:` list could pass.
 _TOKEN = ["helper", "--config", "app.yaml", "--mode", "issues-read", "token", "{repo}"]
 DEPLOYMENT_KEYS = {
-    "_actions.yaml": {"actions": {"token_command": _TOKEN, "write_token_command": [*_TOKEN[:4], "w", "token", "{repo}"]}},
+    "_actions.yaml": {"actions": {"repo": "asks", "token_command": _TOKEN, "write_token_command": [*_TOKEN[:4], "w", "token", "{repo}"]}},
     "merged-prs.yaml": {"name": "merged-prs", "kind": "git-host",
                         "config": {"repos": ["crucible", "nousergon-lib"], "token_command": _TOKEN}}}
 

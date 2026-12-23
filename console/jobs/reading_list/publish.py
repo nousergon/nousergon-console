@@ -147,7 +147,11 @@ def run(cfg: Record, args: argparse.Namespace, week_end: dt.date, now: dt.dateti
         stored = next((w for w in cast(list[Record], state["weeks"]) if w["week"] == week), None)
         if stored and not args.force:
             _log(name, "publish", run_id, outcome="already-published")
-            return [ticks_m, measured("published", "ok", f"week of {week} was published at {stored.get('published_at')}")]
+            lost = cast(list[str], stored.get("lost") or [])
+            return [ticks_m, measured("published", "attention" if lost else "ok",
+                                      f"week of {week} was published at {stored.get('published_at')}"
+                                      + (f"; down longer than the backfill window, items older than it are lost: "
+                                         f"{', '.join(lost)}" if lost else ""))]
         if stored:
             cli.unpick(state, week)
         out = cli.collect_and_build(cfg, state, week_end, now, done)

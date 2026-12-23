@@ -170,3 +170,14 @@ def test_a_source_down_longer_than_the_backfill_window_is_attention_not_ok(
     s3.objects[f"{PREFIX}state.json"] = json.dumps(state).encode()
     assert _two_sources(tmp_path, "2026-12-20") == 3
     assert records[-1]["status"] == "attention" and "flaky" in json.dumps(records[-1])
+
+
+def test_a_rerun_of_a_week_that_lost_items_stays_attention_not_ok(
+        tmp_path: pathlib.Path, s3: FakeS3, records: list[dict[str, Any]]) -> None:
+    """The backstop run of the same week must not clear the only warning about the lost items."""
+    state = {**CASE["state"], "source_pending": {"flaky": "2026-10-01"}}
+    s3.objects[f"{PREFIX}state.json"] = json.dumps(state).encode()
+    assert _two_sources(tmp_path, "2026-12-20") == 3
+    puts = len(s3.puts)
+    assert _two_sources(tmp_path, "2026-12-20") == 3
+    assert len(s3.puts) == puts and records[-1]["status"] == "attention" and "flaky" in json.dumps(records[-1])

@@ -103,7 +103,10 @@ def collect_and_build(cfg: Record, state: Record, week_end: dt.date, now: dt.dat
         return None
     lost = sorted(sid for sid, day in pending.items() if dt.date.fromisoformat(day) < floor)
     state["source_pending"] = catch_up(pending, status)
-    return {**build_week(cfg, state, week_end, live, status, now, done), "status": status, "lost": lost}
+    built = build_week(cfg, state, week_end, live, status, now, done)
+    if lost:  # kept with the week, so a rerun of a published week reports it again
+        state["weeks"][-1]["lost"] = lost
+    return {**built, "status": status, "lost": lost}
 
 
 def catch_up(pending: Mapping[str, str], status: list[Record]) -> dict[str, str]:

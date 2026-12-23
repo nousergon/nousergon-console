@@ -2,16 +2,14 @@ pages:
   fleet-red-lines:
     title: "Red lines: what waits for the operator"
     section: operating model
-    question: Which changes may agents merge on their own, which five kinds wait for the operator, how did the fleet's merges fall against that rule day by day, did the commands handed to the operator work the first time, and how much of the policy library is verifiably met?
+    question: Which changes may agents merge on their own, which five kinds wait for the operator, how many PRs merged each day, did the commands handed to the operator work the first time, and how much of the policy library is verifiably met?
     range: 30d
     links:
       - title: "Back: how it runs, one night end to end"
         url: /page/fleet-flow
       - title: "The rule (change-control-policy, Merge permission: standing grants, the five red lines)"
         url: https://github.com/nousergon/nous-ergon-ops/blob/main/policies/change-control-policy.md
-      - title: The classifier (alpha-engine-config merged-ledger.yml, daily for the 24h ending 12:00Z)
-        url: https://github.com/nousergon/alpha-engine-config/actions/workflows/merged-ledger.yml
-      - title: Every merged PR with its red line, title and why (operator view)
+      - title: Every merged PR, read from GitHub
         url: /page/merges
       - title: "Red line 1, the operator alone merges: IAM, trust or secret changes that WIDEN access"
         url: https://github.com/nousergon/nous-ergon-ops/blob/main/policies/change-control-policy.md
@@ -39,34 +37,14 @@ pages:
           4. **Irreversible data changes:** production deletes and restatements.
           5. **More spend:** a raised budget or limit, or a new paid service.
 
-          The lines gate the merge, never the PR. Each PR names its class in its `Merge:` line, and the counts below read that line.
-      - type: tiles
-        title: Every ledger day indexed (each tile names the days it covers)
-        empty: "No data yet: the merged-PR index has not been published"
-        tiles:
-          - {label: PRs merged, field: prs_merged, select: {kind: run, facets: {record: merges-summary}}, also: [first_day, last_day]}
-          - {label: "Needed the operator (% of classified)", field: human_required_pct, select: {kind: run, facets: {record: merges-summary}}, also: [{field: human_required_unknown, label: unclassified}]}
-          - {label: "Merged on green, no red line", field: auto, select: {kind: run, facets: {record: merges-summary}}}
-          - {label: "Red line 1, access", field: rl1_access, select: {kind: run, facets: {record: merges-summary}}}
-          - {label: "Red line 2, trading risk", field: rl2_trading_risk, select: {kind: run, facets: {record: merges-summary}}}
-          - {label: "Red line 3, safety guard", field: rl3_safety_guard, select: {kind: run, facets: {record: merges-summary}}}
-          - {label: "Red line 4, data delete", field: rl4_data_delete, select: {kind: run, facets: {record: merges-summary}}}
-          - {label: "Red line 5, spend", field: rl5_red_line, select: {kind: run, facets: {record: merges-summary}}}
-          - {label: "Operator asked, no red line named", field: operator_other, select: {kind: run, facets: {record: merges-summary}}}
-          - {label: "No class declared", field: unclassified, select: {kind: run, facets: {record: merges-summary}}}
-          - {label: "Red-line PR merged by an agent or bot", field: breaches, select: {kind: run, facets: {record: merges-summary}}}
-          - {label: "Merged by an agent", field: merged_agent, select: {kind: run, facets: {record: merges-summary}}, also: [{field: merged_bot, label: bot}, {field: merged_human, label: human}, {field: merger_unknown, label: unknown}]}
+          The lines gate the merge, never the PR.
       - type: table
-        title: "Per ledger day, newest first (each day is the 24h ending 12:00Z)"
-        empty: "No data yet: no ledger day indexed inside the range"
-        select: {kind: run, facets: {record: merged-day}}
-        fields: [day, prs_merged, human_required_pct, human_required, auto, rl1_access, rl2_trading_risk, rl3_safety_guard, rl4_data_delete, rl5_red_line, operator_other, unclassified, breaches, merged_agent, merged_bot, merged_human, merger_unknown]
+        title: PRs merged per day (UTC), newest first
+        empty: "No day has been read from GitHub yet"
+        select: {kind: signal, facets: {record: merged-day}}
+        fields: [day, prs_merged, unread]
         sort: -day
-        limit: 60
-      - type: text
-        title: Reading who merged
-        body: |
-          One shared account carries the operator's and agents' merges, so a merge counts as agent, bot or human only on positive evidence and otherwise as unknown; a red-line PR merged by an agent or bot is a breach.
+        limit: 31
       - type: tiles
         title: "Commands handed to the operator: worked on the first run (target 100%)"
         empty: "No data yet: first-try.json has not been published"

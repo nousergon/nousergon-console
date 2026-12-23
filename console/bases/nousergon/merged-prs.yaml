@@ -1,0 +1,14 @@
+name: merged-prs
+kind: git-host
+enabled: true
+produces: [artifact, signal]
+config:
+  org: nousergon
+  # Every repository whose merges the console lists (the deployment's value).
+  repos: ${merged_pr_repos}
+  include_issues: false
+  include_prs: true
+  include_open_prs: false
+  window_days: 30
+  cache: 15m
+  token_command: ["${github_token_helper}", "--token", "{repo}", "issues"]

@@ -1,6 +1,9 @@
 """git-host adapter tests — recorded fixtures, no live host."""
 from __future__ import annotations
 
+import json
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from console.adapters import git_host
@@ -315,3 +318,193 @@ def test_a_minted_token_is_never_truncated(monkeypatch):
         lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=f"\n{long_token}\nextra\n", stderr=""),
     )
     assert git_host._mint_token(["helper"], "org", "repo") == long_token
+
+
+# ------------------------------------------------------- merged PRs over REST
+# The /page/merges feed reads the host directly (it replaced a merged-PR
+# ledger a separate job published to S3): one issues listing per repo, which
+# carries pull requests too, read with the configured read token.
+
+class _Resp:
+    """A host response: JSON body, and the cursor ``Link`` header the host
+    sends while more pages follow."""
+
+    def __init__(self, body, next_url=None):
+        self._body = json.dumps(body).encode()
+        self.headers = {"Link": f'<{next_url}>; rel="next"'} if next_url else {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return None
+
+    def read(self):
+        return self._body
+
+
+NOW = datetime(2026, 12, 23, 18, 0, tzinfo=timezone.utc)
+API = "https://api.test"
+
+
+def _cursor_host(pages, calls):
+    """Pages served by an opaque cursor, as the host does on large repos."""
+    def urlopen(req, timeout=None):
+        calls.append(req.full_url)
+        i = int(req.full_url.split("after=", 1)[1]) if "after=" in req.full_url else 0
+        nxt = f"{API}/repos/o/r/issues?after={i + 1}" if i + 1 < len(pages) else None
+        return _Resp(pages[i], nxt)
+    return urlopen
+
+
+def _issue(n, updated, **extra):
+    return {"number": n, "title": f"t{n}", "state": "closed", "labels": [{"name": "P1"}],
+            "updated_at": updated, "html_url": f"https://h/{n}", "user": {"login": "ne-groomer[bot]"},
+            **extra}
+
+
+def _rest(monkeypatch, pages, calls):
+    """fetch over the production REST path, served by the fake host."""
+    import subprocess
+    monkeypatch.setattr(git_host, "_REST_CACHE", {})
+    monkeypatch.setattr(git_host.subprocess, "run",
+                        lambda argv, **k: subprocess.CompletedProcess(argv, 0, stdout="tok\n", stderr=""))
+    host = _cursor_host(pages, calls)
+    return lambda **extra: git_host.fetch(
+        {"org": "o", "repos": ["r"], "include_prs": True, "include_open_prs": False,
+         "window_days": 7, "token_command": ["helper", "{repo}"], "api_url": API, **extra},
+        now=NOW, urlopen=host)
+
+
+def _merges(issues, pulls, **extra):
+    return git_host.fetch({"org": "o", "repos": ["r"], "include_issues": False, "include_prs": True,
+                           "include_open_prs": False, "window_days": 7, **extra},
+                          lister=issues, pr_lister=pulls, now=NOW)
+
+
+def test_one_cursor_listing_maps_merged_prs_and_merges_per_day(monkeypatch):
+    """The production path: the windowed query, cursor paging, the merged PR's
+    declared fields and the per-day count all come from one listing."""
+    page1 = [_issue(9, "2026-12-23T01:00:00Z", pull_request={"merged_at": "2026-12-22T10:00:00Z"}),
+             _issue(7, "2026-12-21T00:00:00Z")]
+    page2 = [_issue(5, "2026-12-16T01:00:00Z", pull_request={"merged_at": "2026-12-16T00:30:00Z"})]
+    calls = []
+    read = _rest(monkeypatch, [page1, page2], calls)
+    result = read()
+    assert calls[0] == (f"{API}/repos/o/r/issues?state=all&sort=updated&direction=desc"
+                        "&since=2026-12-16T00:00:00Z&per_page=100")
+    assert calls[1] == f"{API}/repos/o/r/issues?after=1" and result.unavailable == ()
+    assert [e.id for e in result.entities if e.kind is Kind.DECISION] == ["r-I7"]  # PRs are not issues
+    fields = next(e for e in result.entities if e.id == "o/r#9").detail["fields"]
+    assert fields["author"]["value"] == "ne-groomer[bot]" and fields["pr"]["value"] == "https://h/9"
+    days = {e.facets["day"]: e.detail["fields"]["prs_merged"]["value"]
+            for e in result.entities if e.facets.get("record") == "merged-day"}
+    assert sorted(days) == [f"2026-12-{d}" for d in range(16, 24)]  # the first day is whole
+    assert (days["2026-12-16"], days["2026-12-22"], days["2026-12-21"]) == (1, 1, 0)
+    assert result.status is AdapterStatus.OK
+    read()
+    assert len(calls) == 2  # the next build: the whole listing is one cache entry
+
+
+def test_a_listing_longer_than_the_backstop_is_reported_and_counts_unknown(monkeypatch):
+    monkeypatch.setattr(git_host, "LIST_PAGES", 2)
+    pages = [[_issue(n, "2026-12-22T00:00:00Z", pull_request={"merged_at": "2026-12-22T00:00:00Z"})]
+             for n in range(3)]
+    result = _rest(monkeypatch, pages, [])(include_issues=False)
+    assert result.unavailable == ("r (listing stopped at 2 pages inside the window)",)
+    assert next(e for e in result.entities if e.id == "o/r#unread").state == "unreadable"
+    days = [e for e in result.entities if e.facets.get("record") == "merged-day"]
+    assert all(e.detail["fields"]["prs_merged"]["value"] is None for e in days)
+
+
+def test_a_row_that_moves_between_pages_is_counted_once(monkeypatch):
+    """A PR updated mid-read shifts down a page and is served twice."""
+    pr = _issue(9, "2026-12-22T00:00:00Z", pull_request={"merged_at": "2026-12-22T00:00:00Z"})
+    days = {e.facets["day"]: e.detail["fields"]["prs_merged"]["value"]
+            for e in _rest(monkeypatch, [[pr], [pr]], [])(include_issues=False).entities if e.facets.get("record") == "merged-day"}
+    assert days["2026-12-22"] == 1
+
+
+def test_a_merged_pr_feed_puts_no_open_pr_on_the_decision_queue():
+    prs = [{"number": 1, "title": "open", "state": "OPEN", "labels": [], "updatedAt": "u",
+            "url": "x", "mergedAt": None},
+           {"number": 2, "title": "merged", "state": "CLOSED", "labels": [], "updatedAt": "u",
+            "url": "y", "mergedAt": "2026-12-22T00:00:00Z"}]
+    result = _merges(lambda o, r: [], lambda o, r: prs)
+    assert not any(e.kind is Kind.DECISION for e in result.entities)
+    assert any(e.id == "o/r#2" for e in result.entities)
+
+
+def test_a_token_that_sees_no_pull_request_anywhere_is_unknown_not_zero():
+    """An issues-only read can list issues and silently show no PRs; every
+    repo empty is an unproven read, while one idle repo stays a count."""
+    result = git_host.fetch({"org": "o", "repos": ["a", "b"], "include_issues": False,
+                             "include_prs": True, "window_days": 1},
+                            lister=lambda o, r: [], pr_lister=lambda o, r: [], now=NOW)
+    days = [e for e in result.entities if e.facets.get("record") == "merged-day"]
+    assert all(e.detail["fields"]["prs_merged"]["value"] is None for e in days)
+    assert "no pull requests visible in any repo inside the window" in result.unavailable
+
+    merged = [{"number": 2, "title": "m", "state": "CLOSED", "labels": [], "updatedAt": "u",
+               "url": "y", "mergedAt": "2026-12-23T00:00:00Z"}]
+    result = git_host.fetch({"org": "o", "repos": ["a", "b"], "include_issues": False,
+                             "include_prs": True, "window_days": 1},
+                            lister=lambda o, r: [], pr_lister=lambda o, r: merged if r == "a" else [],
+                            now=NOW)
+    days = {e.facets["day"]: e.detail["fields"]["prs_merged"]["value"]
+            for e in result.entities if e.facets.get("record") == "merged-day"}
+    assert days["2026-12-23"] == 1
+    assert next(e for e in result.entities if e.id == "o/b#unread").state == "none-in-window"
+
+
+def test_an_unreadable_repo_is_unknown_with_its_reason_never_a_quiet_day():
+    """A repo that cannot be read must not read as 'no merges': it is its own
+    `unreadable` row with the reason, and every day's count is unknown."""
+    def denied(org, repo):
+        raise RuntimeError("HTTP 403: Forbidden")
+
+    result = git_host.fetch({"org": "o", "repos": ["r"], "include_issues": False,
+                             "include_prs": True, "window_days": 2},
+                            lister=denied, pr_lister=denied, now=NOW)
+    assert result.status is AdapterStatus.FAILED
+    assert result.unavailable == ("r pull requests (HTTP 403: Forbidden)",)
+    unread = next(e for e in result.entities if e.id == "o/r#unread")
+    assert unread.state == "unreadable"
+    assert "HTTP 403" in unread.detail["fields"]["title"]["value"]
+    days = [e for e in result.entities if e.facets.get("record") == "merged-day"]
+    assert days and all(e.detail["fields"]["prs_merged"]["value"] is None for e in days)
+    assert all(e.detail["fields"]["unread"]["value"] == "r" for e in days)
+
+
+def test_no_token_command_is_a_named_reason_not_an_empty_feed(monkeypatch):
+    monkeypatch.setattr(git_host, "_REST_CACHE", {})
+    result = git_host.fetch({"org": "o", "repos": ["r"]}, now=NOW)
+    assert result.status is AdapterStatus.FAILED
+    assert "token_command" in result.unavailable[0]
+
+
+def test_raw_exception_text_never_reaches_the_page():
+    def leaky(org, repo):
+        raise ValueError("Authorization: Bearer ghs_secret")
+
+    result = git_host.fetch({"org": "o", "repos": ["r"], "include_issues": False,
+                             "include_prs": True, "window_days": 1},
+                            lister=leaky, pr_lister=leaky, now=NOW)
+    assert result.unavailable == ("r pull requests (ValueError)",)
+    assert "ghs_secret" not in str([e.detail for e in result.entities])
+
+
+def test_the_rest_cache_drops_earlier_days_listings_and_stays_bounded(monkeypatch):
+    """A listing's key carries its daily window start, so yesterday's key is
+    never read again: without eviction each day's listings stayed in memory
+    until the serving worker hit its memory cap."""
+    monkeypatch.setattr(git_host, "_REST_CACHE", {})
+    monkeypatch.setattr(git_host, "_REST_CACHE_MAX", 3)
+    git_host._cache_put("since=2026-11-22", 100.0, ["yesterday"], now=50.0)
+    git_host._cache_put("since=2026-11-23", 1000.0, ["today"], now=200.0)
+    assert list(git_host._REST_CACHE) == ["since=2026-11-23"]  # the expired day is gone
+    for n in range(5):
+        git_host._cache_put(f"ref-{n}", 1000.0, n, now=200.0)
+    assert len(git_host._REST_CACHE) == 3
+    assert list(git_host._REST_CACHE) == ["ref-2", "ref-3", "ref-4"]  # oldest written go first
+    assert git_host._cache_get("ref-4", 300.0) == (True, 4)

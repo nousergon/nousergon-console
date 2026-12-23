@@ -8,5 +8,8 @@ actions:
   # in the deployment's own `actions:`.
   token_command: !deployment
   write_token_command: !deployment
+  # The repositories whose open pull requests labelled gate:operator are listed for the operator
+  # to merge: a deployment fact, each one covered by the read token command.
+  pr_repos: !deployment
   title: Your actions
   done_text: Done — Claude checks it deployed and looks good, then closes it.

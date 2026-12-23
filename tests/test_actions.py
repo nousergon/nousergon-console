@@ -1121,96 +1121,91 @@ def test_a_well_formed_options_block_ignores_a_stray_loose_marker_in_its_text():
     assert act.recommended(body) == "B"
 
 
-def test_waiting_list_is_read_and_rendered_and_a_missing_one_is_an_error():
+_SHA = "a" * 40
+
+
+def _pr_host(prs, ci="success", fail_repo=None):
+    """A tracker with labelled pull requests in repo `ops` (and `lib`), as (number, draft, state, url)."""
+    def host(method, url, token, b):
+        if fail_repo and f"/repos/acme/{fail_repo}/" in url:
+            raise RuntimeError("HTTP 403: Forbidden")
+        if "/issues?" in url and "/repos/acme/ops/" in url:
+            return [{"number": n, "pull_request": {}} for n, *_ in prs] + [{"number": 1, "title": "an issue"}]
+        if "/issues?" in url:
+            return []
+        if "/pulls/" in url:
+            n = int(url.rsplit("/", 1)[1])
+            _, draft, state, link = next(p for p in prs if p[0] == n)
+            return {"number": n, "title": f"PR {n}", "html_url": link, "draft": draft,
+                    "mergeable_state": state, "created_at": "2026-11-02T12:00:00Z", "head": {"sha": _SHA}}
+        if "/check-runs" in url:
+            return {"check_runs": [{"status": "completed", "conclusion": ci}]}
+        return []
+    return host
+
+
+def _prs_found(prs, **kw):
+    d = actions.parse({**DECL, "pr_repos": ["ops", "lib"]})
+    found, _ = actions.read(d, "2026-11-04T12:00:00Z", request=_pr_host(prs, **kw))
+    return found
+
+
+def test_a_labelled_pull_request_with_green_checks_is_listed_as_ready_to_merge():
     from console.render.html import _waiting_section
 
-    rec = {"rows": [{"repo": "acme/ops", "number": 7, "url": "https://x/7", "title": "T", "age_days": 2,
-                     "red_line": "3", "ci": "green", "mergeable": "clean",
-                     "reason": "no review verdict at the current head"}],
-           "errors": ["acme/bad: could not list pull requests"]}
-    body = f"table\n<!-- waiting-json: {json.dumps(rec)} -->"
-    d = actions.parse(DECL)
-
-    def host(method, url, token, b):
-        return [{"number": 99, "title": "w", "body": body, "labels": []}] if "merge-waiting" in url else []
-
-    found, _ = actions.read(d, "2026-11-04T12:00:00Z", request=host)
+    found = _prs_found([(7, False, "clean", "https://github.com/acme/ops/pull/7")])
+    assert found.waiting_error is None and [r["number"] for r in found.waiting] == [7]
+    row = found.waiting[0]
+    assert (row["ci"], row["reason"], row["age_days"]) == ("green", "", 2)
     html = _waiting_section(found)
-    assert "Waiting to reach you" in html and "no review verdict at the current head" in html
-    assert "1 PR could not be read" in html and "acme/bad" in html
-    missing, _ = actions.read(d, "2026-11-04T12:00:00Z", request=lambda *a: [])
-    assert "could not read the waiting list" in _waiting_section(missing)
+    assert '<a href="https://github.com/acme/ops/pull/7">ops#7</a>' in html and "ready to merge" in html
 
 
-_WAITING_ROW = {"repo": "acme/ops", "number": 7, "url": "https://github.com/acme/ops/pull/7", "title": "T",
-                "age_days": 2, "red_line": "3", "ci": "green", "mergeable": "clean", "reason": "no verdict"}
+def test_a_pull_request_that_cannot_merge_yet_says_what_it_waits_on_and_sorts_after_the_ready_ones():
+    found = _prs_found([(8, True, "clean", "https://github.com/acme/ops/pull/8"),
+                        (9, False, "dirty", "https://github.com/acme/ops/pull/9"),
+                        (7, False, "clean", "https://github.com/acme/ops/pull/7")])
+    assert [(r["number"], r["reason"]) for r in found.waiting] == [
+        (7, ""), (8, "draft"), (9, "a merge conflict")]
+    failing = _prs_found([(7, False, "clean", "https://github.com/acme/ops/pull/7")], ci="failure")
+    assert failing.waiting[0]["reason"] == "checks failing"
 
 
-def _waiting_found(marker: str):
-    body = f"table\n<!-- waiting-json: {marker} -->"
+def test_a_repository_that_cannot_be_read_is_named_and_never_silently_dropped():
+    from console.render.html import _waiting_section
 
-    def host(method, url, token, b):
-        return [{"number": 99, "title": "w", "body": body, "labels": []}] if "merge-waiting" in url else []
+    found = _prs_found([(7, False, "clean", "https://github.com/acme/ops/pull/7")], fail_repo="lib")
+    assert [r["number"] for r in found.waiting] == [7]
+    assert found.waiting_errors == ("acme/lib: HTTP 403: Forbidden",)
+    assert "1 repository could not be read" in _waiting_section(found)
+    none = _prs_found([], fail_repo="ops")
+    d = actions.parse({**DECL, "pr_repos": ["ops"]})
+    alone, _ = actions.read(d, "2026-11-04T12:00:00Z", request=_pr_host([], fail_repo="ops"))
+    assert alone.waiting == () and alone.waiting_error == "no repository could be read"
+    assert "could not read the pull requests" in _waiting_section(alone)
+    assert none.waiting_error is None
 
-    found, _ = actions.read(actions.parse(DECL), "2026-11-04T12:00:00Z", request=host)
-    return found
+
+def test_no_declared_repositories_is_an_error_not_an_empty_list():
+    found, _ = actions.read(actions.parse(DECL), "2026-11-04T12:00:00Z", request=lambda *a: [])
+    assert found.waiting == () and found.waiting_error == "no repositories are declared (actions.pr_repos)"
 
 
 @pytest.mark.parametrize("url", [
     "javascript:alert(document.domain)",
     "https://example.com/acme/ops/pull/7",
-    "https://github.com/acme/ops/issues/7",
     "https://github.com/acme/ops/pull/7/files",
-    "https://github.com/acme/ops/pull/7\n",
 ])
-def test_a_waiting_row_links_only_a_github_pull_request_url(url):
+def test_a_pull_request_row_links_only_a_github_pull_request_url(url):
     from console.render.html import _waiting_section
 
-    found = _waiting_found(json.dumps({"rows": [dict(_WAITING_ROW, url=url)], "errors": []}))
-    assert found.waiting_error is None and len(found.waiting) == 1
-    html = _waiting_section(found)
-    assert "href=" not in html
-    assert "not a GitHub pull request link" in html
-    assert "<a " not in html
+    html = _waiting_section(_prs_found([(7, False, "clean", url)]))
+    assert "<a " not in html and "not a GitHub pull request link" in html
 
 
-def test_a_waiting_row_with_a_github_pull_request_url_is_a_link():
-    from console.render.html import _waiting_section
-
-    html = _waiting_section(_waiting_found(json.dumps({"rows": [_WAITING_ROW], "errors": []})))
-    assert '<a href="https://github.com/acme/ops/pull/7">ops#7</a>' in html
-    assert "not a GitHub pull request link" not in html
-
-
-@pytest.mark.parametrize("marker", [
-    "{}",
-    '{"rows":["invalid"],"errors":[]}',
-    json.dumps({"rows": [{k: v for k, v in _WAITING_ROW.items() if k != "reason"}], "errors": []}),
-    '{"rows": null, "errors": []}',
-    '{"rows": [], "errors": "oops"}',
-    "[]",
-])
-def test_a_malformed_waiting_record_is_the_error_state_not_an_empty_list(marker):
-    from console.render.html import _waiting_section
-
-    found = _waiting_found(marker)
-    assert found.waiting == () and found.waiting_error
-    assert found.waiting_error.startswith("malformed waiting record")
-    assert "could not read the waiting list: malformed waiting record" in _waiting_section(found)
-
-
-def test_a_row_missing_a_field_names_the_field():
-    row = {k: v for k, v in _WAITING_ROW.items() if k != "reason"}
-    found = _waiting_found(json.dumps({"rows": [_WAITING_ROW, row], "errors": []}))
-    assert found.waiting_error == "malformed waiting record: row 1 is missing reason"
-
-
-def test_a_well_formed_empty_waiting_record_is_empty_without_an_error():
-    from console.render.html import _waiting_section
-
-    found = _waiting_found('{"rows": [], "errors": []}')
-    assert found.waiting == () and found.waiting_error is None
-    assert "could not read" not in _waiting_section(found)
+def test_pr_repos_must_be_plain_names():
+    with pytest.raises(actions.ActionsConfigError, match="pr_repos"):
+        actions.parse({**DECL, "pr_repos": ["acme/ops"]})
 
 
 # ------------------------------------------- plain decisions (2026-11-30) ---

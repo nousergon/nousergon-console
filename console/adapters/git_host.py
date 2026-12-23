@@ -698,6 +698,20 @@ def rest_listers(token_command: list[str], api_url: str, cache: str, since: str,
     return issues, pulls, notes
 
 
+#: A reason this adapter wrote itself: the REST getter's ``HTTP <code>: ...``.
+_OWN_HTTP_REASON = re.compile(r"^HTTP [0-9]{3}\b")
+
+
+def _listing_reason(exc: BaseException) -> str:
+    """Why a listing failed, in words this adapter or the token reader wrote
+    (an HTTP status, a missing token command); any other exception is named by
+    its type only, so no raw host or library text reaches a page."""
+    text = _first_line(str(exc))
+    if isinstance(exc, RefReadError) or _OWN_HTTP_REASON.match(text):
+        return text
+    return type(exc).__name__
+
+
 def _unread_prs(org: str, repo: str, reason: str) -> Entity:
     """The row a repo whose PRs could not be read shows in the merged list:
     ``unreadable`` with the reason, so its absence is never read as no merges."""
@@ -797,7 +811,7 @@ def fetch(
                 items = lister(org, repo)
                 reads += 1
             except Exception as exc:  # noqa: BLE001 - host unreachable: FAILED with the reason, not empty
-                unavailable.append(f"{repo} issues ({_describe(exc)})")
+                unavailable.append(f"{repo} issues ({_listing_reason(exc)})")
                 items = []
             for item in items:
                 entities.append(_to_entity(org, repo, item, incident_label))
@@ -813,7 +827,7 @@ def fetch(
                 prs = pr_lister(org, repo)
                 reads += 1
             except Exception as exc:  # noqa: BLE001 - never drops the issue claims already read
-                reason = _describe(exc)
+                reason = _listing_reason(exc)
                 unavailable.append(f"{repo} pull requests ({reason})")
                 unread.append(repo)
                 entities.append(_unread_prs(org, repo, reason))
@@ -830,7 +844,7 @@ def fetch(
                 workflows = workflow_lister(org, repo)
                 reads += 1
             except Exception as exc:  # noqa: BLE001 - never drops the issue/PR claims already read
-                unavailable.append(f"{repo} workflows ({_describe(exc)})")
+                unavailable.append(f"{repo} workflows ({_listing_reason(exc)})")
                 workflows = []
             for wf in workflows:
                 entity = _workflow_to_entity(repo, wf)

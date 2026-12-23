@@ -400,7 +400,7 @@ def test_an_unreadable_repo_is_unknown_with_its_reason_never_a_quiet_day():
                              "include_prs": True, "window_days": 2},
                             lister=denied, pr_lister=denied, now=NOW)
     assert result.status is AdapterStatus.FAILED
-    assert result.unavailable == ("r pull requests (RuntimeError: HTTP 403: Forbidden)",)
+    assert result.unavailable == ("r pull requests (HTTP 403: Forbidden)",)
     unread = next(e for e in result.entities if e.id == "o/r#unread")
     assert unread.state == "unreadable"
     assert "HTTP 403" in unread.detail["fields"]["title"]["value"]
@@ -414,3 +414,14 @@ def test_no_token_command_is_a_named_reason_not_an_empty_feed(monkeypatch):
     result = git_host.fetch({"org": "o", "repos": ["r"]}, now=NOW)
     assert result.status is AdapterStatus.FAILED
     assert "token_command" in result.unavailable[0]
+
+
+def test_raw_exception_text_never_reaches_the_page():
+    def leaky(org, repo):
+        raise ValueError("Authorization: Bearer ghs_secret")
+
+    result = git_host.fetch({"org": "o", "repos": ["r"], "include_issues": False,
+                             "include_prs": True, "window_days": 1},
+                            lister=leaky, pr_lister=leaky, now=NOW)
+    assert result.unavailable == ("r pull requests (ValueError)",)
+    assert "ghs_secret" not in str([e.detail for e in result.entities])

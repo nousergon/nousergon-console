@@ -10,7 +10,9 @@ from __future__ import annotations
 import datetime as dt
 import json
 import pathlib
+import urllib.error
 import urllib.parse
+from email.message import Message
 
 import pytest
 
@@ -90,7 +92,8 @@ def test_recorded_response_shapes_become_items() -> None:
 
 
 @pytest.mark.parametrize(("prefix", "answer", "reason"), [
-    (RSS_URL, OSError("connection refused"), "OSError: connection refused"),
+    (RSS_URL, OSError("connection refused"), "OSError"),
+    (RSS_URL, urllib.error.HTTPError(RSS_URL, 404, "Not Found", Message(), None), "HTTPError: status 404"),
     (RSS_URL, b"<html><body>Not Found</body>", "ParseError"),
     (RSS_URL, b"<?xml version='1.0'?><rss version='2.0'><channel><title>x</title></channel></rss>",
      "answered with no entries"),

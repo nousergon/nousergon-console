@@ -23,6 +23,7 @@ import html
 import json
 import logging
 import re
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET  # noqa: S405 -- curated feeds only, see parse_feed
@@ -330,6 +331,16 @@ def _collect_one(src: Record, fetch: Fetch, since: dt.date, until: dt.date) -> C
     raise ValueError(f"unknown source type {kind!r}")
 
 
+def failure_reason(exc: Exception) -> str:
+    """Why a source failed, in words this code chose: the exception type, the
+    HTTP status, or a ``SourceError``'s own message; never a raw exception text."""
+    if isinstance(exc, SourceError):
+        return f"SourceError: {exc}"
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"HTTPError: status {exc.code}"
+    return type(exc).__name__
+
+
 def collect_all(cfg: Record, fetch: Fetch, since: dt.date, until: dt.date) -> tuple[list[Record], list[Record]]:
     """Every live source, each fail-soft. Returns (items, per-source status).
 
@@ -346,7 +357,7 @@ def collect_all(cfg: Record, fetch: Fetch, since: dt.date, until: dt.date) -> tu
             if rows == 0:
                 raise SourceError(f"answered with no entries for {since}..{until}")
         except Exception as exc:  # noqa: BLE001 -- one dead feed never blocks the week
-            error = f"{type(exc).__name__}: {str(exc)[:160]}"
+            error = failure_reason(exc)
             _LOG.warning("reading_list collect source=%s outcome=failed error=%s", sid, error)
             status.append({"source": sid, "name": name, "ok": False, "items": 0, "error": error,
                            "lookup_errors": 0})

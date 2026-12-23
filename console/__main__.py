@@ -19,7 +19,8 @@ Commands:
 - ``console config check <path>`` — load a config file or ``config.d/``
   directory exactly as ``serve`` would and exit 1 naming every error.
 - ``console reading-list --config <list yaml>`` — build one week of a reading
-  list, dry-run (``jobs/reading_list/cli.py``).
+  list, dry-run (``jobs/reading_list/cli.py``); ``--publish`` reads and writes
+  the object store and records a ``run_check`` verdict (``publish.py``).
 
 ``--config`` takes a ``config.yaml`` file or a ``config.d/`` directory of
 fragments (``config_dir.py``).

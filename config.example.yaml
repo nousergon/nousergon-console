@@ -1555,6 +1555,24 @@ planner:
   # board:
   #   store: s3://your-bucket/dashboard/planning/board.json
   #   publish: s3://your-bucket/dashboard/planning/planner-latest.json
+  # CURRENT PLAN (`console/index/current_plan.py`): at the top of /planner and
+  # in /planner.json, the documents linked under `heading` in `index` of
+  # `repo` (under `org`), each read over REST and rendered in full on every
+  # build. Which plan is current lives in that section only: change the links
+  # there, not this block. A read that fails (no access, no file, no heading
+  # or no links) renders "plan unknown" with the reason and turns the
+  # `planner-current-plan` source FAILED. Needs `planner.org` set. Every link
+  # under the heading must name a file in `repo` or an http(s) page: an
+  # in-page anchor or a directory link also turns the source FAILED.
+  # `token_command` prints a read token for `{repo}` (contents: read), e.g.
+  # nousergon-lib's `git-credential-github-app ... token {repo}`; `ref`
+  # defaults to the default branch.
+  # current_plan:
+  #   repo: your-plans-repo
+  #   index: README.md
+  #   heading: Current plan
+  #   cache: 5m
+  #   token_command: ["git-credential-github-app", "--config", "/path/app.yaml", "--mode", "plans-read", "token", "{repo}"]
   projects:
     - id: example-project
       # Optional, for the board: epics whose OPEN sub-issues are this

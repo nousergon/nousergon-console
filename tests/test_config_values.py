@@ -231,7 +231,7 @@ def test_an_empty_repo_list_is_unset_and_never_a_window_of_quiet_days(tmp_path, 
     assert result.status is AdapterStatus.FAILED
 
 
-@pytest.mark.parametrize("value", [[], "", None])
+@pytest.mark.parametrize("value", [[], "", None, "   ", ["  "]])
 def test_a_marked_key_set_through_a_value_that_resolves_empty_is_refused(tmp_path, monkeypatch, value):
     """`write_token_command: ${cmd}` with an empty `cmd` reads as set before interpolation and as
     no command after it: judged on the value serve reads, so serve and config check refuse it."""
@@ -242,3 +242,11 @@ def test_a_marked_key_set_through_a_value_that_resolves_empty_is_refused(tmp_pat
     assert len(out) == 1 and "['x-a.cmd']: a base leaves these keys to the deployment" in out[0]
     with pytest.raises(config_dir.FragmentError, match=re.escape("['x-a.cmd']")):
         load_config(str(d))
+
+
+@pytest.mark.parametrize("raw", ["   ", [], ["  "]])
+def test_a_declared_but_blank_writer_command_is_refused_not_read_as_no_writer(raw):
+    """A blank `write_token_command` must fail the config, never parse to "no writer" (ticks then 403)."""
+    from console.index import actions
+    with pytest.raises(actions.ActionsConfigError, match="names no command"):
+        actions._command(raw, "write_token_command")

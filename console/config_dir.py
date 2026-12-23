@@ -391,8 +391,17 @@ def _fill(base: object, given: object, where: str) -> object:
 
 
 def _empty(value: object) -> bool:
-    """Helm's `required`: null, or an empty string, list or mapping, is not set."""
-    return value is None or (isinstance(value, (str, list, dict)) and not cast("object", value))
+    """Helm's `required`: null, a blank string, or a list or mapping holding
+    nothing but such values, is not set."""
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return not value.strip()
+    if isinstance(value, list):
+        return all(_empty(v) for v in cast("list[object]", value))
+    if isinstance(value, dict):
+        return all(_empty(v) for v in cast("dict[object, object]", value).values())
+    return False
 
 
 def _unset_paths(node: object, where: str) -> Iterator[str]:

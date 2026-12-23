@@ -1,0 +1,26 @@
+{
+ "ticks_read": {
+  "index_sha256": "7eddf1c3e9d696e443b24d6ad8dce2536f9b645093956f4c883a6ff6f7eceac7",
+  "markdown": "# Reading list: week of 2026-12-20\n\nFive picks from the backlog, ranked. Every pick says why. Console: https://console.example/page/reading-list\n\n1. **[Book A](https://books.example/a)**  \n   book · Evergreen pool · X  \n   _Still unread (first picked week of 2026-11-22) · for: AI engineer · topics: agents · score 0.93_  \n\n2. **[An eval benchmark #9.5](https://blog-b.example/posts/9-5/)**  \n   post · Blog B · Someone · 2026-12-15  \n   _New this week · 880 Hacker News points · for: AI engineer · topics: evals · score 0.92_  \n   About an eval benchmark.\n\n3. **[An eval benchmark #9.11](https://arxiv.org/abs/2612.90011)**  \n   paper · HF · Someone · 2026-12-08  \n   _New this week · 88 Hugging Face upvotes · for: AI engineer · topics: evals · score 0.84_  \n   About an eval benchmark.\n\n4. **[An eval benchmark #9.3](https://news2.example/9-3)**  \n   post · news2.example (via Hacker News) · Someone · 2026-12-15  \n   _New this week · 733 Hacker News points · for: AI engineer · topics: evals · score 0.83_  \n   About an eval benchmark.\n   Discussion: https://news.ycombinator.com/item?id=93\n\n5. **[An eval benchmark #9.1](https://news1.example/9-1)**  \n   post · news1.example (via Hacker News) · Someone · 2026-12-06  \n   _New this week · 710 Hacker News points · for: AI engineer · topics: evals · score 0.81_  \n   About an eval benchmark.\n   Discussion: https://news.ycombinator.com/item?id=91\n\nSources: 2 answered, 1 failed: dead (HTTPError: status 404).\n",
+  "picks": [
+   "1225d135b141",
+   "d203a850d67e",
+   "4d95198833e8",
+   "a75ca6a36ded",
+   "8ee8378b1096"
+  ],
+  "state_sha256": "3de768b9a27865d8b43a45b6ce3cc91704032f2e38ec6ff3ff3d09abe479d2b3"
+ },
+ "ticks_unknown": {
+  "index_sha256": "4b0d99da29dbb23382af95c7c1cbfae44d0b6ce6fd8b1b2a03c4b87557877e74",
+  "markdown": "# Reading list: week of 2026-12-20\n\nFive picks from the backlog, ranked. Every pick says why. Console: https://console.example/page/reading-list\n\n1. **[An eval benchmark #9.5](https://blog-b.example/posts/9-5/)**  \n   post · Blog B · Someone · 2026-12-15  \n   _New this week · 880 Hacker News points · for: AI engineer · topics: evals · score 0.92_  \n   About an eval benchmark.\n\n2. **[An eval benchmark #9.11](https://arxiv.org/abs/2612.90011)**  \n   paper · HF · Someone · 2026-12-08  \n   _New this week · 88 Hugging Face upvotes · for: AI engineer · topics: evals · score 0.84_  \n   About an eval benchmark.\n\n3. **[An eval benchmark #9.3](https://news2.example/9-3)**  \n   post · news2.example (via Hacker News) · Someone · 2026-12-15  \n   _New this week · 733 Hacker News points · for: AI engineer · topics: evals · score 0.83_  \n   About an eval benchmark.\n   Discussion: https://news.ycombinator.com/item?id=93\n\n4. **[An eval benchmark #9.1](https://news1.example/9-1)**  \n   post · news1.example (via Hacker News) · Someone · 2026-12-06  \n   _New this week · 710 Hacker News points · for: AI engineer · topics: evals · score 0.81_  \n   About an eval benchmark.\n   Discussion: https://news.ycombinator.com/item?id=91\n\n5. **[Book B](https://books.example/b)**  \n   book · Evergreen pool · Y  \n   _Build your chops (book) · for: ML researcher · topics: architecture · score 0.78_  \n\nSources: 2 answered, 1 failed: dead (HTTPError: status 404).\n",
+  "picks": [
+   "d203a850d67e",
+   "4d95198833e8",
+   "a75ca6a36ded",
+   "8ee8378b1096",
+   "335849d64a45"
+  ],
+  "state_sha256": "53cc07fc3ce7562944872209d0a0e8f33eb83cf0ed2d1b12abe4fd9fd06cb578"
+ }
+}

@@ -18,6 +18,8 @@ Commands:
   served index is a finished one built from that release (``probe.py``).
 - ``console config check <path>`` — load a config file or ``config.d/``
   directory exactly as ``serve`` would and exit 1 naming every error.
+- ``console reading-list --config <list yaml>`` — build one week of a reading
+  list, dry-run (``jobs/reading_list/cli.py``).
 
 ``--config`` takes a ``config.yaml`` file or a ``config.d/`` directory of
 fragments (``config_dir.py``).
@@ -33,6 +35,7 @@ from .config import (build_index, check_config, load_config, serve_settings, sup
                      validate_config)
 from .diagnose import doctor, render_text
 from .index.graph import Index
+from .jobs.reading_list import cli as reading_list
 from .index.namespace import check as check_namespace, unreadable as unreadable_rows
 from .render.json import dumps as wire_dumps, index_dump
 from .server.app import serve
@@ -45,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--host", default=None, help="override bind host (default from config)")
     ap.add_argument("--port", type=int, default=None, help="override port (default from config)")
     sub = ap.add_subparsers(dest="command",
-                            metavar="{serve,index,check-namespace,doctor,config,units,qualify,probe}")
+                            metavar="{serve,index,check-namespace,doctor,config,units,qualify,probe,reading-list}")
     # Sub-parser flags use SUPPRESS so a flag given before the subcommand
     # survives (the sub-parser default would otherwise overwrite it).
     serve_p = sub.add_parser("serve", help="build the index and serve it (default)")
@@ -91,8 +94,11 @@ def main(argv: list[str] | None = None) -> int:
     probe_p = sub.add_parser("probe", help="report the ready process and release as JSON, or exit 1")
     probe_p.add_argument("--config-dir", required=True, help="the release's config.d/ directory")
     probe_p.add_argument("--release-config", required=True, help="the release's host configuration")
+    reading_list.add_parser(sub)
     args = ap.parse_args(argv)
 
+    if args.command == "reading-list":
+        return reading_list.run(args)
     if args.command == "units":
         from .host_units import render  # needs the `deploy` extra (nousergon-lib)
 

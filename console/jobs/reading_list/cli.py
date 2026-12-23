@@ -1,0 +1,128 @@
+"""``nousergon-console reading-list``: build one week of a reading list, dry-run.
+
+Reads the list's config, a local ``state.json`` and the console's tick store
+(``{"marks": {id: {"done": true}}}``), collects the live sources, picks the
+week's five and prints the week's markdown. With ``--out DIR`` it writes
+``state.json``, ``index.json`` and ``week-<date>.md`` there. It writes nothing
+else: no object store, no message, no model call.
+
+Without ``--ticks`` (or with an unreadable one) what is done is unknown, so no
+past pick comes back this week.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import logging
+import pathlib
+import sys
+from typing import cast
+
+import yaml
+
+from ...render.json import dumps as wire_dumps
+from . import collect, pick, render
+from .collect import Record
+
+_LOG = logging.getLogger(__name__)
+_PACIFIC = "America/Los_Angeles"
+
+
+def load_config(path: pathlib.Path) -> Record:
+    """One list's config. ``inherit: {file, keys}`` copies top-level keys it does
+    not set from a sibling config (the watch list scores with the reading list's
+    roles and topics, edited in one place)."""
+    cfg: Record = yaml.safe_load(path.read_text())
+    inherit: Record = cfg.get("inherit") or {}
+    if inherit:
+        base: Record = yaml.safe_load((path.parent / str(inherit["file"])).read_text())
+        for k in inherit.get("keys", []):
+            if k not in cfg and k in base:
+                cfg[k] = base[k]
+    return cfg
+
+
+def load_done(path: pathlib.Path | None) -> set[str] | None:
+    """Ids ticked done, or ``None`` when that cannot be known."""
+    if path is None:
+        return None
+    try:
+        marks = cast(Record, cast(Record, json.loads(path.read_text())).get("marks") or {})
+    except (OSError, ValueError, AttributeError) as exc:
+        _LOG.warning("reading_list ticks outcome=unreadable error=%s", type(exc).__name__)
+        return None
+    return {str(k) for k, v in marks.items() if isinstance(v, dict) and cast(Record, v).get("done")}
+
+
+def build_week(cfg: Record, state: Record, week_end: dt.date, live: list[Record], status: list[Record],
+               now: dt.datetime, done: set[str] | None) -> Record:
+    """Everything after collection: mutate ``state``; return the picks, index and markdown."""
+    week = week_end.isoformat()
+    if pick.lookback_days(cfg, state) == pick.backfill_days(cfg):
+        state["backfilled_days"] = pick.backfill_days(cfg)
+    new_count = pick.merge_live(state, live, week)
+    pick.sync_evergreen(state, cfg, week)
+    pick.retire_focus(state)
+    pick.expire(state, cfg, week_end)
+    picks = pick.select(state, cfg, week, week_end, done)
+    for it in picks:
+        it["why"] = pick.why_line(it, week)
+    stamp = now.isoformat(timespec="seconds")
+    state["weeks"] = [w for w in state["weeks"] if w["week"] != week]
+    state["weeks"].append({"week": week, "picks": [p["id"] for p in picks], "published_at": stamp})
+    state["schema_version"] = render.SCHEMA_VERSION
+    return {"picks": picks, "index": render.build_index(state, cfg, week, picks, status, new_count, stamp, done),
+            "markdown": render.render_markdown(week, picks, status, cfg)}
+
+
+def run(args: argparse.Namespace) -> int:
+    from zoneinfo import ZoneInfo
+
+    now = dt.datetime.now(dt.UTC)
+    week_end = (dt.date.fromisoformat(args.week) if args.week
+                else pick.week_of(now.astimezone(ZoneInfo(_PACIFIC)).date()))
+    if week_end.weekday() != 6:
+        print(f"--week must be a Sunday, got {week_end}", file=sys.stderr)
+        return 2
+    cfg = load_config(pathlib.Path(args.config))
+    name, week = render.spec(cfg)["name"], week_end.isoformat()
+    state_path = pathlib.Path(args.state) if args.state else None
+    state: Record = (json.loads(state_path.read_text()) if state_path and state_path.exists()
+                     else {"schema_version": render.SCHEMA_VERSION, "items": {}, "weeks": []})
+    if any(w["week"] == week for w in state["weeks"]):
+        if not args.force:
+            print(f"{name}: week of {week} already published; nothing to do (--force re-picks it)")
+            return 0
+        for it in cast(Record, state["items"]).values():  # un-pick this week's picks so they compete again
+            weeks = [w for w in pick.picked_weeks(it) if w != week]
+            if len(weeks) != len(pick.picked_weeks(it)):
+                it["picked_weeks"], it["picked_week"] = weeks, (weeks[-1] if weeks else None)
+    done = load_done(pathlib.Path(args.ticks) if args.ticks else None)
+    since = week_end - dt.timedelta(days=pick.lookback_days(cfg, state))
+    live, status = collect.collect_all(cfg, collect.http_get, since, week_end)
+    out = build_week(cfg, state, week_end, live, status, now, done)
+    print(out["markdown"], end="")
+    if args.out:
+        d = pathlib.Path(args.out)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"week-{week}.md").write_text(out["markdown"])
+        for fname, obj in (("index.json", out["index"]), ("state.json", state)):
+            (d / fname).write_text(wire_dumps(obj))
+    _LOG.info("reading_list week list=%s week=%s picks=%d sources_failed=%d done_known=%s",
+              name, week, len(out["picks"]), out["index"]["summary"]["sources_failed"], done is not None)
+    if not any(s["ok"] for s in status):
+        print(f"{name}: every live source failed; this week's list is backlog and evergreen only", file=sys.stderr)
+        return 1
+    return 0
+
+
+def add_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage] -- argparse's subparser type
+    p = sub.add_parser("reading-list", help="build one week of a reading list (dry-run: writes only --out)")
+    p.add_argument("--config", default=argparse.SUPPRESS, required=True, help="the list's YAML config")
+    p.add_argument("--state", help="local state.json to start from (default: an empty backlog)")
+    p.add_argument("--ticks", help="local tick store JSON; without it, no past pick returns")
+    p.add_argument("--week", help="Sunday YYYY-MM-DD (default: this week's, Pacific)")
+    p.add_argument("--force", action="store_true", help="re-pick a week the state already holds")
+    p.add_argument("--out", help="directory to write state.json, index.json and week-<date>.md into")

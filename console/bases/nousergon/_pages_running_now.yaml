@@ -6,8 +6,6 @@ pages:
     links:
       - title: Issue ledger, live
         url: /page/issue-ledger
-      - title: Thread updates
-        url: /page/thread-updates
       - title: Box processes
         url: /page/box-processes
     sections:

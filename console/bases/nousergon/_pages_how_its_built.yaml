@@ -2,11 +2,11 @@ pages:
   fleet-red-lines:
     title: "Red lines: what waits for the operator"
     section: operating model
-    question: Which changes may agents merge on their own, which five kinds wait for the operator, how many PRs merged each day, did the commands handed to the operator work the first time, and how much of the policy library is verifiably met?
+    question: Which changes may agents merge on their own, which five kinds wait for the operator, and how many PRs merged each day?
     range: 30d
     links:
-      - title: "Back: how it runs, one night end to end"
-        url: /page/fleet-flow
+      - title: "Sweep days (Praxis metrics)"
+        url: /page/praxis-metrics
       - title: "The rule (change-control-policy, Merge permission: standing grants, the five red lines)"
         url: https://github.com/nousergon/nous-ergon-ops/blob/main/policies/change-control-policy.md
       - title: Every merged PR, read from GitHub
@@ -45,24 +45,3 @@ pages:
         fields: [day, prs_merged, unread]
         sort: -day
         limit: 31
-      - type: tiles
-        title: "Commands handed to the operator: worked on the first run (target 100%)"
-        empty: "No data yet: first-try.json has not been published"
-        tiles:
-          - {label: First-try rate, field: rate, select: {kind: signal, facets: {pane: operator-first-try, table: overall}}}
-          - {label: Worked first time, field: first_try_ok, select: {kind: signal, facets: {pane: operator-first-try, table: overall}}}
-          - {label: Missed, field: misses, select: {kind: signal, facets: {pane: operator-first-try, table: overall}}}
-          - {label: Not run yet, field: not_run, select: {kind: signal, facets: {pane: operator-first-try, table: overall}}}
-      - type: table
-        title: "Each command handed to the operator, newest first (outcome: first_try_ok, miss or not_run)"
-        empty: "No data yet: no command has been scored"
-        select: {kind: signal, facets: {pane: operator-first-try, table: ask}}
-        fields: [built_utc, id, outcome, attempts, eventually_ok, thread, family]
-        sort: -built_utc
-        limit: 50
-      - type: table
-        title: Policy-as-code, latest conformance audit (each row states whether its run was complete)
-        empty: "No data yet: the policy-conformance audit has not published ops/checks/alpha-engine-config-policy-conformance-audit/latest.json"
-        select: {kind: decision, facets: {pane: policy-assurance}}
-        fields: [reading, requirements, instances, assessments, compliant, noncompliant, unknown, excepted]
-        limit: 40

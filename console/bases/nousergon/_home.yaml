@@ -41,21 +41,11 @@ home:
       link: /page/ci-red-days
       select:
         - {facets: {pane: ci-red-days}}
-    - id: features
-      title: Features and runbooks
-      link: /page/features
-      select:
-        - {facets: {pane: features}}
     - id: reading-list
       title: Reading list
       link: /page/reading-list
       select:
         - {facets: {pane: reading-list}}
-    - id: experiments
-      title: Experiments
-      link: /page/experiments
-      select:
-        - {facets: {pane: experiments}}
     - id: ops
       title: Operations and reports
       link: /reports
@@ -63,8 +53,6 @@ home:
         - {facets: {pane: director}}
         - {facets: {pane: reports}}
         - {facets: {pane: digests}}
-        - {facets: {pane: policy-assurance}}
-        - {facets: {pane: console-review}}
         - {kind: incident}
         - {kind: decision}
     - id: pipelines
@@ -76,22 +64,6 @@ home:
         - {kind: run}
         - {kind: cycle}
         - {kind: signal}
-  notes:
-    title: Things to know
-    select: {facets: {pane: console-review, record: insight}}
-    severity_field: severity
-    link_field: page
-    sort: rank
-    limit: 8
-    stale_hours: 30
-    empty: "No list yet: the console review runs each morning at 03:50 PT"
-    fields:
-      - {field: impact, label: Why it matters}
-      - {field: fix, label: Fix}
-      - {field: your_action, label: You}
-      - {field: sweep, label: Evening sweep}
-      - {field: intake, label: Queue}
-      - {field: issue, label: Tracked on}
   groups:
     - title: Trading today
       link: /page/crucible-trading

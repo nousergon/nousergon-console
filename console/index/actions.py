@@ -128,6 +128,8 @@ class Declaration:
     title: str = "Your actions"
     done_text: str = "Done — waiting for a check that it deployed and looks good."
     api_url: str = "https://api.github.com"
+    #: The repositories whose open pull requests labelled `ASK_LABEL` are listed for the operator.
+    pr_repos: tuple[str, ...] = ()
 
     @property
     def writable(self) -> bool:
@@ -319,9 +321,8 @@ class Listing:
     archive_error: str | None = None
     #: True when some label had more open issues than `MAX_PAGES` pages hold.
     truncated: bool = False
-    #: "Waiting to reach you" (alpha-engine-config-I14642): the PRs waiting for
-    #: Brian with the one thing each waits on, published by `merge_asks.py` as
-    #: the JSON record in one tracker issue. A failed or missing read is
+    #: The open pull requests labelled `ASK_LABEL` in the declared repositories, ready ones
+    #: first, each with what it still waits on (empty when ready). A failed read is
     #: ``waiting_error``, never an empty list.
     waiting: tuple[Mapping[str, object], ...] = ()
     waiting_errors: tuple[str, ...] = ()
@@ -440,7 +441,7 @@ def parse(raw: Any) -> Declaration | None:
         raise ActionsConfigError("actions: must be a mapping")
     known = {"org", "repo", "labels", "done_label", "agent_label", "token_command",
              "write_token_command", "approval_token_command", "approval_post", "title", "done_text",
-             "api_url"}
+             "api_url", "pr_repos"}
     unknown = sorted(set(raw) - known)
     if unknown:
         raise refused(ActionsConfigError, f"actions.{{{', '.join(cast('list[str]', unknown))}}}", "unknown key(s)")
@@ -490,6 +491,12 @@ def parse(raw: Any) -> Declaration | None:
         # credential must be one the tracker tokens are not.
         raise ActionsConfigError(
             "actions.approval_token_command must differ from token_command and write_token_command")
+    pr_repos = cast("Mapping[str, object]", raw).get("pr_repos")
+    if pr_repos is not None:
+        if (not isinstance(pr_repos, list)
+                or not all(isinstance(r, str) and _NAME.match(r) for r in cast("list[object]", pr_repos))):
+            raise ActionsConfigError("actions.pr_repos must be a list of plain repository names")
+        out = replace(out, pr_repos=tuple(cast("list[str]", pr_repos)))
     for key in ("title", "done_text", "api_url"):
         if key in raw:
             if not isinstance(raw[key], str) or not raw[key].strip():
@@ -1329,7 +1336,7 @@ def read(decl: Declaration, now: str, request: Request | None = None,
     actions = tuple(sorted(seen.values(), key=lambda a: (
         not a.actionable, a.due is None, a.due or "", a.created_at or "", a.number)))
     archive, archive_error = _archive(decl, call, tok, base)
-    waiting, waiting_errors, waiting_error = _waiting(decl, call, tok, base)
+    waiting, waiting_errors, waiting_error = _waiting(decl, call, base, now)
     return (Listing(declaration=decl, actions=actions, read_at=now, read_started=started,
                     archive=archive, archive_error=archive_error, truncated=truncated,
                     waiting=waiting, waiting_errors=waiting_errors, waiting_error=waiting_error),
@@ -1337,57 +1344,67 @@ def read(decl: Declaration, now: str, request: Request | None = None,
                           claim_class=ClaimClass.OBSERVATION, fetched_at=now))
 
 
-WAITING_LABEL = "merge-waiting"
-_WAITING_RE = re.compile(r"<!-- waiting-json: (.*?) -->", re.DOTALL)
+#: The label that puts a pull request on the operator's list. The merge bot sets it when it refuses
+#: a merge as one only a person may make; anyone may set it by hand. The PR is the ask: merging or
+#: closing it takes it off, whoever does that.
+ASK_LABEL = "gate:operator"
+#: Every field a pull-request row carries.
+WAITING_FIELDS = ("repo", "number", "url", "title", "age_days", "red_line", "mergeable", "reason")
+#: What GitHub's `mergeable_state` says a labelled pull request still waits on. GitHub computes it
+#: from the branch's required checks and reviews, so the page needs no check or status permission.
+#: Only `clean` (and `has_hooks`) is ready; GitHub works mergeability out lazily, so `unknown`, a
+#: missing state or any state not named here is never ready.
+_WAITS_ON = {"clean": "", "has_hooks": "",
+             "blocked": "a required review or check",
+             "unstable": "a failing check that is not required",
+             "behind": "an update from its base branch",
+             "dirty": "a merge conflict"}
 
 
-def _waiting(decl: Declaration, call: Request, tok: str,
-             base: str) -> tuple[tuple[Mapping[str, object], ...], tuple[str, ...], str | None]:
-    """(rows, per-repo read errors, error) of the published waiting list."""
+def _pr_row(decl: Declaration, repo: str, pull: Mapping[str, object], now: datetime) -> dict[str, object]:
+    created = str(pull.get("created_at") or "")
     try:
-        q = urllib.parse.urlencode({"state": "open", "labels": WAITING_LABEL, "per_page": 5})
-        rows = cast("list[Mapping[str, object]]", call("GET", f"{base}/repos/{decl.org}/{decl.repo}/issues?{q}",
-                                                       tok, None) or [])
-        for issue in rows:
-            if "pull_request" in issue:
-                continue
-            m = _WAITING_RE.search(str(issue.get("body") or ""))
-            if m:
-                return _waiting_record(json.loads(m.group(1)))
-        return (), (), "no waiting list is published yet"
-    except Exception as exc:  # noqa: BLE001 - shown as the reason, never an empty list
-        return (), (), str(exc)[:240] or type(exc).__name__
+        age = (now - datetime.fromisoformat(created.replace("Z", "+00:00"))).days
+    except ValueError:
+        age = ""
+    mergeable = str(pull.get("mergeable_state") or "unknown")
+    reason = ("draft" if pull.get("draft") else
+              _WAITS_ON.get(mergeable, f"mergeability {mergeable}"))
+    return {"repo": f"{decl.org}/{repo}", "number": pull.get("number"), "url": str(pull.get("html_url") or ""),
+            "title": str(pull.get("title") or ""), "age_days": age,
+            "red_line": "needs you", "mergeable": mergeable, "reason": reason}
 
 
-#: Every field the "Waiting to reach you" table renders; a row missing one is
-#: malformed publisher output, not a row to show with blanks.
-WAITING_FIELDS = ("repo", "number", "url", "title", "age_days", "red_line", "ci", "mergeable", "reason")
-
-
-def _waiting_record(
-        record: object) -> tuple[tuple[Mapping[str, object], ...], tuple[str, ...], str | None]:
-    """Validate a published waiting record. Anything malformed is the error, never
-    an empty list: only a well-formed record with ``"rows": []`` reads as empty."""
-    if not isinstance(record, dict):
-        return (), (), f"malformed waiting record: expected an object, got {type(record).__name__}"
-    rec = cast("dict[str, object]", record)
-    if "rows" not in rec:
-        return (), (), "malformed waiting record: no \"rows\" list"
-    raw_rows, raw_errors = rec["rows"], rec.get("errors", [])
-    if not isinstance(raw_rows, list):
-        return (), (), "malformed waiting record: \"rows\" is not a list"
-    if not isinstance(raw_errors, list):
-        return (), (), "malformed waiting record: \"errors\" is not a list"
-    rows: list[Mapping[str, object]] = []
-    for i, r in enumerate(cast("list[object]", raw_rows)):
-        if not isinstance(r, dict):
-            return (), (), f"malformed waiting record: row {i} is not an object"
-        row = cast("dict[str, object]", r)
-        missing = [f for f in WAITING_FIELDS if f not in row]
-        if missing:
-            return (), (), f"malformed waiting record: row {i} is missing {', '.join(missing)}"
-        rows.append(row)
-    return tuple(rows), tuple(str(e) for e in cast("list[object]", raw_errors)), None
+def _waiting(decl: Declaration, call: Request, base: str,
+             now: str) -> tuple[tuple[Mapping[str, object], ...], tuple[str, ...], str | None]:
+    """(rows, per-repository read errors, error) of the open pull requests labelled `ASK_LABEL` in
+    every repository of ``pr_repos``, ready ones first. A repository that cannot be read is a
+    named error, never a silent gap; when none can be read the list is the error."""
+    if not decl.pr_repos:
+        return (), (), "no repositories are declared (actions.pr_repos)"
+    at = datetime.fromisoformat(now.replace("Z", "+00:00"))
+    rows: list[dict[str, object]] = []
+    errors: list[str] = []
+    for repo in decl.pr_repos:
+        try:
+            tok = _mint(decl.token_command, decl, repo)
+            q = urllib.parse.urlencode({"state": "open", "labels": ASK_LABEL, "per_page": MAX_ACTIONS})
+            found = cast("list[Mapping[str, object]]",
+                         call("GET", f"{base}/repos/{decl.org}/{repo}/issues?{q}", tok, None) or [])
+            if len(found) >= MAX_ACTIONS:
+                raise RuntimeError(f"{MAX_ACTIONS} or more labelled items; the list would be cut")
+            for item in found:
+                if "pull_request" not in item:
+                    continue
+                pull = cast("Mapping[str, object]", call(
+                    "GET", f"{base}/repos/{decl.org}/{repo}/pulls/{item['number']}", tok, None) or {})
+                rows.append(_pr_row(decl, repo, pull, at))
+        except Exception as exc:  # noqa: BLE001 - named per repository, never dropped
+            errors.append(f"{decl.org}/{repo}: {str(exc)[:200] or type(exc).__name__}")
+    if len(errors) == len(decl.pr_repos):
+        return (), tuple(errors), "no repository could be read"
+    rows.sort(key=lambda r: (bool(r["reason"]), str(r["repo"]), int(cast("int", r["number"]) or 0)))
+    return tuple(rows), tuple(errors), None
 
 
 def _archive(decl: Declaration, call: Request, tok: str,

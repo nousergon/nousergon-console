@@ -45,7 +45,7 @@ deploy = ["nousergon-lib[github-app]"]
 [dependency-groups]
 release = ["nousergon-lib==0.124.299"]
 # test.yml also compiles the host lock with uv.
-release-build = [{include-group = "release"}, "uv==0.12.24"]
+release-build = [{include-group = "release"}, "uv==0.13.17"]
 
 [project.scripts]
 nousergon-console = "console.__main__:main"

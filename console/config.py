@@ -53,6 +53,7 @@ from .index import actions as your_actions
 from .index import ticks as tick_lists
 from .index import planner as delivery_planner
 from .index import board as planning_board
+from .index import current_plan
 from .index import citations as citation_links
 from .index import home as declared_home
 from .index import pages as declared_pages
@@ -664,6 +665,7 @@ class Declarations:
     milestones: tuple[milestone_predicates.Milestone, ...]
     plan: delivery_planner.Plan
     board: planning_board.Declaration | None
+    current: current_plan.Declaration | None
     actions: your_actions.Declaration | None
     actions_error: your_actions.ActionsConfigError | None
     feeds: tuple[report_feeds.Feed, ...]
@@ -691,6 +693,9 @@ def parse_declarations(config: dict[str, Any]) -> Declarations:  # pyright: igno
     # The planning board's store (`planner.board`, Brian 2026-11-09): where
     # his ranks, dates and complete ticks are saved from the page.
     declared_board = planning_board.parse(config.get("planner"))
+    # The current plan's documents (`planner.current_plan`): a block naming no
+    # repository or credential fails the build by name.
+    declared_current = current_plan.parse(config.get("planner"))
     # And for Your actions (`/actions`): a block this build cannot honour is a
     # FAILED source naming the key, never a page that silently lists nothing.
     try:
@@ -728,6 +733,7 @@ def parse_declarations(config: dict[str, Any]) -> Declarations:  # pyright: igno
     declared_citations = citation_links.parse(config.get("citations"))
     return Declarations(
         milestones=declared_milestones, plan=declared_plan, board=declared_board,
+        current=declared_current,
         actions=declared_actions, actions_error=actions_error, feeds=declared_feeds,
         ticks=declared_ticks, layouts=declared_layouts, products=declared_products,
         demo=declared_demo, home=declared_front, citations=declared_citations)
@@ -899,6 +905,7 @@ PLANNER_ISSUES_SOURCE = "planner-issues"
 PLANNER_EPICS_SOURCE = "planner-epics"
 BUILT_IN_SOURCES = frozenset({
     MANIFEST_SOURCE, PLANNER_ISSUES_SOURCE, PLANNER_EPICS_SOURCE, planning_board.SOURCE_NAME,
+    current_plan.SOURCE_NAME,
     your_actions.SOURCE_NAME, triage_overlay.SOURCE_NAME, exceptions_baseline.SOURCE_NAME,
     exceptions_baseline.TREND_SOURCE_NAME, tick_lists.SOURCE_NAME})
 
@@ -1205,6 +1212,16 @@ def build_index(config: dict[str, Any]) -> Index:  # pyright: ignore[reportExpli
     for result in board_results:
         index.add_result(result, elapsed_seconds=elapsed)
     planning_board.attach(index, board_store, board_epics)
+
+    # The current plan's documents, read from the plans repository on every
+    # build (`index/current_plan.py`); anything unread is a FAILED source.
+    if declared.current is not None:
+        _enter("current_plan_read")
+    started = time.monotonic()
+    plan_docs, plan_results = current_plan.read(declared.current, now_iso())
+    for result in plan_results:
+        index.add_result(result, elapsed_seconds=time.monotonic() - started)
+    current_plan.attach(index, plan_docs)
 
     # Your actions: open issues carrying a declared label, read from the
     # tracker on every build (`index/actions.py`). Nothing is kept between

@@ -1139,7 +1139,9 @@ def _pr_host(prs, ci="success", fail_repo=None):
             return {"number": n, "title": f"PR {n}", "html_url": link, "draft": draft,
                     "mergeable_state": state, "created_at": "2026-11-02T12:00:00Z", "head": {"sha": _SHA}}
         if "/check-runs" in url:
-            return {"check_runs": [{"status": "completed", "conclusion": ci}]}
+            return {"total_count": 1, "check_runs": [{"status": "completed", "conclusion": ci}]}
+        if url.endswith("/status?per_page=100"):
+            return {"state": "pending", "statuses": []}
         return []
     return host
 
@@ -1169,6 +1171,22 @@ def test_a_pull_request_that_cannot_merge_yet_says_what_it_waits_on_and_sorts_af
         (7, ""), (8, "draft"), (9, "a merge conflict")]
     failing = _prs_found([(7, False, "clean", "https://github.com/acme/ops/pull/7")], ci="failure")
     assert failing.waiting[0]["reason"] == "checks failing"
+
+
+@pytest.mark.parametrize("state, reason", [
+    ("unknown", "mergeability unknown"), (None, "mergeability unknown"),
+    ("behind", "behind its base branch"), ("blocked", "")])
+def test_a_pull_request_whose_mergeability_is_not_known_is_never_shown_as_ready(state, reason):
+    found = _prs_found([(7, False, state, "https://github.com/acme/ops/pull/7")])
+    assert found.waiting[0]["reason"] == reason
+
+
+def test_checks_that_are_not_all_read_or_a_failing_commit_status_are_never_green():
+    assert actions._ci({"total_count": 101, "check_runs": [{"status": "completed", "conclusion": "success"}]},
+                       {"state": "success", "statuses": []}) == "unread"
+    assert actions._ci({"total_count": 1, "check_runs": [{"status": "completed", "conclusion": "success"}]},
+                       {"state": "failure", "statuses": [{"state": "failure"}]}) == "failing"
+    assert actions._ci({"total_count": 0, "check_runs": []}, None) == "unread"
 
 
 def test_a_repository_that_cannot_be_read_is_named_and_never_silently_dropped():

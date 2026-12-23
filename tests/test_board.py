@@ -646,3 +646,25 @@ def test_initial_rank_requires_bounded_integer(value: object) -> None:
     raw['projects'][0]['initial_rank'] = value
     with pytest.raises(planner.PlannerConfigError, match='initial_rank'):
         planner.parse(raw)
+
+
+def test_the_published_copy_names_the_plan_documents_but_never_carries_their_text() -> None:
+    """The snapshot reaches every reader of its bucket; plan bodies are private to the plan's repository."""
+    from console.index import current_plan
+
+    raw = _raw()
+    raw["board"]["publish"] = "s3://bucket/planner-latest.json"
+    idx = _index(FakeS3())
+    found = board.store(idx)
+    assert found is not None
+    found.declaration = board.parse(raw)  # pyright: ignore[reportAttributeAccessIssue]
+    current_plan.attach(idx, current_plan.CurrentPlan(
+        source="o/plans/README.md", url=None,
+        docs=(current_plan.Doc(title="Week", path="week.md", url="https://host.invalid/week.md",
+                               text="PRIVATE PLAN BODY"),)))
+    out: dict[str, bytes] = {}
+    board.publish(idx, "2026-11-09T16:10:00Z", putter=lambda b, k, body: out.__setitem__(k, body))
+    body = out["planner-latest.json"].decode()
+    assert "PRIVATE PLAN BODY" not in body
+    assert json.loads(body)["current_plan"]["docs"] == [
+        {"title": "Week", "path": "week.md", "url": "https://host.invalid/week.md", "unread": None}]

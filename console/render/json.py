@@ -139,7 +139,7 @@ def payload(index: Index, req: Resolved) -> dict[str, Any]:
         doc = {"schema_version": SCHEMA_VERSION, "view": "doctor",
                **as_dict(doctor(index, req.query or ""))}
     elif req.view == "planner":
-        from ..index import board, planner
+        from ..index import board, current_plan, planner
 
         projects = planner.evaluate(index)
         span = planner.axis(projects)
@@ -148,6 +148,7 @@ def payload(index: Index, req: Resolved) -> dict[str, Any]:
                "states": list(planner.SCHEDULE_STATES),
                "axis": ({"start": span[0].isoformat(), "end": span[1].isoformat()}
                         if span else None),
+               "current_plan": current_plan.as_json(current_plan.declared(index)),
                "projects": projects,
                "board": board.evaluate(index)}
     elif req.view == "reports":

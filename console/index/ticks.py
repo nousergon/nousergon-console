@@ -136,13 +136,14 @@ def _s3_put(bucket: str, key: str, body: bytes) -> None:
                              ContentType="application/json")
 
 
-def _marks(body: bytes | None, decl: Declaration) -> dict[str, dict[str, Any]]:
+def parse_marks(body: bytes | None, where: str) -> dict[str, dict[str, Any]]:  # pyright: ignore[reportExplicitAny] -- raw JSON marks
+    """A tick store's ``marks`` (no object yet is no marks); raises when it is not one."""
     if body is None:
         return {}
     doc = json.loads(body.decode("utf-8"))
     marks = doc.get("marks") if isinstance(doc, Mapping) else None
     if not isinstance(marks, Mapping):
-        raise ValueError(f"{decl.uri} has no `marks` mapping")
+        raise ValueError(f"{where} has no `marks` mapping")
     return {str(k): dict(v) for k, v in marks.items() if isinstance(v, Mapping)}
 
 
@@ -155,7 +156,7 @@ def read(decls: Mapping[str, Declaration], now: str,
     errors = []
     for name, decl in decls.items():
         try:
-            stores[name] = Store(decl, _marks(get(decl.bucket, decl.key), decl), read_at=now)
+            stores[name] = Store(decl, parse_marks(get(decl.bucket, decl.key), decl.uri), read_at=now)
         except Exception as exc:  # noqa: BLE001 - shown as a failed source
             stores[name] = Store(decl, read_at=now, error=f"{type(exc).__name__}: {str(exc)[:160]}")
             errors.append(f"{name}: {stores[name].error}")
@@ -210,7 +211,7 @@ def tick(index: Any, name: str, key: str, done: bool, actor: str | None, now: st
     decl = found.declaration
     with _store_lock(decl.bucket, decl.key):
         try:
-            marks = _marks((getter or _s3_get)(decl.bucket, decl.key), decl)
+            marks = parse_marks((getter or _s3_get)(decl.bucket, decl.key), decl.uri)
         except Exception as exc:  # noqa: BLE001 - nothing was written
             raise TickRefused(f"could not read {decl.uri}: {str(exc)[:160]}", 502) from None
         if done:

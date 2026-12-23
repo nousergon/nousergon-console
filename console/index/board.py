@@ -809,7 +809,11 @@ def publish(index: object, now: str, putter: Putter | None = None) -> None:
         from ..render.json import dumps, payload
         from ..server.router import resolve
 
+        from . import current_plan
+
         doc = payload(index, resolve("/planner", ""))  # pyright: ignore[reportArgumentType]
+        # The plan's documents stay with the plan's repository's readers; the copy names them only.
+        doc["current_plan"] = current_plan.as_json(current_plan.declared(index), text=False)
         doc["published_at"] = now
         (putter or _s3_put)(bucket, key, dumps(doc).encode("utf-8"))
         found.published_at, found.publish_error = now, None

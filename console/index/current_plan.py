@@ -196,12 +196,16 @@ def declared(index: object) -> CurrentPlan | None:
     return cast("CurrentPlan | None", getattr(index, _ATTR, None))
 
 
-def as_json(plan: CurrentPlan | None) -> dict[str, object] | None:
+def as_json(plan: CurrentPlan | None, *, text: bool = True) -> dict[str, object] | None:
     """`/planner.json`'s ``current_plan``: ``status`` is ``ok`` or ``unknown``
-    with every reason; never an empty list standing in for an unread plan."""
+    with every reason; never an empty list standing in for an unread plan.
+
+    ``text=False`` leaves out each document's body: the copy published off the
+    console reaches every reader of its bucket, and the plan documents are only
+    for readers of the plan's own repository."""
     if plan is None:
         return None
     return {"status": "unknown" if plan.reasons else "ok", "reasons": list(plan.reasons),
             "source": plan.source, "url": plan.url,
-            "docs": [{"title": d.title, "path": d.path, "url": d.url, "text": d.text,
-                      "unread": d.unread} for d in plan.docs]}
+            "docs": [{"title": d.title, "path": d.path, "url": d.url,
+                      **({"text": d.text} if text else {}), "unread": d.unread} for d in plan.docs]}

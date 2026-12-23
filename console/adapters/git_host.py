@@ -314,12 +314,16 @@ def _mint_token(token_command: list[str], org: str, repo: str) -> str:
     return token
 
 
-def _rest_getter(token_command: list[str], api_url: str,
-                 urlopen: Callable[..., object] | None, org: str, repo: str,
-                 ttl: float) -> Callable[[str], object]:
-    """One repo's REST ``get_json``: a token minted lazily from
-    ``token_command`` (a fully cached repo mints nothing) and each successful
-    response memoised for ``ttl`` seconds in `_REST_CACHE`."""
+#: The ``rel="next"`` URL of a ``Link`` response header (RFC 8288).
+_LINK_NEXT = re.compile(r'<([^>]+)>\s*;\s*rel="next"')
+
+
+def _rest_session(token_command: list[str], api_url: str,
+                  urlopen: Callable[..., object] | None, org: str,
+                  repo: str) -> Callable[[str], tuple[object, str | None]]:
+    """One repo's uncached REST call: ``url -> (body, next page URL)``, with a
+    token minted lazily from ``token_command`` on the first call. A next URL
+    off ``api_url`` is dropped, so the token is only ever sent to the host."""
     import urllib.error
     import urllib.request
 
@@ -328,12 +332,7 @@ def _rest_getter(token_command: list[str], api_url: str,
     token: list[str] = []
     token_lock = threading.Lock()
 
-    def get_json(path: str) -> object:
-        url = f"{base_url}/{path}"
-        now = time.monotonic()
-        hit = _REST_CACHE.get(url)
-        if hit is not None and hit[0] > now:
-            return cast(object, hit[1])
+    def call(url: str) -> tuple[object, str | None]:
         with token_lock:
             if not token:
                 token.append(_mint_token(token_command, org, repo))
@@ -346,8 +345,33 @@ def _rest_getter(token_command: list[str], api_url: str,
         try:
             with cast(_Response, opener(req, timeout=_REST_TIMEOUT_SECONDS)) as resp:
                 body = cast(object, json.loads(resp.read().decode("utf-8") or "null"))
+                headers = cast("Mapping[str, str] | None", getattr(resp, "headers", None))
+                link = str(headers.get("Link") or "") if headers is not None else ""
         except urllib.error.HTTPError as exc:
             raise RuntimeError(f"HTTP {exc.code}: {exc.reason}") from None
+        m = _LINK_NEXT.search(link)
+        nxt = m.group(1) if m and m.group(1).startswith(base_url + "/") else None
+        return body, nxt
+
+    return call
+
+
+def _rest_getter(token_command: list[str], api_url: str,
+                 urlopen: Callable[..., object] | None, org: str, repo: str,
+                 ttl: float) -> Callable[[str], object]:
+    """One repo's REST ``get_json``: a token minted lazily from
+    ``token_command`` (a fully cached repo mints nothing) and each successful
+    response memoised for ``ttl`` seconds in `_REST_CACHE`."""
+    base_url = str(api_url).rstrip("/")
+    call = _rest_session(token_command, api_url, urlopen, org, repo)
+
+    def get_json(path: str) -> object:
+        url = f"{base_url}/{path}"
+        now = time.monotonic()
+        hit = _REST_CACHE.get(url)
+        if hit is not None and hit[0] > now:
+            return cast(object, hit[1])
+        body = call(url)[0]
         if ttl > 0:
             _REST_CACHE[url] = (now + ttl, body)
         return body
@@ -610,29 +634,35 @@ def fetch_refs(
                          unavailable=tuple(reasons + unavailable))
 
 
-#: Listing pages read per repo (100 rows each). A backstop against a runaway
-#: read, set far above a normal window; reaching it is named in
-#: ``unavailable`` and makes the day counts unknown, never short.
-LIST_PAGES = 30
+#: Listing pages followed per repo (100 rows each, by ``Link: rel="next"``,
+#: the host's cursor; numbered pages are refused past a depth on big repos).
+#: A backstop, not a limit: measured 2026-12-23, the busiest repo had 4,370
+#: rows updated in 30 days (44 pages), so 200 pages is 4.6x that. Reaching it
+#: is named in ``unavailable`` and makes the day counts unknown, never short.
+LIST_PAGES = 200
 
 #: Days of merges the default listing covers, newest first.
 DEFAULT_WINDOW_DAYS = 30
 
 
-def _list_tracker(get_json: Callable[[str], object], org: str, repo: str,
-                  since: str) -> tuple[list[JsonObject], bool]:
-    """Every issue and PR of one repo updated since ``since``, newest first,
-    and whether `LIST_PAGES` stopped the read first. A PR merged inside the
-    window was updated at or after its merge, so stopping at the first page
-    whose oldest row predates the window never drops one."""
+def _list_tracker(call: Callable[[str], tuple[object, str | None]], first_url: str,
+                  ) -> tuple[list[JsonObject], bool]:
+    """Every row of one listing, following the next-page cursor from
+    ``first_url``, and whether `LIST_PAGES` stopped it first. A row seen on
+    an earlier page wins: rows move between pages as they are updated during
+    the read, so a number is kept once, at its newest position."""
     rows: list[JsonObject] = []
-    for page in range(1, LIST_PAGES + 1):
-        batch = _objects(get_json(f"repos/{org}/{repo}/issues?state=all&sort=updated"
-                                  f"&direction=desc&per_page=100&page={page}") or [])
-        rows.extend(batch)
-        if len(batch) < 100 or str(batch[-1].get("updated_at") or "") < since:
+    seen: set[object] = set()
+    url: str | None = first_url
+    for _ in range(LIST_PAGES):
+        if url is None:
             return rows, False
-    return rows, True
+        body, url = call(url)
+        for row in _objects(body or []):
+            if row.get("number") not in seen:
+                seen.add(row.get("number"))
+                rows.append(row)
+    return rows, url is not None
 
 
 def tracker_row(raw: Mapping[str, object]) -> dict[str, object]:
@@ -665,20 +695,33 @@ def rest_listers(token_command: list[str], api_url: str, cache: str, since: str,
 
     The two listers share the read, so a repo costs the host one paged
     listing per cache window whichever resources are enabled. ``notes`` names
-    each repo whose listing stopped at `LIST_PAGES`. A failed read is
+    each repo whose listing stopped at `LIST_PAGES`; ``since`` is passed to
+    the host, so the listing ends at the window's edge. A failed read is
     remembered for this fetch and raised to both listers: one reason, not two
     reads."""
     read: dict[str, list[dict[str, object]] | Exception] = {}
     notes: list[str] = []
+    ttl = _cache_seconds(cache)
+    base_url = str(api_url).rstrip("/")
 
     def rows(org: str, repo: str) -> list[dict[str, object]]:
         if repo not in read:
             try:
-                if not token_command:
-                    raise RefReadError("no `token_command` is configured to mint a read token")
-                get_json = _rest_getter(token_command, api_url, urlopen, org, repo,
-                                        _cache_seconds(cache))
-                raw, truncated = _list_tracker(get_json, org, repo, since)
+                first = (f"{base_url}/repos/{org}/{repo}/issues?state=all&sort=updated"
+                         f"&direction=desc&since={since}&per_page=100")
+                # The WHOLE listing is one cache entry, so a build never mixes
+                # fresh pages with cached ones.
+                now = time.monotonic()
+                hit = _REST_CACHE.get(first)
+                if hit is not None and hit[0] > now:
+                    raw, truncated = cast(tuple[list[JsonObject], bool], hit[1])
+                else:
+                    if not token_command:
+                        raise RefReadError("no `token_command` is configured to mint a read token")
+                    raw, truncated = _list_tracker(
+                        _rest_session(token_command, api_url, urlopen, org, repo), first)
+                    if ttl > 0:
+                        _REST_CACHE[first] = (now + ttl, (raw, truncated))
                 if truncated:
                     notes.append(f"{repo} (listing stopped at {LIST_PAGES} pages inside the window)")
                 read[repo] = [tracker_row(r) for r in raw]
@@ -712,20 +755,22 @@ def _listing_reason(exc: BaseException) -> str:
     return type(exc).__name__
 
 
-def _unread_prs(org: str, repo: str, reason: str) -> Entity:
-    """The row a repo whose PRs could not be read shows in the merged list:
-    ``unreadable`` with the reason, so its absence is never read as no merges."""
+def _unread_prs(org: str, repo: str, reason: str, state: str = "unreadable") -> Entity:
+    """The row a repo with no merged PR read shows in the merged list:
+    ``unreadable`` with the reason, so its absence is never read as no merges,
+    or ``none-in-window`` for a repo the host showed no pull request at all."""
     return Entity(
         kind=Kind.ARTIFACT,
         id=f"{org}/{repo}#unread",
-        state="unreadable",
+        state=state,
         provenance=Provenance(source=f"{org}/{repo}", as_of=None, evidence=None),
         facets={"repo": f"{org}/{repo}", "record": "merged-pr"},
         detail={
-            LABEL_DETAIL: f"{repo}: merged PRs not read",
+            LABEL_DETAIL: f"{repo}: no merged PRs read",
             "fields": {
                 "repo": {"value": repo, "render": "text"},
-                "title": {"value": f"not read: {reason}", "render": "text"},
+                "title": {"value": f"{'not read' if state == 'unreadable' else 'none'}: {reason}",
+                          "render": "text"},
             },
         },
     )
@@ -733,7 +778,7 @@ def _unread_prs(org: str, repo: str, reason: str) -> Entity:
 
 def _merged_days(org: str, merged: list[str], since: datetime, now: datetime,
                  unread: list[str]) -> list[Entity]:
-    """One Signal per UTC day after ``since``'s day through today: the PRs
+    """One Signal per UTC day from ``since``'s day (a midnight) through today: the PRs
     merged that day across the configured repos, or unknown (``None``) with
     the unread repos named when any repo was not fully read."""
     counts: dict[str, int] = {}
@@ -741,7 +786,7 @@ def _merged_days(org: str, merged: list[str], since: datetime, now: datetime,
         day = str(at)[:10]
         counts[day] = counts.get(day, 0) + 1
     out: list[Entity] = []
-    day = since.date() + timedelta(days=1)
+    day = since.date()
     while day <= now.date():
         iso = day.isoformat()
         known = not unread
@@ -772,12 +817,16 @@ def fetch(
     pr_lister: Lister | None = None,
     workflow_lister: Lister | None = None,
     now: datetime | None = None,
+    urlopen: Callable[..., object] | None = None,
 ) -> AdapterResult:
     org = config.get("org")
     repos: object = config.get("repos") or []
     incident_label = config.get("incident_label", "incident")
     include_issues = config.get("include_issues", True) is not False
     include_prs = bool(config.get("include_prs"))
+    # false: merged PRs only, for a merged-PR feed that must not put every open
+    # PR on the decision queue.
+    include_open_prs = config.get("include_open_prs", True) is not False
     include_workflow_runs = bool(config.get("include_workflow_runs"))
     source_name = config.get("_name", name)
     if not org or not isinstance(repos, list):
@@ -789,12 +838,15 @@ def fetch(
             unavailable=("all",) if not org else ("reason: `repos` must be a list of repository names",),
         )
     now = now or datetime.now(timezone.utc)
-    since = now - timedelta(days=float(config.get("window_days") or DEFAULT_WINDOW_DAYS))
+    # The window starts at a UTC midnight: its first day is whole, and the
+    # listing URL (which carries it) stays one cache key for the whole day.
+    since = (now - timedelta(days=float(config.get("window_days") or DEFAULT_WINDOW_DAYS))
+             ).replace(hour=0, minute=0, second=0, microsecond=0)
     notes: list[str] = []
     if lister is None or pr_lister is None:
         rest_issues, rest_prs, notes = rest_listers(
             _token_command(config), str(config.get("api_url") or "https://api.github.com"),
-            str(config.get("cache") or "15m"), since.strftime("%Y-%m-%dT%H:%M:%SZ"))
+            str(config.get("cache") or "15m"), since.strftime("%Y-%m-%dT%H:%M:%SZ"), urlopen)
         lister = lister or rest_issues
         pr_lister = pr_lister or rest_prs
     workflow_lister = workflow_lister or _gh_workflow_lister
@@ -803,9 +855,10 @@ def fetch(
     unavailable: list[str] = []
     unread: list[str] = []
     merged: list[str] = []
+    no_prs: list[str] = []
     reads = 0
-    for repo in cast(list[object], repos):
-        repo = str(repo)
+    names = [str(r) for r in cast(list[object], repos)]
+    for repo in names:
         if include_issues:
             try:
                 items = lister(org, repo)
@@ -832,7 +885,11 @@ def fetch(
                 unread.append(repo)
                 entities.append(_unread_prs(org, repo, reason))
                 prs = []
+            if not prs and repo not in unread:
+                no_prs.append(repo)
             for pr in prs:
+                if not (pr.get("mergedAt") or include_open_prs):
+                    continue
                 entity = _pr_to_entity(org, repo, pr)
                 if entity is not None:
                     entities.append(entity)
@@ -852,6 +909,20 @@ def fetch(
                     entities.append(entity)
 
     unavailable.extend(notes)
+    if include_prs and names and len(no_prs) == len(names):
+        # Fail closed on a token that reads issues but sees no pull request
+        # at all: every repo with none in the window is not a quiet month, it
+        # is an unproven read. One idle repo is ordinary and stays a count.
+        unread.extend(no_prs)
+        unavailable.append("no pull requests visible in any repo inside the window")
+        for repo in no_prs:
+            entities.append(_unread_prs(org, repo, "no pull requests visible"))
+    else:
+        # An idle repo says so on the list (not an exception), so a reader
+        # can see which repos showed no PR at all.
+        for repo in no_prs:
+            entities.append(_unread_prs(org, repo, "no pull requests in the window",
+                                        state="none-in-window"))
     if include_prs:
         entities.extend(_merged_days(str(org), merged, since, now,
                                      unread + [n.split(" ", 1)[0] for n in notes]))

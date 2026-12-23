@@ -40,22 +40,54 @@ def test_same_five_index_and_state_as_the_old_job(label: str, done: set[str] | N
     assert _digest(state) == want["state_sha256"]
 
 
-def test_unreadable_ticks_bring_no_past_pick_back(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str],
-                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+FEED = (FIXTURES / "feed_rss.xml").read_bytes()
+
+
+def _answer(url: str) -> bytes:
+    return FEED if url.endswith("/rss") else b'{"hits": []}'
+
+
+def _dead(url: str) -> bytes:
+    raise OSError("connection refused")
+
+
+def _cli(tmp_path: pathlib.Path, *extra: str) -> int:
     import yaml
 
     from console.__main__ import main
 
     cfg = {**CASE["config"], "sources": [{"id": "blog", "type": "feed", "name": "Blog", "url": "https://feeds.example/rss"}]}
     (tmp_path / "list.yaml").write_text(yaml.safe_dump(cfg))
+    return main(["reading-list", "--config", str(tmp_path / "list.yaml"), "--week", CASE["week"], *extra])
+
+
+def test_unreadable_ticks_bring_no_past_pick_back(tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str],
+                                                  monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "state.json").write_text(json.dumps(CASE["state"]))
     (tmp_path / "ticks.json").write_text("<html>not the tick store</html>")
-    feed = (FIXTURES / "feed_rss.xml").read_bytes()
-    monkeypatch.setattr(collect, "http_get", lambda url: feed if url.endswith("/rss") else b'{"hits": []}')
-    rc = main(["reading-list", "--config", str(tmp_path / "list.yaml"), "--state", str(tmp_path / "state.json"),
-               "--ticks", str(tmp_path / "ticks.json"), "--week", CASE["week"], "--out", str(tmp_path / "out")])
+    monkeypatch.setattr(collect, "http_get", _answer)
+    rc = _cli(tmp_path, "--state", str(tmp_path / "state.json"), "--ticks", str(tmp_path / "ticks.json"),
+              "--out", str(tmp_path / "out"))
     assert rc == 0
     index = json.loads((tmp_path / "out" / "index.json").read_text())
     assert index["summary"]["marked_done"] == "unknown"
     assert not [r for r in index["current"] if r["why"].startswith("Still unread")]
     assert (tmp_path / "out" / f"week-{CASE['week']}.md").read_text() in capsys.readouterr().out
+
+
+def test_a_failed_run_writes_nothing_so_the_retry_collects_again(tmp_path: pathlib.Path,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    state = out / "state.json"  # the retry loop: each run reads the state the last one wrote
+    state.write_text(json.dumps(CASE["state"]))
+    before = state.read_bytes()
+    monkeypatch.setattr(collect, "http_get", _dead)
+    assert _cli(tmp_path, "--state", str(state), "--out", str(out)) == 1
+    assert state.read_bytes() == before and sorted(p.name for p in out.iterdir()) == ["state.json"]
+
+    fetched: list[str] = []
+    monkeypatch.setattr(collect, "http_get", lambda url: fetched.append(url) or _answer(url))
+    assert _cli(tmp_path, "--state", str(state), "--out", str(out)) == 0
+    assert fetched
+    assert CASE["week"] in [w["week"] for w in json.loads(state.read_text())["weeks"]]

@@ -22,6 +22,7 @@ from typing import cast
 
 import yaml
 
+from ...index.ticks import parse_marks
 from ...render.json import dumps as wire_dumps
 from . import collect, pick, render
 from .collect import Record
@@ -49,11 +50,11 @@ def load_done(path: pathlib.Path | None) -> set[str] | None:
     if path is None:
         return None
     try:
-        marks = cast(Record, cast(Record, json.loads(path.read_text())).get("marks") or {})
-    except (OSError, ValueError, AttributeError) as exc:
+        marks = parse_marks(path.read_bytes(), str(path))
+    except (OSError, ValueError) as exc:
         _LOG.warning("reading_list ticks outcome=unreadable error=%s", type(exc).__name__)
         return None
-    return {str(k) for k, v in marks.items() if isinstance(v, dict) and cast(Record, v).get("done")}
+    return {k for k, v in marks.items() if v.get("done")}
 
 
 def build_week(cfg: Record, state: Record, week_end: dt.date, live: list[Record], status: list[Record],
@@ -89,6 +90,9 @@ def run(args: argparse.Namespace) -> int:
     cfg = load_config(pathlib.Path(args.config))
     name, week = render.spec(cfg)["name"], week_end.isoformat()
     state_path = pathlib.Path(args.state) if args.state else None
+    if state_path and not state_path.exists() and args.out:
+        print(f"--state {state_path} does not exist; a run that writes starts from the real state", file=sys.stderr)
+        return 2
     state: Record = (json.loads(state_path.read_text()) if state_path and state_path.exists()
                      else {"schema_version": render.SCHEMA_VERSION, "items": {}, "weeks": []})
     if any(w["week"] == week for w in state["weeks"]):
@@ -102,19 +106,20 @@ def run(args: argparse.Namespace) -> int:
     done = load_done(pathlib.Path(args.ticks) if args.ticks else None)
     since = week_end - dt.timedelta(days=pick.lookback_days(cfg, state))
     live, status = collect.collect_all(cfg, collect.http_get, since, week_end)
+    if not any(s["ok"] for s in status):
+        # Nothing is written: a published week would make the retry a no-op.
+        print(f"{name}: every live source failed; nothing written, rerun to retry", file=sys.stderr)
+        return 1
     out = build_week(cfg, state, week_end, live, status, now, done)
     print(out["markdown"], end="")
     if args.out:
         d = pathlib.Path(args.out)
         d.mkdir(parents=True, exist_ok=True)
         (d / f"week-{week}.md").write_text(out["markdown"])
-        for fname, obj in (("index.json", out["index"]), ("state.json", state)):
-            (d / fname).write_text(wire_dumps(obj))
+        (d / "index.json").write_text(wire_dumps(out["index"]))
+        (d / "state.json").write_text(wire_dumps(state))  # last: a failure before here leaves the week unpublished
     _LOG.info("reading_list week list=%s week=%s picks=%d sources_failed=%d done_known=%s",
               name, week, len(out["picks"]), out["index"]["summary"]["sources_failed"], done is not None)
-    if not any(s["ok"] for s in status):
-        print(f"{name}: every live source failed; this week's list is backlog and evergreen only", file=sys.stderr)
-        return 1
     return 0
 
 

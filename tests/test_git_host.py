@@ -412,6 +412,7 @@ def test_a_listing_longer_than_the_backstop_is_reported_and_counts_unknown(monke
              for n in range(3)]
     result = _rest(monkeypatch, pages, [])(include_issues=False)
     assert result.unavailable == ("r (listing stopped at 2 pages inside the window)",)
+    assert next(e for e in result.entities if e.id == "o/r#unread").state == "unreadable"
     days = [e for e in result.entities if e.facets.get("record") == "merged-day"]
     assert all(e.detail["fields"]["prs_merged"]["value"] is None for e in days)
 
@@ -491,3 +492,19 @@ def test_raw_exception_text_never_reaches_the_page():
                             lister=leaky, pr_lister=leaky, now=NOW)
     assert result.unavailable == ("r pull requests (ValueError)",)
     assert "ghs_secret" not in str([e.detail for e in result.entities])
+
+
+def test_the_rest_cache_drops_earlier_days_listings_and_stays_bounded(monkeypatch):
+    """A listing's key carries its daily window start, so yesterday's key is
+    never read again: without eviction each day's listings stayed in memory
+    until the serving worker hit its memory cap."""
+    monkeypatch.setattr(git_host, "_REST_CACHE", {})
+    monkeypatch.setattr(git_host, "_REST_CACHE_MAX", 3)
+    git_host._cache_put("since=2026-11-22", 100.0, ["yesterday"], now=50.0)
+    git_host._cache_put("since=2026-11-23", 1000.0, ["today"], now=200.0)
+    assert list(git_host._REST_CACHE) == ["since=2026-11-23"]  # the expired day is gone
+    for n in range(5):
+        git_host._cache_put(f"ref-{n}", 1000.0, n, now=200.0)
+    assert len(git_host._REST_CACHE) == 3
+    assert list(git_host._REST_CACHE) == ["ref-2", "ref-3", "ref-4"]  # oldest written go first
+    assert git_host._cache_get("ref-4", 300.0) == (True, 4)

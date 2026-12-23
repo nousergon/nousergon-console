@@ -286,6 +286,35 @@ def _cache_seconds(cache: str) -> float:
 #: reads only — an error is retried on the next build, never remembered.
 _REST_CACHE: dict[str, tuple[float, Any]] = {}
 
+#: Most entries `_REST_CACHE` holds. In use per window (2026-12-23): about 150
+#: named refs, as many dependency reads, a few epic pages and one listing per
+#: merged-PR repo (about 40), so about 350; 4096 is over 10x that. Past it
+#: the oldest-written entries go first.
+_REST_CACHE_MAX = 4096
+_REST_CACHE_LOCK = threading.Lock()
+
+
+def _cache_get(key: str, now: float) -> tuple[bool, object]:
+    """(hit, value) for a live entry of `_REST_CACHE`."""
+    with _REST_CACHE_LOCK:
+        hit = _REST_CACHE.get(key)
+    if hit is not None and hit[0] > now:
+        return True, cast(object, hit[1])
+    return False, None
+
+
+def _cache_put(key: str, expires: float, value: object, now: float) -> None:
+    """Store one entry, dropping every expired entry first and then the
+    oldest-written ones past `_REST_CACHE_MAX`. A key that changes over time
+    (a listing's daily window start) never leaves its old entries behind."""
+    with _REST_CACHE_LOCK:
+        for k in [k for k, (until, _) in _REST_CACHE.items() if until <= now]:
+            del _REST_CACHE[k]
+        _REST_CACHE.pop(key, None)  # re-inserted last: dict order is write order
+        _REST_CACHE[key] = (expires, value)
+        while len(_REST_CACHE) > _REST_CACHE_MAX:
+            del _REST_CACHE[next(iter(_REST_CACHE))]
+
 #: Bound on one host call, so one hung read cannot stall an index build.
 _REST_TIMEOUT_SECONDS = 20
 _TOKEN_TIMEOUT_SECONDS = 60
@@ -368,12 +397,12 @@ def _rest_getter(token_command: list[str], api_url: str,
     def get_json(path: str) -> object:
         url = f"{base_url}/{path}"
         now = time.monotonic()
-        hit = _REST_CACHE.get(url)
-        if hit is not None and hit[0] > now:
-            return cast(object, hit[1])
+        found, cached = _cache_get(url, now)
+        if found:
+            return cached
         body = call(url)[0]
         if ttl > 0:
-            _REST_CACHE[url] = (now + ttl, body)
+            _cache_put(url, now + ttl, body, now)
         return body
 
     return get_json
@@ -712,19 +741,21 @@ def rest_listers(token_command: list[str], api_url: str, cache: str, since: str,
                 # The WHOLE listing is one cache entry, so a build never mixes
                 # fresh pages with cached ones.
                 now = time.monotonic()
-                hit = _REST_CACHE.get(first)
-                if hit is not None and hit[0] > now:
-                    raw, truncated = cast(tuple[list[JsonObject], bool], hit[1])
+                found, cached = _cache_get(first, now)
+                if found:
+                    projected, truncated = cast(tuple[list[dict[str, object]], bool], cached)
                 else:
                     if not token_command:
                         raise RefReadError("no `token_command` is configured to mint a read token")
                     raw, truncated = _list_tracker(
                         _rest_session(token_command, api_url, urlopen, org, repo), first)
+                    # Only the fields `fetch` reads are kept, never whole rows.
+                    projected = [tracker_row(r) for r in raw]
                     if ttl > 0:
-                        _REST_CACHE[first] = (now + ttl, (raw, truncated))
+                        _cache_put(first, now + ttl, (projected, truncated), now)
                 if truncated:
                     notes.append(f"{repo} (listing stopped at {LIST_PAGES} pages inside the window)")
-                read[repo] = [tracker_row(r) for r in raw]
+                read[repo] = projected
             except Exception as exc:  # noqa: BLE001 - re-raised below, to each lister
                 read[repo] = exc
         got = read[repo]
@@ -909,6 +940,12 @@ def fetch(
                     entities.append(entity)
 
     unavailable.extend(notes)
+    for note in notes:
+        repo = note.split(" ", 1)[0]
+        if include_prs and repo not in unread:
+            # A listing cut short is not a list of merges: the repo row says so,
+            # as a failed read's does.
+            entities.append(_unread_prs(org, repo, note.split(" ", 1)[1].strip("()")))
     if include_prs and names and len(no_prs) == len(names):
         # Fail closed on a token that reads issues but sees no pull request
         # at all: every repo with none in the window is not a quiet month, it

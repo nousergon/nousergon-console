@@ -2219,6 +2219,30 @@ def _planning_board(index: Index) -> tuple[str, str]:
             f'<section class="planning-board">{archive}</section>')
 
 
+def _current_plan(index: Index) -> str:
+    """The plan documents `planner.current_plan` names, each rendered in full,
+    or "plan unknown" with every reason: never an empty plan."""
+    from ..index import current_plan
+
+    plan = current_plan.declared(index)
+    if plan is None:
+        return ""
+    source = (f'<a href="{esc(plan.url)}">{esc(plan.source)}</a>' if plan.url
+              else esc(plan.source))
+    head = f'<h2>current plan</h2><p class="report-meta">from {source}</p>'
+    reasons = "".join(f"<li>{esc(r)}</li>" for r in plan.reasons)
+    banner = (f'<p class="absent">plan unknown: the planner could not read all of it</p><ul>{reasons}</ul>'
+              if reasons else "")
+    docs: list[str] = []
+    for d in plan.docs:
+        title = f'<a href="{esc(d.url)}">{esc(d.title)}</a>' if d.url else esc(d.title)
+        body = (document_body({"format": DOCUMENT_MARKDOWN, "text": d.text}, citations.declared(index))
+                if d.text is not None else
+                f'<p class="absent">{esc(d.unread)}</p>' if d.unread else "")
+        docs.append(f"<h3>{title}</h3>{body}")
+    return f'<section class="current-plan" id="current-plan">{head}{banner}{"".join(docs)}</section>'
+
+
 def planner_page(index: Index) -> str:
     """The delivery calendar (alpha-engine-config-I12152): every declared
     project's milestones side by side on one dated axis, then each project's
@@ -2251,6 +2275,7 @@ def planner_page(index: Index) -> str:
 <h1>planner</h1>
 <p class="pane-question">{esc(planner.PLANNER_QUESTION)}</p>
 {index_freshness(index)}
+{_current_plan(index)}
 {board_html}
 <h2>calendar</h2>
 {_planner_timeline(projects)}

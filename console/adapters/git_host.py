@@ -499,6 +499,45 @@ def rest_sub_issue_reader(token_command: list[str],
     return reader
 
 
+#: Reads one file of one repository: path -> (text, its page on the host).
+#: Raises with the host's reason when the file cannot be read; an unreadable
+#: file is never returned as empty text.
+FileReader = Callable[[str], tuple[str, str | None]]
+
+
+def rest_file_reader(config: Mapping[str, object], repo: str,
+                     urlopen: Callable[..., object] | None = None) -> FileReader:
+    """A repository's files over the host's contents API, on the same minted
+    token and response cache as the issue readers (`_rest_getter`).
+
+    ``config`` carries ``org`` and ``token_command``, and optionally ``ref``
+    (default: the repository's default branch), ``cache`` and ``api_url``.
+    REST only: the box has no `gh`, and a workstation can still name
+    ``gh auth token`` as its token command."""
+    import base64
+    from urllib.parse import quote
+
+    org = str(config.get("org") or "")
+    ref = str(config.get("ref") or "")
+    get_json = _rest_getter(_token_command(config),
+                            str(config.get("api_url") or "https://api.github.com"),
+                            urlopen, org, repo, _cache_seconds(str(config.get("cache") or "15m")))
+
+    def read(path: str) -> tuple[str, str | None]:
+        query = f"?ref={quote(ref, safe='')}" if ref else ""
+        body = get_json(f"repos/{org}/{repo}/contents/{quote(path)}{query}")
+        if not isinstance(body, dict):
+            raise RuntimeError(f"{path} is a directory, not a file")
+        doc = cast(JsonObject, body)
+        if doc.get("type") != "file" or doc.get("encoding") != "base64":
+            raise RuntimeError(f"{path} is not a file the contents API returns whole "
+                               f"(type {doc.get('type')!r}, encoding {doc.get('encoding')!r})")
+        text = base64.b64decode(str(doc.get("content") or "")).decode("utf-8")
+        return text, _opt_str(doc.get("html_url"))
+
+    return read
+
+
 def _gh_sub_issue_reader(org: str, repo: str, number: int,
                          cache: str) -> list[JsonObject]:
     gh = shutil.which("gh")

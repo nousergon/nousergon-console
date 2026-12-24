@@ -6,8 +6,6 @@ pages:
     links:
       - title: Issue ledger, live
         url: /page/issue-ledger
-      - title: Running now
-        url: /page/running-now
       - title: LLM calls
         url: /page/llm-calls
     sections:

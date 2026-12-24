@@ -6,8 +6,23 @@ name: systemd units
 # the box's, Amazon Linux 2023's 252, booted in a privileged container on the runner as
 # nousergon-lib's own real-systemd job does; and the runner VM's own 255, where the reboot test
 # boots an Ubuntu rootfs under systemd-nspawn, the only real shutdown path a runner has.
+#
+# A pull request runs these only when it changes what a deploy or a start of the console rests on.
+# Every push to main runs them all, so a break these paths miss turns main red.
 on:
   pull_request:
+    paths:
+      - .github/workflows/systemd-units.yml
+      - .python-version
+      - pyproject.toml
+      - infrastructure/**
+      - console/__main__.py
+      - console/config.py
+      - console/config_dir.py
+      - console/host_units.py
+      - console/server/**
+      - tests/systemd/**
+      - tests/test_host_units.py
   push:
     branches: [main]
 

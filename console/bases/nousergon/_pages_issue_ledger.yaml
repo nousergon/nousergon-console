@@ -7,8 +7,6 @@ pages:
     links:
       - title: Your actions (the only place you act)
         url: /actions
-      - title: Running now (agents and jobs)
-        url: /page/running-now
       - title: "The thread feed: record format and every report (alpha-engine-config#13696)"
         url: https://github.com/nousergon/alpha-engine-config/issues/13696
       - title: Work ledger design (alpha-engine-config#15450,

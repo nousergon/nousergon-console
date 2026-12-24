@@ -375,3 +375,23 @@ def test_relative_local_paths_read_the_copy_beside_the_config(tmp_path, monkeypa
     config = load_config(str(d))
     assert config["adapters"][0]["config"]["database"] == str(tmp_path / "x.db")
     assert config["registry"]["path"] == str(d / "registry.d")
+
+
+@pytest.mark.parametrize("mode, says", [
+    ("read", None),
+    ("typo", "actions.token_command: mode 'typo' is not in github_app.modes"),
+    ("narrow", "actions.token_command: repositories not in github_app mode narrow: ['b']"),
+])
+def test_a_token_mode_that_does_not_cover_its_source_is_refused(tmp_path, capsys, mode, says):
+    """Each source with such a mode failed only when the console asked GitHub for a token."""
+    helper = ["/opt/app/bin/git-credential-github-app", "--config", "/opt/app/config.yaml", "--mode"]
+    tree = _tree(tmp_path, {**SRC, "_actions.yaml": {"actions": {
+        "org": "example", "repo": "a", "labels": ["ask"], "pr_repos": ["a", "b"], "token_command": [*helper, mode],
+        "write_token_command": [*helper, "narrow"]}}})
+    host = tmp_path / "host.yaml"
+    grant = {"permissions": {"issues": "read"}}
+    host.write_text(yaml.safe_dump({"github_app": {"owner": "example", "ssm_prefix": "/example/", "modes": {
+        "read": {**grant, "repositories": ["a", "b"]}, "narrow": {**grant, "repositories": ["a"]}}}}))
+    assert main(["config", "check", str(tree)]) == 0
+    assert main(["config", "check", str(tree), "--host-config", str(host)]) == (1 if says else 0)
+    assert (says or ": ok") in capsys.readouterr().out

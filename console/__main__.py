@@ -17,7 +17,9 @@ Commands:
 - ``console probe --config-dir DIR --release-config FILE`` — whether the
   served index is a finished one built from that release (``probe.py``).
 - ``console config check <path>`` — load a config file or ``config.d/``
-  directory exactly as ``serve`` would and exit 1 naming every error.
+  directory exactly as ``serve`` would and exit 1 naming every error;
+  ``--host-config FILE`` also compares its token commands with that file's
+  ``github_app`` modes.
 - ``console reading-list --config <list yaml>`` — build one week of a reading
   list, dry-run (``jobs/reading_list/cli.py``); ``--publish`` reads and writes
   the object store and records a ``run_check`` verdict (``publish.py``).
@@ -84,6 +86,7 @@ def main(argv: list[str] | None = None) -> int:
     check_p = config_sub.add_parser(
         "check", help="exit 1 unless `serve` would load this config without error")
     check_p.add_argument("path", help="a config.yaml file or a config.d/ directory")
+    check_p.add_argument("--host-config", help="the host configuration: also compare its github_app modes")
     # The three entry points nousergon_lib.host_deploy runs, named in the host
     # configuration's `deploy:` section (`render`, `qualify`, `health.report`).
     units_p = sub.add_parser("units", help="write the systemd units host_deploy installs")
@@ -115,6 +118,10 @@ def main(argv: list[str] | None = None) -> int:
         return probe(args.config_dir, args.release_config)
     if args.command == "config":
         errors = check_config(args.path)
+        if args.host_config and not errors:
+            from .host_units import token_mode_errors  # needs the `deploy` extra (nousergon-lib)
+
+            errors = token_mode_errors(load_config(args.path), Path(args.host_config))
         for error in errors:
             print(error)
         print(f"{args.path}: {len(errors)} error(s)" if errors else f"{args.path}: ok")

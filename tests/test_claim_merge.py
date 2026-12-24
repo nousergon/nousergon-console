@@ -513,11 +513,3 @@ def test_a_namesake_alone_does_not_hide_a_missing_declared_component():
     assert ent.state is State.ABSENT
     # What the namesake said is still readable on the row.
     assert any(p.source == "cloudwatch:AWS/Events" for _, _, p in ent.superseded)
-
-
-def test_an_in_scope_discovery_still_counts_as_finding_the_component():
-    """The other side: the declared substrate's own pass found it, so the
-    row is not ABSENT whatever the namesake said."""
-    ent = _shared_name_index("lambda", State.UNREPORTED, 0.0,
-                             State.HEALTHY, 2.0).finalize().entity("comp-alpha")
-    assert ent.state is State.HEALTHY

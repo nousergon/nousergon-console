@@ -47,7 +47,6 @@ home:
       select:
         - {facets: {pane: director}}
         - {facets: {pane: reports}}
-        - {facets: {pane: digests}}
         - {kind: incident}
         - {kind: decision}
     - id: pipelines

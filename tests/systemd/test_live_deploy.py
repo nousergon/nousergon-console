@@ -2,13 +2,13 @@
 this checkout from a hash lock of local wheels with real pip and running the real console.
 
 The rehearsal for rubric lines 1c, 1d and 2b: the first run is the ordinary `deploy` from a copy
-of the file; a deployer SIGKILLed before each host command it runs is completed by the next run;
+of the file; a deployer SIGKILLed before it restarts the worker is completed by the next run;
 a release that cannot serve is rolled back and published as an error, with the deploy-ok metric 0.
 The envelope and metric go to moto, not AWS. Git reads a local repository in place of the GitHub
 one the section names (`url.<local>.insteadOf`), exactly as the lib's own live tests do.
 
 Not covered: the GitHub fetch with the box App, a published release asset (the lock is read from
-the checkout, `lock_path`), real CloudWatch and S3, systemd 252, and the box. The timer-started
+the checkout, `lock_path`), real CloudWatch and S3, and the box. The timer-started
 `nousergon-console-deploy.service` runs `/usr/bin/true` through a runtime drop-in here, because its
 real run would fetch from GitHub and publish to AWS; F3 shows the timer fires after a boot.
 
@@ -188,28 +188,11 @@ def test_the_first_deploy_on_an_empty_host_is_the_ordinary_deploy_and_a_rerun_ch
     assert sh("systemctl", "show", SERVE, "--property=InvocationID", "--value") == before
 
 
-#: The host commands of one run, in order: before the activation record (fetch, venv, qualify)
-#: and inside it (links, enable, worker restart, health probe).
-COMMANDS = ("git -C", " -m venv ", "setpriv", "systemctl daemon-reload", "systemctl enable",
-            "systemctl restart", " probe ")
-
-
-@pytest.mark.parametrize("command", COMMANDS)
-def test_a_first_deploy_killed_before_any_step_is_completed_by_the_next_run(live: Host, command: str) -> None:
-    """1c: a deployer that dies at any step of a first install leaves a host the next run finishes."""
+def test_a_first_deploy_killed_before_the_worker_restart_is_completed_by_the_next_run(live: Host) -> None:
+    """1c: both consoles are installed and neither handed over. nousergon-lib's own tests kill the deployer
+    before the other commands of an activation, on a first install and on an upgrade."""
     release = live.commit()
-    live.killed_before(command)
-    assert live.deploy() == ("ok", 1.0)
-    live.assert_serves(release)
-
-
-@pytest.mark.parametrize("command", ("systemctl restart", " probe "))
-def test_an_upgrade_killed_mid_activation_is_completed_by_the_next_run(live: Host, command: str) -> None:
-    """1c: the same on an upgrade, where the record's origin is the running release."""
-    _ = live.commit()
-    assert live.deploy()[0] == "ok"
-    release = live.commit()
-    live.killed_before(command)
+    live.killed_before("systemctl restart")
     assert live.deploy() == ("ok", 1.0)
     live.assert_serves(release)
 

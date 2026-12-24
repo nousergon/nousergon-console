@@ -2,10 +2,10 @@ name: systemd units
 
 # The console's host_deploy units on real systemd: one injected-failure test per named failure of
 # the handoff from the legacy unit (tests/systemd/test_handoff.py), and the real host_deploy deploy
-# on an empty host, killed at every step (tests/systemd/test_live_deploy.py). Two systemd versions:
-# the box's, Amazon Linux 2023's 252, booted in a privileged container on the runner as
-# nousergon-lib's own real-systemd job does; and the runner VM's own 255, where the reboot test
-# boots an Ubuntu rootfs under systemd-nspawn, the only real shutdown path a runner has.
+# on an empty host (tests/systemd/test_live_deploy.py). Two systemd versions: the box's, Amazon Linux
+# 2023's 252, booted in a privileged container on the runner as nousergon-lib's own real-systemd job
+# does; and, for the handoff tests only, the runner VM's own 255, where the reboot test boots an
+# Ubuntu rootfs under systemd-nspawn, the only real shutdown path a runner has.
 #
 # A pull request runs these only when it changes what a deploy or a start of the console rests on.
 # Every push to main runs them all, so a break these paths miss turns main red.
@@ -48,6 +48,7 @@ jobs:
         with:
           python-version-file: .python-version
       - name: Build this checkout and every dependency as local wheels for the live deploy tests
+        if: matrix.host == 'amazonlinux-2023'
         # tests/systemd/test_live_deploy.py hash-locks these and host_deploy installs them with
         # `pip install --no-deps --require-hashes`, as it installs a release on the box.
         run: |
@@ -70,13 +71,14 @@ jobs:
               sh -c 'dnf --quiet --assumeyes install systemd git util-linux python3 python3.12 python3.12-pip && exec /usr/lib/systemd/systemd'
             timeout 180 sh -c 'until docker exec host systemctl list-units >/dev/null 2>&1; do sleep 1; done' \
               || { docker logs host; exit 1; }
+            # The container has no managed network link, so this unit would hold network-online.target for 120 s.
+            docker exec host systemctl mask --now systemd-networkd-wait-online.service
             on=(docker exec host env NOUSERGON_CONSOLE_WHEELS=/wheels)
             "${on[@]}" python3.12 -m venv /opt/test-venv
             python=/opt/test-venv/bin/python
           else
             python -m venv "$RUNNER_TEMP/venv"
-            on=(sudo env NOUSERGON_CONSOLE_WHEELS="$RUNNER_TEMP/wheels"
-                NOUSERGON_CONSOLE_ROOTFS=/var/lib/machines/nousergon-console-test)
+            on=(sudo env NOUSERGON_CONSOLE_ROOTFS=/var/lib/machines/nousergon-console-test)
             python="$RUNNER_TEMP/venv/bin/python"
           fi
           "${on[@]}" systemctl --version

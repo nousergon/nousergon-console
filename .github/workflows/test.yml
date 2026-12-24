@@ -90,7 +90,9 @@ jobs:
           fi
 
       - name: Test
-        run: python -m pytest tests/ -q --cov=console --cov-report=term-missing
+        env:
+          COVERAGE_CORE: sysmon  # Python's own line events: the same coverage, faster
+        run: python -m pytest tests/ -q -n auto --cov=console --cov-report=term-missing
 
       # repository-baseline-policy.md §5.1 — a badge whose value is written by
       # a human is forbidden: it renders identically to a real one and becomes

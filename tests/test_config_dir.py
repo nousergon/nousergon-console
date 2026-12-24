@@ -386,7 +386,8 @@ def test_a_token_mode_that_does_not_cover_its_source_is_refused(tmp_path, capsys
     """Each source with such a mode failed only when the console asked GitHub for a token."""
     helper = ["/opt/app/bin/git-credential-github-app", "--config", "/opt/app/config.yaml", "--mode"]
     tree = _tree(tmp_path, {**SRC, "_actions.yaml": {"actions": {
-        "org": "example", "repo": "a", "labels": ["ask"], "pr_repos": ["a", "b"], "token_command": [*helper, mode],
+        "org": "example", "repo": "a", "labels": ["ask"], "done_label": "done",
+        "agent_label": "agent", "pr_repos": ["a", "b"], "token_command": [*helper, mode],
         "write_token_command": [*helper, "narrow"]}}})
     host = tmp_path / "host.yaml"
     grant = {"permissions": {"issues": "read"}}

@@ -3,26 +3,4 @@ component_id: comp-beta
 owning_repo: example-repo
 substrate: ec2-always-on
 origin: aws:ec2:i-example
-owner: example-owner
 lifecycle: in-service
-authority_tier: unknown
-authority_tier_reason: an example row; no deployment assigns it a tier
-# The fields every component row declares (nousergon-lib component_registry
-# schema). An example has no real signals, logs or alerts, so each is
-# "unknown" with the reason, which is what the schema asks of an unknown.
-signals:
-  execution: {status: unknown, reason: an example row emits nothing}
-  cost: {status: unknown, reason: an example row emits nothing}
-  resource: {status: unknown, reason: an example row emits nothing}
-  data: {status: unknown, reason: an example row emits nothing}
-  outcome: {status: unknown, reason: an example row emits nothing}
-log_location: unknown
-log_location_reason: an example row writes no logs
-alert_channel: unknown
-alert_channel_reason: an example row raises no alerts
-severity_source: unknown
-severity_source_reason: an example row raises no alerts
-console_surface: unknown
-console_surface_reason: an example row has no console page of its own
-retention: unknown
-retention_reason: an example row keeps no data

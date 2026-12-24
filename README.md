@@ -147,7 +147,7 @@ It is not an API *beside* the UI: the resolver runs **once** and both representa
 ## When something is *not* on the surface, the surface says why
 
 ```
-$ console doctor my-nightly-job
+$ nousergon-console doctor my-nightly-job
 my-nightly-job: adapter claim — nothing reported on it; 2 sources were asked (registry, checks)
 
   [ok  ] registry row: declared by registry
@@ -208,7 +208,7 @@ The implementation stack is Python + stdlib server — decided in [docs/stack-de
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e ".[test]"
-.venv/bin/python3 -m console               # serves locally against config.example.yaml
+.venv/bin/python3 -m console --config config.example.yaml   # serves on http://127.0.0.1:5180
 ```
 
 `--config` takes one YAML file or a `config.d/` directory of fragments: `_`-prefixed files hold the non-adapter top-level keys, every other file is one adapter, read in filename order, and a key declared twice (across files or within one) is an error ([`console/config_dir.py`](console/config_dir.py)). Only non-dot `*.yaml`/`*.yml` files load, and a directory must declare at least one adapter. Adapter names must be unique. A relative local path (each adapter's `LOCAL_PATHS` or `REGISTRY_PATHS`, a registry `path`, each entry of a registry `path` list) resolves against the config's own location: the `config.d/` directory itself, or the directory holding a single `config.yaml`, never the working directory. `python3 -m console config check <file-or-dir>` loads it as `serve` would, then runs serve's own construction of every source, page and setting (`construct` in [`console/config.py`](console/config.py)) without reading any source, and exits 1 naming every error by key path, never by value. The rule is that `config check` refuses everything `serve` refuses, and may refuse more. A page id is compared as text, so `1` and `'1'` are one id, refused as a repeat. An unknown top-level key (not in `TOP_LEVEL_KEYS` in [`console/config.py`](console/config.py)), an unknown key in an adapter entry (not in `ADAPTER_KEYS`), and a file in a `config.d/` that is not loaded are each an error in `config check`. `serve` logs them as one warning and keeps running. Keys starting `x-` are the deployment's own, as in Compose, and are never flagged. `config check` also reads every declared registry row and document as its adapter reads it. A registry `path` may instead be an `s3://` URI (a folder's prefix, or one document's key), the copy its owner publishes; `config check` does not read that one, and `serve` fails its source, as it does a missing file, when it cannot be read.

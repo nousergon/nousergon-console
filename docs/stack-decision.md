@@ -21,7 +21,7 @@ The adapter contract and the seven-kind entity model are stack-independent; this
 
 - **Matches the org's Python baseline** and CI shape; no new toolchain enters the fleet for one process.
 - **Keeps the relation graph and §9.3 reachability testable in pytest** against fixtures — the property `groom-sweep-policy.md` §8.1 requires of any control loop, applied here to the index.
-- **No build step** means a clean checkout runs the console with `python -m console` and nothing else.
+- **No build step** means a clean checkout runs the console with `python -m console --config config.example.yaml` and nothing else.
 
 **Delta:** rendering is server-templated, so rich client-side interactivity is thinner than a SPA. Accepted — the surface is read-only, exception-first, and serves one operator; the interaction budget (§4.2) is ≤4 clicks to any answer, which server rendering plus URL-driven state meets without a client framework.
 

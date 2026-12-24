@@ -1,19 +1,19 @@
-name: praxis-next-metrics
+name: shipru-metrics
 kind: s3-records
 enabled: true
 produces: [signal]
 config:
   bucket: ${research_bucket}
-  prefix: ops/checks/praxis-next-metrics/
+  prefix: ops/checks/shipru-metrics/
   kind: signal
-  question: What did each model do for Praxis in Rust, how well, and at what cost?
-  key_pattern: "^ops/checks/praxis-next-metrics/latest\\.json$"
+  question: What did each model do for Shipru, how well, and at what cost?
+  key_pattern: "^ops/checks/shipru-metrics/latest\\.json$"
   records_path: rows
-  id_template: "praxis-next-metrics:{table}:{key}"
+  id_template: "shipru-metrics:{table}:{key}"
   as_of_field: generated_utc
   cadence: 5m
   facets:
-    pane: {value: praxis-next-metrics}
+    pane: {value: shipru-metrics}
     table: {path: table}
   fields:
     added: {path: added, render: count, unit: lines, baseline: none}

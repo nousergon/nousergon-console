@@ -1,0 +1,40 @@
+name: praxis-next-metrics
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/checks/praxis-next-metrics/
+  kind: signal
+  question: What did each model do for Praxis in Rust, how well, and at what cost?
+  key_pattern: "^ops/checks/praxis-next-metrics/latest\\.json$"
+  records_path: rows
+  id_template: "praxis-next-metrics:{table}:{key}"
+  as_of_field: generated_utc
+  cadence: 5m
+  facets:
+    pane: {value: praxis-next-metrics}
+    table: {path: table}
+  fields:
+    added: {path: added, render: count, unit: lines, baseline: none}
+    drafts: {path: drafts, render: count, unit: drafts, baseline: none}
+    ended: {path: ended, render: count, unit: items, baseline: none}
+    item: {path: item, render: text}
+    key: {path: key, render: text}
+    landed: {path: landed, render: count, unit: items, baseline: none}
+    minutes: {path: minutes, render: value, unit: minutes, baseline: none}
+    model: {path: model, render: text}
+    our_faults: {path: our_faults, render: count, unit: failures, baseline: none}
+    removed: {path: removed, render: count, unit: lines, baseline: none}
+    role: {path: role, render: text}
+    sessions: {path: sessions, render: count, unit: sessions, baseline: none}
+    stage: {path: stage, render: text}
+    taken: {path: taken, render: text}
+    tokens_in: {path: tokens_in, render: count, unit: tokens, baseline: none}
+    tokens_out: {path: tokens_out, render: count, unit: tokens, baseline: none}
+    unaided: {path: unaided, render: text}
+    unknown_cost: {path: unknown_cost, render: count, unit: sessions, baseline: none}
+    usd: {path: usd, render: value, unit: usd, baseline: none}
+    why: {path: why, render: text}
+    writer: {path: writer, render: text}
+    written: {path: written, render: text}

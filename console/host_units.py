@@ -33,7 +33,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import cast
 
-from nousergon_lib import host_deploy, host_release
+from nousergon_lib import github_app, host_deploy, host_release
 from nousergon_lib.yaml_strict import safe_load_unique
 
 #: The unit the console ran under before host_deploy (`infrastructure/nousergon-console.service`).
@@ -149,6 +149,41 @@ def units(config: Path) -> dict[str, str]:
             "[Install]\nWantedBy=timers.target\n"
         ),
     }
+
+
+def token_mode_errors(config: dict[str, object], host_config: Path) -> list[str]:
+    """`config check --host-config`: each token command of the loaded `config` that runs the lib's credential
+    helper with a mode that `host_config` does not declare, or whose repositories leave out one that the
+    source beside the command names. Both would otherwise fail at run time, one source at a time."""
+    modes = github_app.CredentialConfig.load(str(host_config)).modes
+    errors: list[str] = []
+
+    def walk(node: object, place: str) -> None:
+        if isinstance(node, list):
+            for number, item in enumerate(cast("list[object]", node)):
+                walk(item, f"{place}[{number}]")
+        if not isinstance(node, dict):
+            return
+        section = cast("dict[str, object]", node)
+        for key, reads in (("token_command", ("repo", "repos", "pr_repos")), ("write_token_command", ("repo",))):
+            command = section.get(key)
+            argv = [str(part) for part in cast("list[object]", command)] if isinstance(command, list) else []
+            if not any(part.endswith("git-credential-github-app") for part in argv):
+                continue
+            name = argv[argv.index("--mode") + 1] if "--mode" in argv[:-1] else ""
+            if name not in modes:
+                errors.append(f"{place}.{key}: mode {name!r} is not in github_app.modes")
+                continue
+            values = [section.get(read) for read in reads]
+            named = {str(repo) for value in values if value
+                     for repo in (cast("list[object]", value) if isinstance(value, list) else [value])}
+            if missing := sorted(named - set(modes[name].repositories)):
+                errors.append(f"{place}.{key}: repositories not in github_app mode {name}: {missing}")
+        for key, value in section.items():
+            walk(value, f"{place}.{key}" if place else key)
+
+    walk(config, "")
+    return errors
 
 
 def render(config: Path, out: Path) -> None:

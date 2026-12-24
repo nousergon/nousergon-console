@@ -29,7 +29,7 @@ config:
     role: {path: role, render: text}
     sessions: {path: sessions, render: count, unit: sessions, baseline: none}
     stage: {path: stage, render: text}
-    taken: {path: taken, render: datetime}
+    taken: {path: taken, render: text}
     tokens_in: {path: tokens_in, render: count, unit: tokens, baseline: none}
     tokens_out: {path: tokens_out, render: count, unit: tokens, baseline: none}
     unaided: {path: unaided, render: text}
@@ -37,3 +37,4 @@ config:
     usd: {path: usd, render: value, unit: usd, baseline: none}
     why: {path: why, render: text}
     writer: {path: writer, render: text}
+    written: {path: written, render: text}

@@ -9,6 +9,11 @@ pages:
       - title: LLM calls
         url: /page/llm-calls
     sections:
+      - type: tiles
+        title: Are these numbers current? (the chip is freshness; stale = nothing new has been written on time, so the tables below are old)
+        empty: "Unknown: ops/checks/praxis-next-metrics/latest.json has not been written"
+        tiles:
+          - {label: Written, field: written, select: {kind: signal, facets: {pane: praxis-next-metrics, table: feed}}}
       - type: table
         plain: true
         title: What each model did, as a writer and as a reviewer
@@ -20,7 +25,7 @@ pages:
           - {field: sessions, label: Sessions}
           - {field: ended, label: Issues that ended with its draft}
           - {field: landed, label: Of those landed}
-          - {field: minutes, label: Minutes}
+          - {field: minutes, label: Minutes its sessions ran}
           - {field: tokens_in, label: Tokens in}
           - {field: tokens_out, label: Tokens out}
           - {field: usd, label: Known cost ($)}
@@ -42,7 +47,7 @@ pages:
           - {field: unaided, label: Landed unaided}
           - {field: added, label: Lines added}
           - {field: removed, label: Lines removed}
-          - {field: minutes, label: Minutes}
+          - {field: minutes, label: Minutes in all stages}
           - {field: usd, label: Known cost ($)}
           - {field: unknown_cost, label: Sessions of unknown cost}
           - {field: our_faults, label: Failures of Praxis itself}

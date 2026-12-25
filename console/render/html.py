@@ -3919,6 +3919,15 @@ def with_demo_nav(page: str, demo: "Demo") -> str:
     return page.replace("<body>", "<body>" + nav, 1)
 
 
+def with_notice(page: str, notice: str | None) -> str:
+    """Put the view's declared notice (`index/notices.py`) first in its body,
+    so a page whose source has stopped says so before any figure. Applied at
+    the server with the site menu, which then sits above it."""
+    if not notice:
+        return page
+    return page.replace("<body>", f'<body><p class="view-notice" role="note">{esc(notice)}</p>', 1)
+
+
 #: The cost dashboard: every `pane: cost` row (spend, CI minutes, Claude
 #: plan). In the menu because Brian checks it daily and could not find it
 #: without typing the URL (2026-11-04).

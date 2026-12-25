@@ -58,6 +58,7 @@ a[class*="state-"], .list-summary span[class*="state-"] { display: inline-block;
 [class*="state-"]:not(tr):not(a):not(summary):not(span) { border-left: .3rem solid var(--row-state, var(--off)); padding-left: .5rem; }
 summary[class*="state-"] { border-left: .3rem solid var(--row-state, var(--off)); padding-left: .5rem; }
 .absent { border-left: .2rem dashed var(--off); padding-left: .5rem; color: var(--muted); }
+.view-notice { max-width: 100ch; margin: .5rem 0 1rem; padding: .5rem .75rem; border-left: .3rem solid var(--warn); background: var(--warn-bg); color: var(--text); font-weight: 600; }
 /* The page uses the window's width, so a wide table grows with it (Brian
    2026-11-04: "even though I expand the window the table doesn't expand").
    Running text keeps a readable measure on its own instead. */

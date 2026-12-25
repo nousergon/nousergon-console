@@ -1794,6 +1794,15 @@ pages:
       - type: report
         feed: daily
 
+# ── Notices (one sentence at the top of a view) ────────────────────────────
+# For a view whose source has stopped, or will stop on a known date: the
+# sentence is shown first in the view's HTML and as `notice` in its JSON, so a
+# frozen view is never read as current. Keys are URL paths (`/`, `/actions`,
+# `/page/<id>`). A `/page/<id>` key naming no declared page, or a blank
+# sentence, FAILS THE BUILD naming the key.
+notices:
+  /page/reliability: This page stops updating on 1 January, when its source is archived.
+
 # ── Demo mode (`/demo/...`) ────────────────────────────────────────────────
 # The same declared pages, shown to an audience with what is private left out
 # (console/demo.py). OFF unless `enabled: true`: every /demo URL is then a 404.

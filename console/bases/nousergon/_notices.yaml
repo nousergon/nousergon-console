@@ -1,0 +1,45 @@
+# One sentence at the top of each view whose source stops or has stopped
+# (console/index/notices.py), so a frozen view is never read as current.
+#
+# Stops on 1 January 2027: the views below read records that the
+# alpha-engine-config and nous-ergon-ops repositories produce (the incident
+# export and the asks issues), and both repositories are archived that day.
+# This console is retired on 7 January. "Replacement" names a new console page
+# only where that page shows the same thing.
+notices:
+  /: >-
+    Part of this page stops updating on 1 January, when its source is archived:
+    the incident tiles and the Incidents area, the Data area's artifact rows, the
+    Pipelines rows written by those repositories' workflows, and the all-providers
+    spend tile. Its replacement: Home on the new console.
+  /actions: >-
+    This page stops updating on 1 January, when its source is archived.
+    Its replacement: Home on the new console.
+  /page/incidents: >-
+    This page stops updating on 1 January, when its source is archived. Its replacement: none.
+  /page/retros: >-
+    This page stops updating on 1 January, when its source is archived. Its replacement: none.
+  /page/fleet-reliability: >-
+    This page stops updating on 1 January, when its source is archived. Its replacement: none.
+  /page/performance: >-
+    Part of this page stops updating on 1 January, when its source is archived:
+    the SEV1 incident marks on the chart. Its replacement: none.
+  /page/issue-ledger: >-
+    Part of this page stops updating on 1 January, when its source is archived:
+    the issues in alpha-engine-config and nous-ergon-ops, about seven in ten of its rows,
+    and the request queue, which is built from comments in the archived repository.
+    The rest stops when the server moves to its new disk, about 1 January.
+    Its replacement: Praxis on the new console.
+  /page/costs: >-
+    This page stops updating when the server moves to its new disk, about 1 January;
+    already its non-AWS provider lines go out of date within days of 1 January, and
+    the monthly review for January does not arrive. Its replacement: Costs on the new console.
+  /page/box-processes: >-
+    This page stops updating when the server moves to its new disk, about 1 January.
+    Its replacement: Platform on the new console.
+  /page/claude-usage: >-
+    This page stops updating when the server moves to its new disk, about 1 January.
+    Its replacement: Costs on the new console.
+  /page/llm-calls: >-
+    This page is no longer updated: the job that wrote it was retired on 22 December,
+    when the router moved to system-ops.

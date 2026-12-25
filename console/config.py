@@ -56,6 +56,7 @@ from .index import board as planning_board
 from .index import current_plan
 from .index import citations as citation_links
 from .index import home as declared_home
+from .index import notices as view_notices
 from .index import pages as declared_pages
 from .index import products as products_config
 from .index import reports as report_feeds
@@ -96,7 +97,7 @@ TOP_LEVEL_KEYS: dict[str, type | None] = {
     "console": dict, "presets": list, "bases": list, "adapters": list, "registry": dict,
     "registries": list, "registry_manifest": None, "sql_credentials": None,
     "actions": None, "citations": None, "demo": None, "exceptions_baseline": None,
-    "home": None, "milestones": None, "pages": None, "planner": None,
+    "home": None, "milestones": None, "notices": None, "pages": None, "planner": None,
     "products": None, "reports": None, "ticks": None, "triage": None, "values": dict,
 }
 
@@ -676,6 +677,7 @@ class Declarations:
     demo: demo_mode.Demo
     home: declared_home.Home
     citations: citation_links.Citations | None
+    notices: dict[str, str]
 
 
 def parse_declarations(config: dict[str, Any]) -> Declarations:  # pyright: ignore[reportExplicitAny] - raw YAML
@@ -732,12 +734,17 @@ def parse_declarations(config: dict[str, Any]) -> Declarations:  # pyright: igno
     # And for citation links: a `citations:` block the renderer could not use
     # fails the build by name, never links nothing (or the wrong thing).
     declared_citations = citation_links.parse(config.get("citations"))
+    # And for notices (`notices:`, one sentence at the top of a view): a key
+    # naming an undeclared page fails by name, never shows nowhere.
+    declared_notices = view_notices.parse(
+        config.get("notices"), page_ids={p.id for p in declared_layouts})
     return Declarations(
         milestones=declared_milestones, plan=declared_plan, board=declared_board,
         current=declared_current,
         actions=declared_actions, actions_error=actions_error, feeds=declared_feeds,
         ticks=declared_ticks, layouts=declared_layouts, products=declared_products,
-        demo=declared_demo, home=declared_front, citations=declared_citations)
+        demo=declared_demo, home=declared_front, citations=declared_citations,
+        notices=declared_notices)
 
 
 def check_config(path: str) -> list[str]:
@@ -1312,6 +1319,7 @@ def build_index(config: dict[str, Any]) -> Index:  # pyright: ignore[reportExpli
     demo_mode.attach(index, declared_demo)
     declared_home.attach(index, declared_front)
     citation_links.attach(index, declared_citations)
+    view_notices.attach(index, declared.notices)
     # ONE OBSERVATION PER BUILD (§4.4, alpha-engine-config-I9083). `evaluate`
     # is per QUERY and a page refresh is not an observation, so the clause
     # journal — the durable record of every clause's status, and the only

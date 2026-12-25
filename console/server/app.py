@@ -23,7 +23,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 from .. import demo as demo_mode
 from ..config import listen_family
-from ..index import pages, planner, reports
+from ..index import notices, pages, planner, reports
 from ..index.graph import Index
 from ..render import html as render_html
 from ..render import json as render_json
@@ -163,9 +163,13 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             self._fail(404, as_json, f"No registry {req.registry_name}.")
             return
 
+        notice = notices.for_path(index, path)
         if as_json:
             try:
-                body = render_json.dumps(render_json.payload(index, req))
+                doc = render_json.payload(index, req)
+                if notice:
+                    doc["notice"] = notice
+                body = render_json.dumps(doc)
             except (TypeError, ValueError) as exc:
                 # A value the wire cannot spell is a defect in the source or
                 # the serializer — answered as a 500 IN JSON so the reader
@@ -182,7 +186,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                 return
             self._send(200, body, "application/json; charset=utf-8")
             return
-        self._send(200, _html(index, req), "text/html; charset=utf-8")
+        self._send(200, _html(index, req, notice), "text/html; charset=utf-8")
 
     def do_POST(self) -> None:  # noqa: N802 (stdlib naming)
         """The console's writes: tick or untick an action, or approve a
@@ -467,7 +471,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         pass
 
 
-def _html(index: Index, req: "Resolved") -> str:
+def _html(index: Index, req: "Resolved", notice: str | None = None) -> str:
     """The HTML rendering of an already-resolved request.
 
     Mirrors `render_json.payload` exactly — same views, same order, no view in
@@ -476,7 +480,7 @@ def _html(index: Index, req: "Resolved") -> str:
     because it enumerates routes rather than listing them by hand.
     """
     return render_html.with_scrolling_tables(
-        render_html.with_site_nav(_page(index, req)))
+        render_html.with_site_nav(render_html.with_notice(_page(index, req), notice)))
 
 
 def _page(index: Index, req: "Resolved") -> str:

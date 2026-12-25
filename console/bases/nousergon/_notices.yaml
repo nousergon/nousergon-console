@@ -28,11 +28,18 @@ notices:
     Part of this page stops updating on 1 January, when its source is archived:
     the issues in alpha-engine-config and nous-ergon-ops, about seven in ten of its rows,
     and the request queue, which is built from comments in the archived repository.
-    Its replacement: none.
+    The rest stops when the server moves to its new disk, about 1 January.
+    Its replacement: Praxis on the new console.
   /page/costs: >-
-    Part of this page stops updating on 1 January, when its source is archived:
-    the non-AWS provider lines go out of date within days, and the monthly review
-    for January does not arrive. Its replacement: Costs on the new console.
+    This page stops updating when the server moves to its new disk, about 1 January;
+    already its non-AWS provider lines go out of date within days of 1 January, and
+    the monthly review for January does not arrive. Its replacement: Costs on the new console.
+  /page/box-processes: >-
+    This page stops updating when the server moves to its new disk, about 1 January.
+    Its replacement: Platform on the new console.
+  /page/claude-usage: >-
+    This page stops updating when the server moves to its new disk, about 1 January.
+    Its replacement: Costs on the new console.
   /page/llm-calls: >-
     This page is no longer updated: the job that wrote it was retired on 22 December,
     when the router moved to system-ops.

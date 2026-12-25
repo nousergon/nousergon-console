@@ -40,7 +40,20 @@ def test_a_page_listed_as_stopping_renders_its_notice() -> None:
         assert f'<p class="view-notice" role="note">{STOPS}</p>' in html
         assert html.index("view-notice") < html.index("<h1>Incidents</h1>")
         assert json.loads(_get(base + "/page/incidents.json"))["notice"] == STOPS
+        # Every spelling the router resolves to the same view carries its notice.
+        assert "view-notice" in _get(base + "/page/incidents/")
+        assert "view-notice" in _get(base + "//page//incidents")
+        assert json.loads(_get(base + "/page/incidents/.json"))["notice"] == STOPS
         assert "view-notice" not in _get(base + "/dashboards")
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_a_notice_key_that_would_show_nowhere_fails_the_build() -> None:
+    for key in ("/action", "/actions/", "/page/missing"):
+        try:
+            notices.parse({key: STOPS}, {"incidents"})
+        except notices.NoticesConfigError:
+            continue
+        raise AssertionError(f"{key} was accepted")

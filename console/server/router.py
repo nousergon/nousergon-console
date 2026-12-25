@@ -105,6 +105,17 @@ DAYS_PARAM = "days"
 ALL_DAYS = "all"
 
 
+def segments_of(path: str) -> list[str]:
+    """The path's segments as routing reads them: empty ones dropped, so
+    `/actions/`, `//actions` and `/actions` are one view."""
+    return [s for s in path.split("/") if s != ""]
+
+
+def canonical(path: str) -> str:
+    """The one spelling of the view ``path`` resolves to (see `segments_of`)."""
+    return "/" + "/".join(segments_of(path))
+
+
 def resolve(path: str, query_string: str = "") -> Resolved:
     """Resolve a URL path + query string to a Resolved request.
 
@@ -112,7 +123,7 @@ def resolve(path: str, query_string: str = "") -> Resolved:
     is exactly the round-trip property §3.2 requires — a cold load with this
     URL reconstructs the view with nothing else.
     """
-    segments = [s for s in path.split("/") if s != ""]
+    segments = segments_of(path)
     params = dict(parse_qsl(query_string, keep_blank_values=True))
 
     if not segments:

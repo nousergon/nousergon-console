@@ -1,31 +1,25 @@
 name: cost-claude-plan
 kind: s3-records
 enabled: true
-produces: [run]
+produces: [signal]
 config:
   bucket: ${research_bucket}
-  prefix: claude_code_usage/plan/
-  kind: run
+  prefix: ops/checks/claude-plan/
+  kind: signal
   question: How much of this week's Claude Max quota is used?
-  key_pattern: "claude_code_usage/plan/latest\\.json$"
-  records_path: rows
-  id_template: "cost-claude:{meter}"
-  as_of_field: generated_at
-  state_field: state
-  state_map:
-    on_pace: HEALTHY
-    over_pace: DEGRADED
-    limit_reached: FAILED
-    unmeasured: UNREPORTED
+  key_pattern: "^ops/checks/claude-plan/current\\.json$"
+  id_template: "cost-claude:claude-plan"
+  as_of_field: meter.observed_at
+  cadence: 30m
+  # No state field: the meter writes nothing when it cannot read, so its state is its age alone, fresh until its
+  # observed_at passes the cadence and stale after; a record with no stamp reads no-freshness-stamp.
   facets:
     pane: {value: cost}
     meter: {value: claude-plan}
   fields:
-    plan_state: {path: state, render: text}
-    plan_usd: {path: plan_usd, render: value, unit: usd, baseline: none}
-    weekly_pct: {path: weekly_pct, render: value, unit: pct, baseline: none}
-    projected_pct: {path: projected_pct, render: value, unit: pct, baseline: none}
-    session_pct: {path: session_pct, render: value, unit: pct, baseline: none}
-    weekly_resets_at: {path: weekly_resets_at, render: text}
-    error: {path: error, render: text}
-    publisher: {path: publisher, render: text}
+    weekly_pct: {path: weekly.used_percent, render: value, unit: pct, baseline: none}
+    weekly_resets_at: {path: weekly.resets_at, render: text}
+    meter_source: {path: meter.source, render: text}
+    reason: {path: reason, render: text}
+    meter_stale: {path: meter.stale, render: text}
+    meter_confidence: {path: meter.confidence, render: text}

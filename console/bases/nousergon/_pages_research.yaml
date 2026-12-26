@@ -4,8 +4,6 @@ pages:
     title: News
     question: What news did today's digest carry for the portfolio, markets and tech, and did it arrive on time?
     links:
-      - title: Think Tank ratings
-        url: /page/think-tank
       - title: Data collection (the digest is collector unit D36)
         url: /run?pane=data-collector
       - title: Source (data/news_digest_daily/latest.json)
@@ -43,42 +41,3 @@ pages:
         fields: [headline, source, published, article, excerpt]
         sort: -published
         limit: 50
-  think-tank:
-    product: crucible
-    title: Think Tank
-    question: How does the Think Tank rate its coverage today, which tickers does it pick, and where does it stand in Crucible's Research slot?
-    links:
-      - title: News
-        url: /page/news
-      - title: Crucible v2 champions and arena (the Research slot)
-        url: /run?pane=crucible-v2
-      - title: Ratings source (thinktank/ratings/latest.json)
-        url: https://us-east-1.console.aws.amazon.com/s3/object/${research_bucket}?region=us-east-1&prefix=thinktank/ratings/latest.json
-      - title: Selection source (thinktank/challenger_selection/latest.json)
-        url: https://us-east-1.console.aws.amazon.com/s3/object/${research_bucket}?region=us-east-1&prefix=thinktank/challenger_selection/latest.json
-    sections:
-      - type: tiles
-        title: Latest ratings (the chip is freshness; stale = the daily 14:30 UTC run did not rewrite them within a day)
-        empty: "No ratings are readable at thinktank/ratings/latest.json"
-        tiles:
-          - {label: Trading day rated, field: trading_day, select: {facets: {research: thinktank-ratings}}}
-          - {label: Updated, field: updated_at, select: {facets: {research: thinktank-ratings}}}
-          - {label: Tickers rated, field: tickers_rated, select: {facets: {research: thinktank-ratings}}}
-      - type: text
-        title: Standing in Crucible's Research slot
-        body: >-
-          The Think Tank's ratings and proposed selections are shown here; it has no Crucible Research standing until language-model arms join in phase 5, while competing arms appear in the [Crucible v2 pane](/run?pane=crucible-v2).
-      - type: table
-        title: Today's selection (the tickers it would hand the Research slot, highest rating first)
-        empty: "No selection is readable at thinktank/challenger_selection/latest.json"
-        select: {kind: signal, facets: {research: thinktank-selection}}
-        fields: [ticker, rating, stance, conviction, attractiveness_rank, thesis_version, trading_day, coverage_complete, uncovered_tickers]
-        sort: -rating
-        limit: 50
-      - type: table
-        title: Every rating (highest first; the rationale is the Think Tank's own words)
-        empty: "No ratings are readable at thinktank/ratings/latest.json"
-        select: {kind: signal, facets: {research: thinktank-rating}}
-        fields: [ticker, sector, rating, stance, conviction, rating_minus_attractiveness, thesis_version, thesis_trading_day, update_reason, rating_rationale]
-        sort: -rating
-        limit: 500

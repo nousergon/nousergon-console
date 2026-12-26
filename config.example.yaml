@@ -1180,7 +1180,7 @@ adapters:
   # Research Content & Scheduling slice (nousergon-console#61). Field names
   # below are read from the real crucible-dashboard producer/loader pair for
   # each view (14_RAG_Inventory.py, 17_Research_Briefing_Archive.py,
-  # 43_Distillation_Corpus.py, 44_Think_Tank.py,
+  # 43_Distillation_Corpus.py,
   # 45_Morning_Signal_Schedule.py + loaders/morning_signal_schedule.py,
   # Daily_News.py, Director_Plan.py + components/director_plan.py), not
   # invented.
@@ -1266,35 +1266,6 @@ adapters:
           render: count
         crossed: {path: trigger.crossed, render: text}
 
-  - name: think-tank-ratings
-    kind: s3-records
-    enabled: false
-    produces: [signal]
-    config:
-      bucket: your-research-bucket
-      prefix: thinktank/ratings/
-      kind: signal                   # one Signal per (ticker, trading_day)
-      question: >-
-        How does the daily think tank's independent rating compare to the
-        scanner's attractiveness score?
-      key_pattern: "thinktank/ratings/(?P<trading_day>\\d{4}-\\d{2}-\\d{2})\\.json$"
-      keep_days: all
-      keep_reason: "example source; retention is deployment-specific"
-      # `rows` is a ticker-keyed OBJECT, not an array (load_thinktank_ratings()
-      # → `{"rows": {"AAPL": {...}, ...}}`) — the grouped `*` mechanism (same
-      # as `crucible-feedback`'s `loops.*` above) covers a dict-of-records at
-      # one level, with no nested array beneath it.
-      records_path: rows.*
-      group_field: ticker
-      id_template: "{trading_day}:{ticker}"
-      cadence: 1d          # declared, so staleness is computable (§5.2)
-      fields:
-        rating: {path: rating, unit: score, render: value}
-        attractiveness_score: {path: attractiveness_score, unit: score, render: value}
-        # Already computed upstream (crucible-research thinktank/analyst.py)
-        # — rendered rather than re-derived.
-        delta_vs_scanner: {path: rating_minus_attractiveness, render: value}
-
   # Read-only by design (`console-policy.md` §5.6, `nousergon-console#61`):
   # the real source is a calendar EDITOR (a streamlit-calendar write-back
   # UI over `schedule/schedule.json`). This slice renders what is scheduled
@@ -1313,7 +1284,7 @@ adapters:
       question: "What is the morning-signal podcast scheduled to air on a given day?"
       key_pattern: "schedule/schedule\\.json$"
       # `entries` is a date-keyed OBJECT (`{"2026-08-09": {"mode": ..., ...}}
-      # — same grouped-object shape as `think-tank-ratings` above.
+      # — an object with one key per record, not an array.
       records_path: entries.*
       group_field: date
       id_template: "{date}"

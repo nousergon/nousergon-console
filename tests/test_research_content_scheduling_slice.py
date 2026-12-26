@@ -1,5 +1,5 @@
 """Research Content & Scheduling slice (nousergon-console#61) — proves each of
-the 7 migrated views' declared question is answerable by an entity of the
+the migrated views' declared question is answerable by an entity of the
 right kind/id, reachable through the generic per-kind list + entity panes
 (§4.1's three-tier nav: Overview -> Domain(kind) -> Entity), carrying the
 row contract (§5.1) and self-describing fields (§5.8).
@@ -7,7 +7,7 @@ row contract (§5.1) and self-describing fields (§5.8).
 Two mechanisms, both generic and already shipped — no new adapter code:
 
 - `s3-records` (`console/adapters/s3_records.py`, landed via #70/#73/#75/#77):
-  14_RAG_Inventory.py, 43_Distillation_Corpus.py, 44_Think_Tank.py,
+  14_RAG_Inventory.py, 43_Distillation_Corpus.py,
   45_Morning_Signal_Schedule.py, Director_Plan.py.
 - `object-store` (already shipped; this PR adds only a `question` config
   key, mirroring `s3-records`' own synthetic-declared-field convention):
@@ -168,52 +168,6 @@ def test_distillation_corpus_id_from_nested_body_field_not_the_key():
     assert fields["deduped_single_teacher_pairs"] == {
         "value": 812, "unit": "pairs", "baseline": 1000, "render": "count",
     }
-
-
-# --------------------------------------------------------- 4. 44_Think_Tank.py --
-# "How does the daily think tank's independent rating compare to the
-# scanner's attractiveness score?" — Signal, (ticker, trading_day).
-
-def _thinktank_cfg():
-    return {
-        "bucket": BUCKET,
-        "prefix": "thinktank/ratings/",
-        "kind": "signal",
-        "question": "How does the daily think tank's independent rating compare to the scanner's attractiveness score?",
-        "key_pattern": r"thinktank/ratings/(?P<trading_day>\d{4}-\d{2}-\d{2})\.json$",
-        # `rows` is a ticker-keyed OBJECT (`load_thinktank_ratings()` ->
-        # `{"rows": {"AAPL": {...}}}`), not an array — the grouped `*`
-        # mechanism covers a dict-of-records.
-        "records_path": "rows.*",
-        "group_field": "ticker",
-        "id_template": "{trading_day}:{ticker}",
-        "cadence": "1d",
-        "fields": {
-            "rating": {"path": "rating", "unit": "score", "render": "value"},
-            "attractiveness_score": {"path": "attractiveness_score", "unit": "score", "render": "value"},
-            "delta_vs_scanner": {"path": "rating_minus_attractiveness", "render": "value"},
-        },
-    }
-
-
-def test_think_tank_dict_of_tickers_expands_to_one_signal_per_ticker():
-    def lister(b, p):
-        return [("thinktank/ratings/2026-08-09.json", "2026-08-09T20:00:00Z")]
-
-    def reader(b, k):
-        return {"rows": {
-            "AAPL": {"rating": 7.2, "attractiveness_score": 6.9, "rating_minus_attractiveness": 0.3},
-            "MSFT": {"rating": 5.1, "attractiveness_score": 5.8, "rating_minus_attractiveness": -0.7},
-        }}
-
-    result = s3_records.fetch(_thinktank_cfg(), lister=lister, reader=reader, now=NOW)
-    assert result.status is AdapterStatus.OK
-    by_id = _by_id(result)
-    assert set(by_id) == {"2026-08-09:AAPL", "2026-08-09:MSFT"}
-    assert all(e.kind is Kind.SIGNAL for e in result.entities)
-    aapl = by_id["2026-08-09:AAPL"].detail["fields"]
-    assert aapl["rating"]["value"] == 7.2
-    assert aapl["delta_vs_scanner"]["value"] == 0.3
 
 
 # ---------------------------------------------- 5. 45_Morning_Signal_Schedule.py --

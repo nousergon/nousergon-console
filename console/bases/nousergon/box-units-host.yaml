@@ -1,0 +1,22 @@
+name: box-units-host
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/checks/box-units/
+  kind: signal
+  question: How many CPUs does the shared box have, how loaded is it, and how much memory is free, as of the last units record?
+  key_pattern: "^ops/checks/box-units/units\\.json$"
+  id_template: "box-units-host"
+  label_template: "Shared box"
+  as_of_field: generated_utc
+  state_default: HEALTHY
+  cadence: 1h
+  facets:
+    pane: {value: box-processes}
+    record: {value: box-host}
+  fields:
+    vcpus: {path: host.vcpus, render: count, unit: cpus, baseline: none}
+    load_1m: {path: host.load_1m, render: value, unit: load, baseline: none}
+    mem_available_bytes: {path: host.mem_available_bytes, render: bytes, unit: bytes, baseline: none}

@@ -1,45 +1,39 @@
 # One sentence at the top of each view whose source stops or has stopped
 # (console/index/notices.py), so a frozen view is never read as current.
 #
-# Stops on 1 January 2027: the views below read records that the
-# alpha-engine-config and nous-ergon-ops repositories produce (the incident
-# export and the asks issues), and both repositories are archived that day.
-# This console is retired on 7 January. "Replacement" names a new console page
-# only where that page shows the same thing.
+# The alpha-engine-config and nous-ergon-ops repositories become read-only on
+# Wednesday 30 December: their workflows stop, and so do the records they write
+# (the incident export, the workflow checks) and the issues and pull requests
+# in them. The server moved to its new disk on 27 December. This console is
+# retired on 7 January. "Replacement" names a new console page only where that
+# page shows the same thing. Views nobody needs after the move share one notice.
 notices:
   /: >-
-    Part of this page stops updating on 1 January, when its source is archived:
-    the incident tiles and the Incidents area, the Data area's artifact rows, the
-    Pipelines rows written by those repositories' workflows, and the all-providers
-    spend tile. Its replacement: Home on the new console.
+    Part of this page stops updating on 30 December, when two old repositories
+    become read-only: the incident tiles and the Incidents area, the Data area's
+    artifact rows, and the Pipelines rows written by those repositories'
+    workflows. Its replacement: Home on the new console.
   /actions: >-
-    This page stops updating on 1 January, when its source is archived.
-    Its replacement: Home on the new console.
-  /page/incidents: >-
-    This page stops updating on 1 January, when its source is archived. Its replacement: none.
-  /page/retros: >-
-    This page stops updating on 1 January, when its source is archived. Its replacement: none.
-  /page/fleet-reliability: >-
-    This page stops updating on 1 January, when its source is archived. Its replacement: none.
+    The merge asks in alpha-engine-config and nous-ergon-ops stop on 30 December,
+    when both become read-only; the other asks carry on until this console is
+    retired on 7 January. Its replacement: Home on the new console.
+  /page/incidents: &retired >-
+    This page is not carried over: its source stops on 30 December, or has
+    already stopped, and this console is retired on 7 January.
+  /page/retros: *retired
+  /page/fleet-reliability: *retired
+  /page/box-processes: *retired
+  /page/llm-calls: *retired
   /page/performance: >-
-    Part of this page stops updating on 1 January, when its source is archived:
-    the SEV1 incident marks on the chart. Its replacement: none.
+    Part of this page stops updating on 30 December: the SEV1 incident marks on
+    the chart. Its replacement: none.
   /page/issue-ledger: >-
-    Part of this page stops updating on 1 January, when its source is archived:
-    the issues in alpha-engine-config and nous-ergon-ops, about seven in ten of its rows,
-    and the request queue, which is built from comments in the archived repository.
-    The rest stops when the server moves to its new disk, about 1 January.
-    Its replacement: Praxis on the new console.
+    The issues in alpha-engine-config and nous-ergon-ops, about seven in ten of
+    its rows, stop changing on 30 December, when both become read-only.
+    Its replacement: Plan and Work on the new console.
   /page/costs: >-
-    This page stops updating when the server moves to its new disk, about 1 January;
-    already its non-AWS provider lines go out of date within days of 1 January, and
-    the monthly review for January does not arrive. Its replacement: Costs on the new console.
-  /page/box-processes: >-
-    This page stops updating when the server moves to its new disk, about 1 January.
-    Its replacement: Platform on the new console.
-  /page/claude-usage: >-
-    This page stops updating when the server moves to its new disk, about 1 January.
+    This page keeps updating until this console is retired on 7 January.
     Its replacement: Costs on the new console.
-  /page/llm-calls: >-
-    This page is no longer updated: the job that wrote it was retired on 22 December,
-    when the router moved to system-ops.
+  /page/claude-usage: >-
+    The API credit line stopped when the server moved on 27 December; the plan
+    lines keep updating until 7 January. Its replacement: Costs on the new console.

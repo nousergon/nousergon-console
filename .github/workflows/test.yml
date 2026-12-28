@@ -99,7 +99,7 @@ jobs:
         run: echo "percent=$(python -m coverage report --format=total --precision=2)" >> "$GITHUB_OUTPUT"
       - name: Publish coverage badge
         if: github.event_name == 'push'
-        uses: nousergon/nousergon-lib/.github/actions/coverage-badge@aba4b0295e5fc81f17a2ab02443ceadb692e6b17
+        uses: nousergon/nousergon-lib/.github/actions/coverage-badge@2fdc3fd9fe391d2cc9e4bdcc273bd6f4eb79c521
         with:
           percent: ${{ steps.coverage.outputs.percent }}
 

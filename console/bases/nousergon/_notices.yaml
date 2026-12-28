@@ -6,9 +6,8 @@
 # (the incident export, the workflow checks) and the issues and pull requests
 # in them. The server moved to its new disk on 27 December. This console is
 # retired on 7 January. "Replacement" names a new console page only where that
-# page shows the same thing. Views nobody needs after the move share one notice;
-# Claude usage is one,
-# as its only source, the API credit, stopped at the move (Costs shows the plan).
+# page shows the same thing. The views that stop on 30 December and are not
+# carried over share one notice; each view that has already stopped says when.
 notices:
   /: >-
     Part of this page stops updating on 30 December, when two old repositories
@@ -20,13 +19,19 @@ notices:
     when both become read-only; the other asks carry on until this console is
     retired on 7 January. Its replacement: Home on the new console.
   /page/incidents: &retired >-
-    This page is not carried over: its source stops on 30 December, or has
-    already stopped, and this console is retired on 7 January.
+    This page stops updating on 30 December, when its source becomes read-only,
+    and is not carried over to the new console.
   /page/retros: *retired
   /page/fleet-reliability: *retired
-  /page/box-processes: *retired
-  /page/llm-calls: *retired
-  /page/claude-usage: *retired
+  /page/box-processes: >-
+    This page is no longer updated: its source stopped before the server move.
+    Its replacement: Platform on the new console.
+  /page/llm-calls: >-
+    This page is no longer updated: the job that wrote it was retired on 22 December,
+    when the router moved to system-ops. Its replacement: Router on the new console.
+  /page/claude-usage: >-
+    This page is no longer updated: its only source, the API credit, stopped when
+    the server moved on 27 December. Its replacement: Costs on the new console.
   /page/performance: >-
     Part of this page stops updating on 30 December: the SEV1 incident marks on
     the chart. Its replacement: none.

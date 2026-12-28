@@ -28,7 +28,7 @@ from pathlib import Path
 import pytest
 from nousergon_lib import host_deploy
 from nousergon_lib import host_release
-from nousergon_lib.host_release import Deployer, Unproven
+from nousergon_lib.host_release import Deployer, Stopped
 
 from tests.test_host_units import host_config
 
@@ -233,9 +233,8 @@ def test_starting_legacy_under_serve_turns_the_run_red(host: tuple[Deployer, Pat
     assert eventually(lambda: state(SERVE)[0] == "active")
     _ = sh("systemctl", "start", LEGACY)
     assert eventually(lambda: state(SERVE)[0] != "active")
-    with pytest.raises(Unproven) as raised:
+    with pytest.raises(Stopped, match=r"^workers\[0\] is inactive$"):
         _ = deployer.observe(release)
-    assert type(raised.value) is Unproven and str(raised.value) == "workers[0] is not active"
 
 
 def test_a_failing_handoff_keeps_serve_down_and_the_run_red(host: tuple[Deployer, Path]) -> None:

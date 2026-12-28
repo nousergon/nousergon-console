@@ -1,0 +1,27 @@
+pages:
+  box-processes:
+    title: Box processes
+    section: ops
+    question: What runs on the shared box now, and what does each unit hold in CPU and memory?
+    sections:
+      - type: tiles
+        title: The box, as of the last record
+        empty: "No data yet: ops/checks/box-units/units.json has not been published"
+        tiles:
+          - {label: CPUs, field: vcpus, select: {kind: signal, facets: {record: box-host}}}
+          - {label: Load (1 minute), field: load_1m, select: {kind: signal, facets: {record: box-host}}}
+          - {label: Memory available, field: mem_available_bytes, select: {kind: signal, facets: {record: box-host}}}
+      - type: table
+        title: "Failed units (each has its own alarm; this is where to look)"
+        empty: "No unit is in a failed state"
+        select: {kind: signal, facets: {record: box-unit, active_state: failed}}
+        fields: [unit, kind, result, changed, restarts, started_by]
+        sort: unit
+        limit: 200
+      - type: table
+        title: "Every unit, most memory first (a blank value was not given by systemd, it is not zero)"
+        empty: "No units published yet"
+        select: {kind: signal, facets: {record: box-unit}}
+        fields: [unit, kind, active_state, sub_state, enabled_state, started_by, avg_cpu_share_pct, memory_current_bytes, memory_peak_bytes, last_run_seconds, last_trigger, tasks, restarts]
+        sort: -memory_peak_bytes
+        limit: 500

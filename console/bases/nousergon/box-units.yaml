@@ -1,0 +1,41 @@
+name: box-units
+kind: s3-records
+enabled: true
+produces: [signal]
+config:
+  bucket: ${research_bucket}
+  prefix: ops/checks/box-units/
+  kind: signal
+  question: What systemd units of the operator's products run on the shared box now, and what does each hold in CPU and memory?
+  # Written by nousergon_lib.box_units --publish; a value systemd did not give is null, never 0.
+  key_pattern: "^ops/checks/box-units/units\\.json$"
+  records_path: rows
+  id_template: "box-unit:{unit}"
+  label_template: "{unit}"
+  as_of_field: generated_utc
+  state_default: HEALTHY
+  cadence: 1h
+  facets:
+    pane: {value: box-processes}
+    record: {value: box-unit}
+    unit_kind: {path: kind}
+    active_state: {path: active_state}
+  fields:
+    unit: {path: unit, render: text}
+    kind: {path: kind, render: text}
+    template: {path: template, render: text}
+    active_state: {path: active_state, render: text}
+    sub_state: {path: sub_state, render: text}
+    result: {path: result, render: text}
+    enabled_state: {path: enabled_state, render: text}
+    started_by: {path: started_by, render: text}
+    since: {path: since, render: text}
+    changed: {path: changed, render: text}
+    last_trigger: {path: last_trigger, render: text}
+    cpu_seconds: {path: cpu_seconds, render: value, unit: seconds, baseline: none}
+    avg_cpu_share_pct: {path: avg_cpu_share_pct, render: value, unit: pct, baseline: none}
+    last_run_seconds: {path: last_run_seconds, render: value, unit: seconds, baseline: none}
+    memory_current_bytes: {path: memory_current_bytes, render: bytes, unit: bytes, baseline: none}
+    memory_peak_bytes: {path: memory_peak_bytes, render: bytes, unit: bytes, baseline: none}
+    tasks: {path: tasks, render: count, unit: tasks, baseline: none}
+    restarts: {path: restarts, render: count, unit: restarts, baseline: none}

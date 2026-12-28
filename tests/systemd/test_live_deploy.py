@@ -208,5 +208,5 @@ def test_a_release_that_cannot_serve_is_rolled_back_and_published_as_an_error(li
         assert live.deploy() == ("error", 0.0)
         assert eventually(lambda: state(SERVE)[0] == "active")
         live.assert_serves(running)
-    assert (held / ".held").exists()
+    assert (held.parent.parent / "held" / held.name).exists()
     assert subprocess.run(["systemctl", "is-enabled", LEGACY], capture_output=True, text=True).stdout.strip() == "disabled"

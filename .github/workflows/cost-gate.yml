@@ -27,4 +27,4 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: nousergon/nousergon-lib/.github/actions/cost-gate@01bf8e19eb4a316cdf2d3ac474e791d3a84e1726
+      - uses: nousergon/nousergon-lib/.github/actions/cost-gate@4501ca2da7b731f7fd1eba90e297a2da05115855

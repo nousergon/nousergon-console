@@ -16,4 +16,4 @@ permissions:
 
 jobs:
   claude-md-untracked:
-    uses: nousergon/nousergon-lib/.github/workflows/claude-md-guard.yml@311783931d432a9f1f42393f3d62623851b30507
+    uses: nousergon/nousergon-lib/.github/workflows/claude-md-guard.yml@009f5b023d33419c3f5dc07da3eaa256ecc1c50c
